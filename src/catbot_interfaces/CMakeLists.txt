@@ -17,6 +17,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/ClockReply.msg"
   "msg/PolicyReady.msg"
   "msg/OrinTelemetry.msg"
+  "msg/GroundTrackerStatus.msg"
   "srv/GetSupervisorStatus.srv"
   "msg/PolicyAction.msg"
   "msg/PolicyActionAck.msg"

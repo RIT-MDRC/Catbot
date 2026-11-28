@@ -14,11 +14,12 @@ from catbot_policy.configuration import POLICY_DEFAULTS
 from catbot_policy.recording import SessionRecorder
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
-from std_msgs.msg import UInt64
+from std_msgs.msg import String, UInt64
 
 from catbot_interfaces.msg import (
     ClockProbe,
     ClockReply,
+    GroundTrackerStatus,
     OrinHeartbeat,
     OrinTelemetry,
     PolicyAction,
@@ -27,6 +28,7 @@ from catbot_interfaces.msg import (
 )
 from catbot_interfaces.srv import GetSupervisorStatus, SupervisorJob
 from catbot_supervisor.configuration import ORIN_DEFAULTS
+from catbot_supervisor.ground_status import GroundStatus
 from catbot_supervisor.jobs import Jobs
 from catbot_supervisor.offline import OfflineQueue
 from catbot_supervisor.preflight import (
@@ -54,6 +56,19 @@ class OrinSupervisor(Node):
             if name != "simulation_mode"
         }
         self.simulation_mode = bool(param("simulation_mode", False))
+        self.operator_cmd_topic = str(param("operator_cmd_topic", "/policy/cmd_vel"))
+        self.ground = GroundStatus(bool(param("ground_status_enabled", False)))
+        self.ground_publisher = self.create_publisher(
+            GroundTrackerStatus,
+            "/orin/supervisor/ground/status",
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
+        self.create_subscription(
+            String,
+            "/camera/ground/status",
+            self.ground_status,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
         self.timeout = float(param("action_timeout", 0.25))
         self.lease_timeout = float(param("pi_lease_timeout", 0.5))
         self.max_temperature = float(param("max_temperature_c", 80.0))
@@ -193,6 +208,7 @@ class OrinSupervisor(Node):
 
     def policy_command(self):
         command = ["ros2", "run", "catbot_policy", "policy", "--ros-args"]
+        command += ["-r", "/policy/cmd_vel:=" + self.operator_cmd_topic]
         parameters = {
             **self.policy_parameters,
             "action_session": self.session,
@@ -205,6 +221,9 @@ class OrinSupervisor(Node):
         for name, value in parameters.items():
             command += ["-p", f"{name}:={json.dumps(value)}"]
         return command
+
+    def ground_status(self, message):
+        self.ground.receive(message.data, time.monotonic())
 
     def pi_status_snapshot(self):
         return pi_link_status(self.probe_at, time.monotonic(), self.lease_timeout)
@@ -275,9 +294,7 @@ class OrinSupervisor(Node):
 
     def pi_status(self, message):
         self.pi_idle_at = (
-            time.monotonic()
-            if message.mode == "idle" and not message.script
-            else None
+            time.monotonic() if message.mode == "idle" and not message.script else None
         )
 
     def probe(self, message):
@@ -361,6 +378,7 @@ class OrinSupervisor(Node):
                 "clock": self.clock.status(time.monotonic()),
                 "tags": self.tags,
                 "resources": self.resource_sample,
+                "ground": self.ground.status(time.monotonic()),
             }
             response.status_json = json.dumps(value, allow_nan=False)
             response.success, response.message = True, "status"
@@ -369,6 +387,30 @@ class OrinSupervisor(Node):
         return response
 
     def sample_resources(self):
+        ground = self.ground.status(time.monotonic())
+        self.ground_publisher.publish(
+            GroundTrackerStatus(
+                stamp=self.get_clock().now().to_msg(),
+                enabled=ground["enabled"],
+                state=ground["state"],
+                confidence_percent=float(ground["confidence_percent"])
+                if ground["confidence_percent"] is not None
+                else math.nan,
+                correction_cm=float(ground["correction_cm"])
+                if ground["correction_cm"] is not None
+                else math.nan,
+                error=ground["error"],
+                detail=ground.get("detail", ""),
+                using_previous_correction=ground.get(
+                    "using_previous_correction", False
+                ),
+                operator_cmd_overridden=ground.get("operator_cmd_overridden", False),
+                source_age_seconds=ground.get("source_age_seconds")
+                if ground.get("source_age_seconds") is not None
+                else math.nan,
+                obstruction_seconds=float(ground.get("obstruction_seconds", 0.0)),
+            )
+        )
         self.resource_sample = self.resources.sample()
         sample = self.resource_sample
         self.telemetry.publish(
