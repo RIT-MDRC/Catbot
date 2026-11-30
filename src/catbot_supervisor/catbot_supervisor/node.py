@@ -262,6 +262,7 @@ class RpiSupervisor(Node):
                 ]
             ]
         )
+
     def validate_manual_parameters(self, parameters):
         for parameter in parameters:
             if parameter.name == "manual_drag_timeout":

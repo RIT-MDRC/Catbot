@@ -37,7 +37,7 @@ type Row = {
 export function initPositions(context: PanelExtensionContext): () => void {
   const root = context.panelElement;
   root.style.cssText =
-    "padding:10px;font:12px system-ui,sans-serif;color:inherit";
+    "padding:10px;overflow:auto;font:12px system-ui,sans-serif;color:inherit";
   const mode = document.createElement("select");
   mode.setAttribute("aria-label", "Command mode");
   for (const [value, label] of [

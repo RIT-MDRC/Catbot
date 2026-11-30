@@ -257,8 +257,8 @@ Orin publishes `ClockProbe` and Pi returns `ClockReply` with receive/send times.
 Orin computes the four-timestamp offset and half-RTT uncertainty bound, rejects
 replays, delayed replies and local clock steps, and requires
 `abs(offset) + uncertainty <= clock_tolerance` (50 ms default). Clock advisory
-warnings are logged only when the absolute offset exceeds 15 ms; uncertainty
-still contributes to the preflight safety bound. Estimates expire after two
+warnings are logged when that conservative bound reaches 20 ms while remaining
+within tolerance. Estimates expire after two
 seconds. Orin also requires known temperature below 80 C and at least
 1 GiB free disk. The bounded compute allocation probe in the selected CPU/CUDA
 inference environment and CPU/memory telemetry failures produce log warnings

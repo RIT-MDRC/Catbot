@@ -118,9 +118,7 @@ class ClockMonitor:
             "offset_seconds": self.offset,
             "uncertainty_seconds": self.uncertainty,
             "bound_seconds": bound,
-            "warning": not reason
-            and self.offset is not None
-            and abs(self.offset) > 0.015,
+            "warning": not reason and bound is not None and bound >= 0.02,
             "reason": reason,
         }
 

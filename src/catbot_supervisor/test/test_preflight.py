@@ -7,15 +7,15 @@ from catbot_supervisor.preflight import ClockMonitor, compute_warning, verdict
 @pytest.mark.parametrize(
     "offset,uncertainty,warning,rejected",
     [
-        (0.0, 0.025, False, False),
-        (-0.013808, 0.017651, False, False),
-        (0.015, 0.02, False, False),
-        (-0.015, 0.02, False, False),
-        (0.015001, 0.01, True, False),
-        (-0.015001, 0.01, True, False),
+        (0.0, 0.019, False, False),
+        (0.0, 0.02, True, False),
+        (0.0, 0.025, True, False),
+        (-0.02, 0.0, True, False),
+        (0.019, 0.001, True, False),
+        (0.0151, 0.0048, False, False),
+        (0.0151, 0.0, False, False),
         (0.05, 0.0, True, False),
         (0.001, 0.05, False, True),
-        (0.051, 0.0, False, True),
     ],
 )
 def test_clock_status_warning_and_rejection(offset, uncertainty, warning, rejected):
