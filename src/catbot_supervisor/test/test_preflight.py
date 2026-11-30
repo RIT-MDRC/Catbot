@@ -4,13 +4,26 @@ import pytest
 from catbot_supervisor.preflight import ClockMonitor, compute_warning, verdict
 
 
-@pytest.mark.parametrize("bound,warning,rejected", [(0.019, False, False), (0.02, True, False), (0.05, True, False), (0.051, False, True)])
-def test_clock_status_warning_and_rejection(bound, warning, rejected):
+@pytest.mark.parametrize(
+    "offset,uncertainty,warning,rejected",
+    [
+        (0.0, 0.025, False, False),
+        (-0.013808, 0.017651, False, False),
+        (0.015, 0.02, False, False),
+        (-0.015, 0.02, False, False),
+        (0.015001, 0.01, True, False),
+        (-0.015001, 0.01, True, False),
+        (0.05, 0.0, True, False),
+        (0.001, 0.05, False, True),
+        (0.051, 0.0, False, True),
+    ],
+)
+def test_clock_status_warning_and_rejection(offset, uncertainty, warning, rejected):
     clock = ClockMonitor()
-    clock.offset, clock.uncertainty, clock.received = bound, 0.0, 10.0
+    clock.offset, clock.uncertainty, clock.received = offset, uncertainty, 10.0
     clock.reason = ""
     status = clock.status(10.1)
-    assert status["bound_seconds"] == pytest.approx(bound)
+    assert status["bound_seconds"] == pytest.approx(abs(offset) + uncertainty)
     assert status["warning"] is warning
     assert bool(status["reason"]) is rejected
     assert clock.status(13.0)["reason"] == "clock exchange stale"

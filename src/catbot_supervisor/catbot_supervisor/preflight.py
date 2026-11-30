@@ -109,13 +109,18 @@ class ClockMonitor:
 
     def status(self, now):
         reason = self.verdict(now)
-        bound = (abs(self.offset) + self.uncertainty
-                 if self.offset is not None and self.uncertainty is not None else None)
+        bound = (
+            abs(self.offset) + self.uncertainty
+            if self.offset is not None and self.uncertainty is not None
+            else None
+        )
         return {
             "offset_seconds": self.offset,
             "uncertainty_seconds": self.uncertainty,
             "bound_seconds": bound,
-            "warning": not reason and bound is not None and bound >= 0.02,
+            "warning": not reason
+            and self.offset is not None
+            and abs(self.offset) > 0.015,
             "reason": reason,
         }
 

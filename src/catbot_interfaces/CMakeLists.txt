@@ -24,6 +24,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/SupervisorOperatorPrompt.msg"
   "msg/SupervisorHealth.msg"
   "msg/SupervisorStatus.msg"
+  "srv/ManualPosition.srv"
   "srv/MotorCommand.srv"
   "srv/RebootControllers.srv"
   "srv/RunScript.srv"

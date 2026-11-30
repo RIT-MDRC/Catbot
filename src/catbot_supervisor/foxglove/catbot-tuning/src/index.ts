@@ -3,7 +3,7 @@ import { initPositions } from "./positions";
 
 const controls = [
   { label: "Global gain", name: "/foundation_node.policy_gain_scale", min: 0.1, max: 1, step: 0.01, speed: false },
-  ...["abduction", "flexion", "knee"].map((group) => ({ label: `${group[0]!.toUpperCase()}${group.slice(1)} speed`, name: `/foundation_node.${group}.speed_motor_turns_s`, min: 5, max: 20, step: 0.1, speed: true })),
+  ...["abduction", "flexion", "knee"].map((group) => ({ label: `${group[0]!.toUpperCase()}${group.slice(1)} speed`, name: `/foundation_node.${group}.speed_motor_turns_s`, min: 0.1, max: 20, step: 0.1, speed: true })),
 ];
 
 function initPanel(context: PanelExtensionContext): () => void {

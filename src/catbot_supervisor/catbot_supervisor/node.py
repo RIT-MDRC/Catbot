@@ -1,5 +1,6 @@
 """RPi Supervisor: sole policy-to-Foundation gateway and robot sequencer."""
 
+import json
 import math
 import signal
 import time
@@ -7,13 +8,15 @@ from concurrent.futures import Future
 from types import SimpleNamespace
 
 import rclpy
+from foundation.protocol import COMMAND_BITS, MotorState
+from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 from rclpy.task import Future as RosFuture
-from std_msgs.msg import UInt64
+from std_msgs.msg import String, UInt64
 from std_srvs.srv import Trigger
 
 from catbot_interfaces.msg import (
@@ -30,6 +33,7 @@ from catbot_interfaces.msg import (
     SupervisorStatus,
 )
 from catbot_interfaces.srv import (
+    ManualPosition,
     MotorCommand,
     RebootControllers,
     RunScript,
@@ -46,12 +50,21 @@ from catbot_supervisor.core import (
     status_uint32,
 )
 from catbot_supervisor.health import PiHealth, compute_warning, health_reason
+from catbot_supervisor.heartbeat_recovery import HeartbeatRecovery
 from catbot_supervisor.homing import (
+    ERROR_FIELDS,
     StateCycle,
     at_position,
     fault_reason,
     readiness_reason,
 )
+from catbot_supervisor.manual import ManualControl
+from catbot_supervisor.recovery import recovery_axes
+from catbot_supervisor.rpi_configuration import (
+    OPERATIONAL_DEFAULTS,
+    OperationalSettings,
+)
+from catbot_supervisor.script_errors import clear_timeout_reason
 from catbot_supervisor.scripts import ScriptRunner, Step, registry
 
 
@@ -60,8 +73,18 @@ class RpiSupervisor(Node):
         super().__init__("rpi_supervisor")
 
         def param(name, default):
-            return self.declare_parameter(name, default).value
+            return self.declare_parameter(
+                name,
+                default,
+                ParameterDescriptor(read_only=name != "manual_drag_timeout"),
+            ).value
 
+        self.settings = OperationalSettings(
+            **{
+                name: param(name, default)
+                for name, default in OPERATIONAL_DEFAULTS.items()
+            }
+        )
         self.gate = ActionGate(
             Limits(
                 **{
@@ -72,6 +95,15 @@ class RpiSupervisor(Node):
         )
         self.gate.probe_sequence = time.monotonic_ns()
         self.body_timeout = float(param("body_timeout", 0.5))
+        self.manual = ManualControl(
+            drag_timeout=float(param("manual_drag_timeout", 0.5)),
+            move_timeout=self.settings.manual_move_timeout_seconds,
+            position_tolerance=self.settings.position_tolerance_degrees,
+            velocity_tolerance=self.settings.velocity_tolerance_degrees_s,
+        )
+        self.add_on_set_parameters_callback(self.validate_manual_parameters)
+        self.manual_seen = {}
+        self.manual_limits, self.manual_limits_at = {}, float("-inf")
         self.min_headroom = float(param("min_cpu_headroom_percent", 10.0))
         self.max_temperature = float(param("max_temperature_c", 80.0))
         if (
@@ -89,6 +121,28 @@ class RpiSupervisor(Node):
             or len(set(self.names)) != len(self.names)
         ):
             raise ValueError("Configure the complete unique actuator_names roster")
+        self.axis_ids = tuple(param("actuator_axis_ids", list(range(len(self.names)))))
+        if (
+            len(self.axis_ids) != len(self.names)
+            or len(set(self.axis_ids)) != len(self.axis_ids)
+            or any(
+                type(axis) is not int or not 0 <= axis < (1 << (11 - COMMAND_BITS))
+                for axis in self.axis_ids
+            )
+        ):
+            raise ValueError(
+                "actuator_axis_ids must be unique CAN axis IDs matching the roster"
+            )
+        board_axes = tuple(
+            param("controller_reboot_axes", [axis & ~1 for axis in self.axis_ids])
+        )
+        if len(board_axes) != len(self.axis_ids) or any(
+            axis not in self.axis_ids for axis in board_axes
+        ):
+            raise ValueError(
+                "controller_reboot_axes must name configured board representatives"
+            )
+        self.controller_boards = dict(zip(self.axis_ids, board_axes))
         self.health = PiHealth(
             str(param("network_interface", "eth0")), int(param("foundation_pid", 0))
         )
@@ -97,7 +151,7 @@ class RpiSupervisor(Node):
         self.positions, self.positions_at = {}, float("-inf")
         self.script_position_at = float("inf")
         self.state_cycle = None
-        self.scripts = registry()
+        self.scripts = registry(self.settings)
         self.script_name = ""
         self.script_link_required = False
         self.orin_action_sequence = 0
@@ -111,8 +165,19 @@ class RpiSupervisor(Node):
         self.hold_healthy = False
         self.recovery_generation = 0
         self.recovery_deadline = None
+        self.recovery_clear_at = None
+        self.recovery_automatic = False
+        self.heartbeat_recovery = HeartbeatRecovery(
+            float(param("heartbeat_recovery_seconds", 1.0))
+        )
         self.motor = self.create_client(MotorCommand, "/body/control/motor")
-        param("controller_reconnect_timeout", 10.0)
+        reconnect_timeout = param("controller_reconnect_timeout", 10.0)
+        if (
+            not isinstance(reconnect_timeout, (int, float))
+            or not math.isfinite(reconnect_timeout)
+            or reconnect_timeout <= 0
+        ):
+            raise ValueError("controller_reconnect_timeout must be positive and finite")
         self.reboot_wait = None
         self.reboot_since = {}
         self.reboot_client = self.create_client(
@@ -146,7 +211,9 @@ class RpiSupervisor(Node):
             "/rpi/supervisor/status",
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
-        self.runner = ScriptRunner(self.dispatch, self.satisfied)
+        self.runner = ScriptRunner(
+            self.dispatch, self.satisfied, self.describe_script_timeout
+        )
         self.create_subscription(PolicyAction, "/orin/policy/action", self.action, 1)
         self.create_subscription(
             OrinHeartbeat, "/orin/supervisor/heartbeat", self.heartbeat, 1
@@ -156,6 +223,12 @@ class RpiSupervisor(Node):
             "/body/state/error",
             self.body_state,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
+        self.create_subscription(
+            String, "/body/state/limits", self.manual_limits_update, 1
+        )
+        self.create_service(
+            ManualPosition, "/rpi/supervisor/manual_position", self.manual_position
         )
         self.create_service(RunScript, "/rpi/supervisor/script", self.run_script)
         self.create_subscription(
@@ -173,12 +246,123 @@ class RpiSupervisor(Node):
             ("policy_stop", self.policy_stop),
         ):
             self.create_service(Trigger, "/rpi/supervisor/" + name, callback)
-        self.create_timer(0.02, self.tick)
-        self.probe_timer = self.create_timer(0.1, self.probe)
-        self.create_timer(1.0, self.sample_health)
+        self.create_timer(self.settings.tick_period_seconds, self.tick)
+        self.probe_timer = self.create_timer(
+            self.settings.probe_period_seconds, self.probe
+        )
+        self.create_timer(self.settings.health_period_seconds, self.sample_health)
         # Boot only disarms. Startup/calibration requires an explicit script request.
         self.script_name = "boot"
-        self.runner.start([Step("motor", "idle"), Step("wait_state", state=1)])
+        self.runner.start(
+            [
+                self.settings.step(step)
+                for step in [
+                    Step("motor", "idle"),
+                    Step("wait_state", state=MotorState.IDLE),
+                ]
+            ]
+        )
+
+    def validate_manual_parameters(self, parameters):
+        for parameter in parameters:
+            if parameter.name == "manual_drag_timeout":
+                value = parameter.value
+                if (
+                    not isinstance(value, (int, float))
+                    or not math.isfinite(value)
+                    or value <= 0
+                ):
+                    return SetParametersResult(
+                        successful=False,
+                        reason="manual_drag_timeout must be positive and finite",
+                    )
+        return SetParametersResult(successful=True)
+
+    def manual_limits_update(self, message):
+        try:
+            limits = json.loads(message.data)
+            if set(limits) != set(self.names):
+                raise ValueError("actuator limits roster mismatch")
+            parsed = {}
+            for name, pair in limits.items():
+                if not isinstance(pair, list) or len(pair) != 2:
+                    raise ValueError("invalid actuator bounds")
+                lo, hi = map(float, pair)
+                if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
+                    raise ValueError("invalid actuator bounds")
+                parsed[name] = (lo, hi)
+            self.manual_limits, self.manual_limits_at = parsed, time.monotonic()
+        except (ValueError, TypeError, AttributeError):
+            self.manual_limits, self.manual_limits_at = {}, float("-inf")
+
+    def manual_position(self, request, response):
+        try:
+            now = time.monotonic()
+            if (
+                not request.client_id
+                or len(request.client_id) > 128
+                or not request.actuator_name
+                or request.sequence < 1
+            ):
+                raise ValueError("Invalid manual command identity")
+            key = (request.client_id, request.actuator_name)
+            if request.sequence <= self.manual_seen.get(key, 0):
+                raise ValueError("Manual command out of order")
+            self.manual_seen[key] = request.sequence
+            if (
+                self.gate.mode not in (Mode.IDLE, Mode.HOLDING, Mode.READY)
+                or self.runner.active
+            ):
+                raise ValueError("manual control unavailable during policy or script")
+            reason = self.system_reason()
+            if reason:
+                raise ValueError(reason)
+            axis = request.actuator_name
+            if (
+                axis not in self.names
+                or axis not in self.body
+                or axis not in self.positions
+            ):
+                raise ValueError("actuator feedback unavailable")
+            reason = fault_reason({axis: self.body[axis]}, (axis,))
+            if reason:
+                raise ValueError(reason)
+            sample = self.positions[axis]
+            if now - self.positions_at > self.body_timeout or not sample.valid:
+                raise ValueError("actuator feedback stale")
+            if self.body[axis].axis_state not in (
+                MotorState.IDLE,
+                MotorState.CLOSED_LOOP_CONTROL,
+            ):
+                raise ValueError("actuator busy")
+            if (
+                now - self.manual_limits_at
+                > self.settings.manual_limits_timeout_seconds
+                or axis not in self.manual_limits
+            ):
+                raise ValueError("actuator limits unavailable")
+            if not self.moves.get_subscription_count():
+                raise ValueError("Foundation move interface unavailable")
+            lo, hi = self.manual_limits[axis]
+            self.manual.accept(
+                client=request.client_id,
+                sequence=request.sequence,
+                axis=axis,
+                position=request.position_degrees,
+                minimum=lo,
+                maximum=hi,
+                now=now,
+                streaming=request.streaming,
+            )
+            self.moves.publish(
+                ActuatorPositionCommand(
+                    actuator_names=[axis], positions_degrees=[request.position_degrees]
+                )
+            )
+            response.success, response.message = True, "accepted by supervisor"
+        except (ValueError, TypeError, KeyError) as error:
+            response.success, response.message = False, str(error)
+        return response
 
     def body_state(self, message):
         names = [a.actuator_name for a in message.actuators]
@@ -248,7 +432,8 @@ class RpiSupervisor(Node):
             if not self.body_fresh() or not all(
                 self.body[n].heartbeat_available
                 and not self.body[n].axis_error_flags
-                and self.body[n].axis_state in (1, 8)
+                and self.body[n].axis_state
+                in (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
                 for n in step.names
             ):
                 raise RuntimeError(
@@ -256,7 +441,8 @@ class RpiSupervisor(Node):
                 )
             if step.kind == "position_armed":
                 if not all(
-                    self.body[n].ready and self.body[n].axis_state == 8
+                    self.body[n].ready
+                    and self.body[n].axis_state == MotorState.CLOSED_LOOP_CONTROL
                     for n in step.names
                 ):
                     raise RuntimeError(
@@ -291,17 +477,22 @@ class RpiSupervisor(Node):
                 return None
             if (
                 step.operation == "state"
-                and step.state == 8
+                and step.state == MotorState.CLOSED_LOOP_CONTROL
                 and self.script_name in ("home_robot", "calibrate", "full_calibrate")
                 and (
                     not self.body_fresh()
-                    or any(a.axis_state == 11 for a in self.body.values())
+                    or any(
+                        a.axis_state == MotorState.HOMING for a in self.body.values()
+                    )
                 )
             ):
                 raise RuntimeError(
                     "Cannot arm while an actuator is homing or feedback is stale"
                 )
-            if step.operation == "state" and step.state in (3, 11):
+            if step.operation == "state" and step.state in (
+                MotorState.FULL_CALIBRATION_SEQUENCE,
+                MotorState.HOMING,
+            ):
                 self.state_cycle = StateCycle(step.names or self.names, step.state)
             return self.motor.call_async(
                 MotorCommand.Request(
@@ -322,12 +513,25 @@ class RpiSupervisor(Node):
             )
         raise ValueError(f"Unknown script step: {step.kind}")
 
+    def describe_script_timeout(self, step):
+        if step.kind == "wait_clear":
+            return clear_timeout_reason(
+                self.body, step.names or self.names, step.timeout, self.body_fresh()
+            )
+        return None
+
     def satisfied(self, step):
         if step.kind == "wait_position":
             return (
                 self.positions_at > self.script_position_at
                 and time.monotonic() - self.positions_at <= self.body_timeout
-                and at_position(self.positions, step.names, step.positions)
+                and at_position(
+                    self.positions,
+                    step.names,
+                    step.positions,
+                    position_tolerance=self.settings.position_tolerance_degrees,
+                    velocity_tolerance=self.settings.velocity_tolerance_degrees_s,
+                )
             )
         if step.kind in ("wait_preflight", "wait_policy_ready"):
             fresh = (
@@ -367,7 +571,11 @@ class RpiSupervisor(Node):
         if step.kind == "wait_fault_stop":
             return all(
                 a.heartbeat_available
-                and (a.axis_state == 1 or a.axis_state == 8 and a.ready)
+                and (
+                    a.axis_state == MotorState.IDLE
+                    or a.axis_state == MotorState.CLOSED_LOOP_CONTROL
+                    and a.ready
+                )
                 for a in values
             )
         if step.kind == "wait_cycle":
@@ -386,7 +594,7 @@ class RpiSupervisor(Node):
         if step.kind == "wait_ready":
             return all(
                 a.ready
-                and a.axis_state == 8
+                and a.axis_state == MotorState.CLOSED_LOOP_CONTROL
                 and a.heartbeat_available
                 and not a.axis_error_flags
                 for a in values
@@ -497,15 +705,50 @@ class RpiSupervisor(Node):
 
     def emergency_steps(self):
         if self.hold_healthy:
-            return [Step("motor", "fault_stop"), Step("wait_fault_stop")]
+            return [
+                self.settings.step(step)
+                for step in [Step("motor", "fault_stop"), Step("wait_fault_stop")]
+            ]
         return self.scripts["emergency"](self.names)
 
     def emergency_stopped(self):
         return self.satisfied(
             Step("wait_fault_stop")
             if self.hold_healthy
-            else Step("wait_state", state=1)
+            else Step("wait_state", state=MotorState.IDLE)
         )
+
+    def _auto_recover_heartbeat(self, now):
+        if self.heartbeat_recovery.kind is None:
+            return
+        faulted = any(
+            getattr(axis, field)
+            for axis in self.body.values()
+            for field in ERROR_FIELDS
+        )
+        healthy = (
+            self.gate.mode == Mode.EMERGENCY
+            and not self.runner.active
+            and self.recovery_deadline is None
+            and not self.system_reason()
+            and not fault_reason(self.body, self.names)
+            and 0 <= now - self.positions_at <= self.body_timeout
+            and set(self.positions) == set(self.names)
+            and all(position.valid for position in self.positions.values())
+            and self.emergency_stopped()
+            and self.reboot_wait is None
+            and self.motor.service_is_ready()
+        )
+        if self.heartbeat_recovery.kind == "orin":
+            healthy = healthy and self.gate.check(now, require_action=False)
+        if self.heartbeat_recovery.ready(now, healthy, faulted):
+            self.recovery_automatic = True
+            self.recovery_generation += 1
+            self.recovery_deadline = now + self.settings.recovery_timeout_seconds
+            self.get_logger().info(
+                "Heartbeat stable; automatically recovering to idle. Policy motion remains disabled."
+            )
+            self._recover_foundation(self.recovery_generation)
 
     def sample_health(self):
         now = time.monotonic()
@@ -513,15 +756,20 @@ class RpiSupervisor(Node):
         warning = compute_warning(self.health_sample, self.min_headroom)
         if warning and (
             not getattr(self, "last_compute_warning", "")
-            or now - getattr(self, "compute_warning_at", float("-inf")) >= 30.0
+            or now - getattr(self, "compute_warning_at", float("-inf"))
+            >= self.settings.compute_warning_interval_seconds
         ):
             self.get_logger().warning(warning)
             self.compute_warning_at = now
         self.last_compute_warning = warning
 
     def enter_emergency(self, reason, *, hold_healthy=False):
+        self.manual.targets.clear()
         self.recovery_generation += 1
         self.recovery_deadline = None
+        self.recovery_clear_at = None
+        self.recovery_automatic = False
+        self.heartbeat_recovery.start(reason)
         # Record degraded verdict before the immediate transition to emergency.
         self.get_logger().error(f"Emergency: {reason}")
         # A subsequent actuator fault cannot weaken an all-axis e-stop.
@@ -553,7 +801,7 @@ class RpiSupervisor(Node):
             if self.body_fresh()
             else set()
         )
-        return sorted(set(range(12)) - online)
+        return sorted(set(self.axis_ids) - online)
 
     async def reboot_controllers(self, request, response):
         names = set(request.actuator_names)
@@ -610,12 +858,23 @@ class RpiSupervisor(Node):
             if not response.sent_boards:
                 response.sent_boards = list(result.sent_boards)
                 for board in response.sent_boards:
-                    self.reboot_since.update({board: now, board + 1: now})
+                    self.reboot_since.update(
+                        {
+                            axis: now
+                            for axis, representative in self.controller_boards.items()
+                            if representative == board
+                        }
+                    )
             missing = set(self.missing_controller_axes())
             response.reconnected_boards = [
                 board
                 for board in response.sent_boards
-                if not {board, board + 1} & missing
+                if not {
+                    axis
+                    for axis, representative in self.controller_boards.items()
+                    if representative == board
+                }
+                & missing
             ]
             if len(response.reconnected_boards) == len(response.sent_boards):
                 response.success = result.success
@@ -630,9 +889,25 @@ class RpiSupervisor(Node):
 
     def tick(self):
         now = time.monotonic()
+        self.manual.drag_timeout = float(
+            self.get_parameter("manual_drag_timeout").value
+        )
+        manual_feedback = {
+            name: (
+                p.valid and now - self.positions_at <= self.body_timeout,
+                p.position_degrees,
+                p.velocity_degrees_per_second,
+            )
+            for name, p in self.positions.items()
+        }
+        for name in self.manual.tick(now, manual_feedback):
+            self.get_logger().warning(f"Manual move timed out: {name}")
         self.update_reboot(now)
+        self._advance_recovery()
         if self.recovery_deadline is not None and now >= self.recovery_deadline:
-            self.enter_emergency("Foundation recovery timed out")
+            self.enter_emergency(
+                "Foundation recovery timed out", hold_healthy=self.hold_healthy
+            )
         if self.gate.mode == Mode.EMERGENCY and self.hold_healthy:
             reason = self.system_reason()
             if reason:
@@ -662,7 +937,10 @@ class RpiSupervisor(Node):
             )
             if reason or not self.body_fresh():
                 self.enter_emergency(reason or "Foundation state stream stale")
-        if self.gate.mode == Mode.EMERGENCY and now - self.remote_stop_at >= 1.0:
+        if (
+            self.gate.mode == Mode.EMERGENCY
+            and now - self.remote_stop_at >= self.settings.remote_stop_retry_seconds
+        ):
             self.stop_policy()
         if (
             self.runner.active
@@ -688,7 +966,7 @@ class RpiSupervisor(Node):
         elif (
             self.gate.mode == Mode.EMERGENCY
             and not self.runner.active
-            and now - self.emergency_attempt >= 1.0
+            and now - self.emergency_attempt >= self.settings.emergency_retry_seconds
         ) and not self.emergency_stopped():
             self.emergency_attempt = now
             self.script_name = "emergency"
@@ -700,7 +978,7 @@ class RpiSupervisor(Node):
                     self.enter_local_emergency(self.runner.error)
                 else:
                     self.enter_emergency(self.runner.error)
-            elif now - self.emergency_attempt >= 1.0:
+            elif now - self.emergency_attempt >= self.settings.emergency_retry_seconds:
                 self.emergency_attempt = now
                 self.runner.start(self.emergency_steps())
         elif not self.runner.active and self.script_name:
@@ -730,6 +1008,7 @@ class RpiSupervisor(Node):
                     self.enter_emergency(self.gate.reason)
                 else:
                     self.gate.mode = Mode.READY
+        self._auto_recover_heartbeat(now)
         prompt = self.runner.prompt
         health = self.health_sample
 
@@ -843,6 +1122,8 @@ class RpiSupervisor(Node):
 
     def run_script(self, request, response):
         try:
+            if self.manual.active() and request.name != "shutdown":
+                raise ValueError("Manual movement active; wait until settled")
             if request.name not in self.scripts or request.name == "emergency":
                 raise ValueError("Unknown script; emergency uses its dedicated service")
             if request.name == "startup" and self.gate.mode != Mode.IDLE:
@@ -860,7 +1141,10 @@ class RpiSupervisor(Node):
                 reason = self.local_reason()
                 if reason:
                     raise ValueError(reason)
-                if not all(self.body[name].axis_state == 8 for name in self.names):
+                if not all(
+                    self.body[name].axis_state == MotorState.CLOSED_LOOP_CONTROL
+                    for name in self.names
+                ):
                     raise ValueError("Zero position requires all axes in closed loop")
             if request.name == "shutdown":
                 # Shutdown preempts every script and closes the gate immediately.
@@ -891,6 +1175,8 @@ class RpiSupervisor(Node):
 
     def run(self, request, response):
         try:
+            if self.manual.active():
+                raise ValueError("Manual movement active; wait until settled")
             reason = self.local_reason()
             if reason:
                 raise ValueError(reason)
@@ -934,61 +1220,105 @@ class RpiSupervisor(Node):
         response.success, response.message = True, "emergency latched"
         return response
 
-    def recover(self, request, response):
+    def _advance_recovery(self):
+        if self.recovery_clear_at is None:
+            return
         if (
-            self.gate.mode != Mode.EMERGENCY
-            or self.runner.active
-            or self.reboot_wait is not None
-            or not self.emergency_stopped()
-            or (self.hold_healthy and bool(fault_reason(self.body, self.names)))
+            self.body_fresh()
+            and self.body_at > self.recovery_clear_at
+            and (not self.hold_healthy or not fault_reason(self.body, self.names))
         ):
-            response.success, response.message = (
-                False,
-                "Recovery requires confirmed stopped axes and cleared actuator faults",
-            )
-        else:
-            if not self.motor.service_is_ready():
-                response.success, response.message = (
-                    False,
-                    "Foundation motor service unavailable",
+            self.recovery_clear_at = None
+            self._recover_foundation(self.recovery_generation)
+
+    def _recover_foundation(self, generation):
+        if generation != self.recovery_generation:
+            return
+        if not self.emergency_stopped():
+            self.enter_emergency("Recovery lost confirmed stopped axes")
+            return
+        future = self.motor.call_async(MotorCommand.Request(operation="recover"))
+
+        def complete(result_future):
+            if generation != self.recovery_generation:
+                return
+            try:
+                result = result_future.result()
+                if result is None or not result.success:
+                    raise RuntimeError(
+                        getattr(result, "message", "Foundation recovery failed")
+                    )
+                if (
+                    self.gate.mode != Mode.EMERGENCY
+                    or self.runner.active
+                    or self.reboot_wait is not None
+                    or not self.emergency_stopped()
+                    or (
+                        (self.hold_healthy or self.recovery_automatic)
+                        and bool(fault_reason(self.body, self.names))
+                    )
+                ):
+                    raise RuntimeError("Recovery lost stopped, fault-free feedback")
+                self.recovery_deadline = None
+                self.gate.recover()
+                self.recovery_automatic = False
+                self.hold_healthy = False
+            except (OSError, RuntimeError, ValueError) as error:
+                self.enter_emergency(str(error), hold_healthy=self.hold_healthy)
+
+        future.add_done_callback(complete)
+
+    def recover(self, request, response):
+        try:
+            if (
+                self.gate.mode != Mode.EMERGENCY
+                or self.runner.active
+                or self.reboot_wait is not None
+                or self.recovery_deadline is not None
+                or not self.emergency_stopped()
+            ):
+                raise ValueError(
+                    "Recovery requires confirmed stopped axes and no pending recovery"
                 )
-                return response
+            self.recovery_automatic = False
+            selected = recovery_axes(self.body, self.names)
+            if not self.motor.service_is_ready():
+                raise ValueError("Foundation motor service unavailable")
             self.recovery_generation += 1
             generation = self.recovery_generation
-            self.recovery_deadline = time.monotonic() + 3.0
-            future = self.motor.call_async(MotorCommand.Request(operation="recover"))
+            self.recovery_deadline = (
+                time.monotonic() + self.settings.recovery_timeout_seconds
+            )
+            if selected:
+                future = self.motor.call_async(
+                    MotorCommand.Request(
+                        operation="clear_errors", actuator_names=list(selected)
+                    )
+                )
 
-            def complete(result_future):
-                if generation != self.recovery_generation:
-                    return
-                self.recovery_deadline = None
-                try:
-                    result = result_future.result()
-                    if result is None or not result.success:
-                        raise RuntimeError(
-                            getattr(result, "message", "Foundation recovery failed")
-                        )
-                    if (
-                        self.gate.mode != Mode.EMERGENCY
-                        or self.runner.active
-                        or self.reboot_wait is not None
-                        or not self.emergency_stopped()
-                        or (
-                            self.hold_healthy
-                            and bool(fault_reason(self.body, self.names))
-                        )
-                    ):
-                        raise RuntimeError("Recovery lost confirmed stopped axes")
-                    self.gate.recover()
-                    self.hold_healthy = False
-                except (OSError, RuntimeError, ValueError) as error:
-                    self.enter_emergency(str(error), hold_healthy=self.hold_healthy)
+                def cleared(result_future):
+                    if generation != self.recovery_generation:
+                        return
+                    try:
+                        result = result_future.result()
+                        if result is None or not result.success:
+                            raise RuntimeError(
+                                getattr(result, "message", "Motor fault clear failed")
+                            )
+                        # CAN send success is not controller acknowledgement.
+                        self.recovery_clear_at = time.monotonic()
+                    except (OSError, RuntimeError, ValueError) as error:
+                        self.enter_emergency(str(error), hold_healthy=self.hold_healthy)
 
-            future.add_done_callback(complete)
+                future.add_done_callback(cleared)
+            else:
+                self._recover_foundation(generation)
             response.success, response.message = (
                 True,
-                "recovery requested; wait for idle status",
+                "recovery requested; clearing all motor errors; wait for idle status",
             )
+        except (OSError, RuntimeError, ValueError) as error:
+            response.success, response.message = False, str(error)
         return response
 
 
@@ -1013,13 +1343,17 @@ def main(args=None):
                     # No ROS calls if another owner already shut down the context.
                     if rclpy.ok():
                         node.enter_emergency("RPi Supervisor exiting")
-                        deadline = time.monotonic() + 3.0
+                        deadline = (
+                            time.monotonic() + node.settings.shutdown_timeout_seconds
+                        )
                         while (
                             rclpy.ok()
                             and node.runner.active
                             and time.monotonic() < deadline
                         ):
-                            rclpy.spin_once(node, timeout_sec=0.02)
+                            rclpy.spin_once(
+                                node, timeout_sec=node.settings.tick_period_seconds
+                            )
                 except ExternalShutdownException:
                     pass
                 finally:

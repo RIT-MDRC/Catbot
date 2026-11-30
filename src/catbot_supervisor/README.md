@@ -36,6 +36,9 @@ ros2 launch catbot_supervisor rpi.launch.py network_interface:=eth0
 ros2 launch catbot_supervisor orin.launch.py policy_bundle:=/absolute/path/to/bundle policy_device:=cuda:0
 ```
 
+For configurable timeouts, script budgets, health limits and hardware files, see
+[launch and hardware configuration](CONFIGURATION.md).
+
 Keep the existing Orin sensors/kinematics feedback provider running. It must use
 the same policy/model/mapping contract. `mapping_file` selects the Pi's complete
 actuator roster; Orin's mapping must agree. `foundation_pid:=123` can override
@@ -100,7 +103,22 @@ homing and calibrating axes receive IDLE. Status names the unavailable actuator
 or the actuator and raw fault flags. Hardware may independently drop a faulted
 axis out of closed loop.
 
-After clearing the underlying fault/errors, call `/rpi/supervisor/recover`.
+Heartbeat-only emergencies automatically recover to idle after one continuous
+second of fresh, fault-free feedback and confirmed stopped axes. The stability
+period is the `heartbeat_recovery_seconds` ROS parameter. This covers motor CAN
+heartbeat loss and Orin heartbeat loss; operator emergency, controller faults,
+and script/action-stream failures still require explicit recovery. No policy
+restart, arming, or position command is issued by automatic recovery.
+
+After resolving the underlying cause, call `/rpi/supervisor/recover` with `{}`.
+Recovery sends Clear_Errors to every configured motor controller, including
+axes with encoder/controller faults, then applies the original stopped-axis
+recovery checks. Local fault stops retaining healthy motor holds still require
+fault-free feedback. An all-axis operator stop can return to idle while axes
+remain disarmed; this does not certify that a persistent hardware fault is fixed.
+Recovery does not calibrate, home, arm motors, or send position targets.
+Release the physical switch before later
+re-arming, and wait for idle status before continuing.
 Recovery requires fresh feedback, no actuator faults, and every axis either IDLE
 or healthy in closed loop. It clears the command latch without changing states
 or targets; status becomes `idle`, and scripts/policy require explicit requests.
@@ -238,8 +256,10 @@ Before policy start, the Pi startup script waits for the Orin preflight verdict.
 Orin publishes `ClockProbe` and Pi returns `ClockReply` with receive/send times.
 Orin computes the four-timestamp offset and half-RTT uncertainty bound, rejects
 replays, delayed replies and local clock steps, and requires
-`abs(offset) + uncertainty <= clock_tolerance` (20 ms default). Estimates expire
-after two seconds. Orin also requires known temperature below 80 C and at least
+`abs(offset) + uncertainty <= clock_tolerance` (50 ms default). Clock advisory
+warnings are logged only when the absolute offset exceeds 15 ms; uncertainty
+still contributes to the preflight safety bound. Estimates expire after two
+seconds. Orin also requires known temperature below 80 C and at least
 1 GiB free disk. The bounded compute allocation probe in the selected CPU/CUDA
 inference environment and CPU/memory telemetry failures produce log warnings
 rather than blocking preflight. Actual policy load, verified contract, and fresh

@@ -15,9 +15,25 @@ class ManualTarget:
 class ManualControl:
     """Track accepted targets and session-local ordering using monotonic time."""
 
-    def __init__(self, drag_timeout=0.5, move_timeout=15.0):
-        if not all(math.isfinite(x) and x > 0 for x in (drag_timeout, move_timeout)):
+    def __init__(
+        self,
+        drag_timeout=0.5,
+        move_timeout=15.0,
+        position_tolerance=1.0,
+        velocity_tolerance=1.0,
+    ):
+        if not all(
+            math.isfinite(x) and x > 0
+            for x in (
+                drag_timeout,
+                move_timeout,
+                position_tolerance,
+                velocity_tolerance,
+            )
+        ):
             raise ValueError("manual timeouts must be finite and positive")
+        self.position_tolerance = position_tolerance
+        self.velocity_tolerance = velocity_tolerance
         self.drag_timeout = drag_timeout
         self.move_timeout = move_timeout
         self.targets = {}
@@ -58,8 +74,8 @@ class ManualControl:
                     valid
                     and math.isfinite(position)
                     and math.isfinite(velocity)
-                    and abs(position - target.position) <= 1.0
-                    and abs(velocity) <= 1.0
+                    and abs(position - target.position) <= self.position_tolerance
+                    and abs(velocity) <= self.velocity_tolerance
                 ):
                     del self.targets[axis]
         return timed_out
