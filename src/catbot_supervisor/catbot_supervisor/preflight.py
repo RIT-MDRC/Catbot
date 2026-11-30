@@ -13,12 +13,50 @@ from catbot_policy.configuration import inference_python
 from catbot_policy.worker_launch import WorkerLaunchSpec
 
 
+def pi_link_status(received, now, timeout):
+    """Report observed supervisor availability without guessing physical power state."""
+    age = None if received is None else now - received
+    available = age is not None and 0 <= age <= timeout
+    return {
+        "available": available,
+        "state": "connected"
+        if available
+        else "waiting"
+        if received is None
+        else "lost",
+        "last_probe_age_seconds": age,
+        "reason": ""
+        if available
+        else (
+            "Pi unavailable: "
+            + (
+                "no supervisor probes received"
+                if received is None
+                else "supervisor connection lost"
+            )
+            + ". Pi may be powered off, disconnected, or its supervisor stopped. "
+            "Power on the Pi and start its supervisor; policy and motion remain blocked."
+        ),
+    }
+
+
+def policy_fault(*, running, error, ready, action_at, now, timeout):
+    """An intentionally stopped policy is standby; failures remain visible."""
+    if not running:
+        return error
+    if not ready:
+        return "policy not ready"
+    if action_at is None or not 0 <= now - action_at <= timeout:
+        return "policy action stream unavailable"
+    return ""
+
+
 def seconds(stamp):
     return stamp.sec + stamp.nanosec * 1e-9
 
 
 class ClockMonitor:
-    def __init__(self, tolerance=0.02, max_age=2.0, max_rtt=0.15):
+    def __init__(self, tolerance=0.05, max_age=2.0, max_rtt=0.15):
         if not all(math.isfinite(v) and v > 0 for v in (tolerance, max_age, max_rtt)):
             raise ValueError("Clock limits must be positive and finite")
         self.tolerance, self.max_age, self.max_rtt = tolerance, max_age, max_rtt
@@ -70,10 +108,18 @@ class ClockMonitor:
         return ""
 
     def status(self, now):
+        reason = self.verdict(now)
+        bound = (
+            abs(self.offset) + self.uncertainty
+            if self.offset is not None and self.uncertainty is not None
+            else None
+        )
         return {
             "offset_seconds": self.offset,
             "uncertainty_seconds": self.uncertainty,
-            "reason": self.verdict(now),
+            "bound_seconds": bound,
+            "warning": not reason and bound is not None and bound >= 0.02,
+            "reason": reason,
         }
 
 
@@ -172,8 +218,11 @@ class ComputeProbe:
 def verdict(resources, clock, compute, now, max_temperature, min_disk):
     if resources is None:
         return "resource sample unavailable"
-    if resources["errors"]:
-        return "; ".join(resources["errors"])
+    errors = [
+        error for error in resources["errors"] if not error.startswith("cpu/memory:")
+    ]
+    if errors:
+        return "; ".join(errors)
     if (
         resources["temperature_c"] is None
         or resources["temperature_c"] >= max_temperature
@@ -181,6 +230,16 @@ def verdict(resources, clock, compute, now, max_temperature, min_disk):
         return "Orin temperature exceeds limit"
     if resources["disk_free_bytes"] < min_disk:
         return "Orin disk space below limit"
-    if not compute.available:
-        return compute.reason
     return clock.verdict(now)
+
+
+def compute_warning(resources, compute):
+    """Report compute probe and CPU telemetry issues without blocking startup."""
+    issues = (
+        []
+        if resources is None
+        else [error for error in resources["errors"] if error.startswith("cpu/memory:")]
+    )
+    if not compute.available and compute.reason != "compute probe pending":
+        issues.append(compute.reason or "compute device unavailable")
+    return "; ".join(issues)

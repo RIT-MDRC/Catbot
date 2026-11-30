@@ -67,6 +67,16 @@ def _profile(actuator: Actuator) -> profile_actions.ActuatorMotionProfile:
     return profile_actions.get_profile(actuator.profile)
 
 
+@device_action(ctx)
+def get_logical_position_limits(actuator: Actuator) -> tuple[float, float]:
+    """Return the active motion profile's logical bounds in degrees."""
+    profile = _profile(actuator)
+    return (
+        profile_actions.position_to_degrees(profile, profile.position_min),
+        profile_actions.position_to_degrees(profile, profile.position_max),
+    )
+
+
 def _direction(actuator: Actuator) -> float:
     return -1.0 if _profile(actuator).inverted else 1.0
 
@@ -199,10 +209,14 @@ def validate_target_position(actuator: Actuator, value: float, unit="degrees") -
 
 
 @device_action(ctx)
-def set_target_position(actuator: Actuator, value: float, unit="degrees") -> bool:
+def set_target_position(
+    actuator: Actuator, value: float, unit="degrees", *, auto_arm=True
+) -> bool:
     """Validate a logical target against the profile and send it to the motor."""
     return motor_actions.set_target_position(
-        actuator.motor, validate_target_position(actuator, value, unit)
+        actuator.motor,
+        validate_target_position(actuator, value, unit),
+        auto_arm=auto_arm,
     )
 
 
@@ -293,3 +307,17 @@ def _nonlinear_motor_turns_per_degree(actuator: Actuator, angle: float) -> float
     )
     pitch = profile_actions.ballscrew_pitch_centimeters(linkage)
     return dx_per_radian * math.pi / 180.0 / pitch * _direction(actuator)
+
+
+@device_action(ctx)
+def get_trajectory_acceleration_motor_turns(actuator: Actuator) -> float:
+    return actuator.trajectory_acceleration_motor_turns
+
+
+@device_action(ctx)
+def set_controller_gains(
+    actuator: Actuator, position: float, velocity: float, integrator: float
+) -> bool:
+    return motor_actions.set_controller_gains(
+        actuator.motor, position, velocity, integrator
+    )

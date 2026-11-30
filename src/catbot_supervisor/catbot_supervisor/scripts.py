@@ -2,7 +2,11 @@
 
 from dataclasses import dataclass
 from importlib.metadata import entry_points
+from uuid import uuid4
 
+from foundation.protocol import MotorState
+
+from catbot_supervisor.rpi_configuration import OperationalSettings
 
 @dataclass(frozen=True)
 class Step:
@@ -11,12 +15,12 @@ class Step:
     names: tuple[str, ...] = ()
     state: int = 0
     timeout: float = 3.0
-
+    positions: tuple[float, ...] = ()
 
 def maintenance(names, state=None):
     steps = [
         Step("motor", "idle"),
-        Step("wait_state", state=1),
+        Step("wait_state", state=MotorState.IDLE),
         Step("motor", "clear_errors"),
         Step("wait_clear"),
     ]
@@ -25,19 +29,24 @@ def maintenance(names, state=None):
             steps += [
                 Step("motor", "state", (name,), state),
                 Step("wait_state", names=(name,), state=state),
-                Step("wait_state", names=(name,), state=1, timeout=30.0),
+                Step("wait_state", names=(name,), state=MotorState.IDLE, timeout=30.0),
             ]
+    return steps + arm_steps(names)
+
+
+def arm_steps(names):
+    """Request closed loop only, without configuration or target writes."""
+    steps = []
     for name in names:
         steps += [
-            Step("motor", "trajectory", (name,)),
-            Step("motor", "hold", (name,)),
-            Step("motor", "state", (name,), 8),
+            Step("motor", "state", (name,), MotorState.CLOSED_LOOP_CONTROL),
             Step("wait_ready", names=(name,)),
         ]
     return steps
 
 
-def registry():
+def registry(settings: OperationalSettings | None = None):
+    configured = settings if settings is not None else OperationalSettings()
     scripts = {
         "startup": lambda names: (
             [
@@ -48,11 +57,11 @@ def registry():
                 Step("wait_policy_ready", timeout=120.0),
                 Step("wait_link", timeout=120.0),
             ]
-            + maintenance(names, 4)
+            + maintenance(names, MotorState.MOTOR_CALIBRATION)
         ),
         "shutdown": lambda names: [
             Step("motor", "idle"),
-            Step("wait_state", state=1),
+            Step("wait_state", state=MotorState.IDLE),
             Step("job_stop", "policy"),
             Step("wait_policy_stopped", timeout=8.0),
         ],
@@ -60,17 +69,46 @@ def registry():
             Step("wait_health", timeout=5.0),
             Step("wait_preflight", timeout=120.0),
             Step("motor", "idle"),
-            Step("wait_state", state=1),
+            Step("wait_state", state=MotorState.IDLE),
             Step("job_restart", "policy", timeout=8.0),
             Step("wait_policy_ready", timeout=120.0),
             Step("wait_link", timeout=120.0),
             *maintenance(names),
         ],
-        "emergency": lambda names: [Step("motor", "idle"), Step("wait_state", state=1)],
-        "home": lambda names: maintenance(names, 11),
-        "calibrate": lambda names: maintenance(names, 4),
-        "full_calibrate": lambda names: maintenance(names, 3),
+        "emergency": lambda names: [
+            Step("motor", "emergency"),
+            Step("wait_state", state=MotorState.IDLE),
+        ],
+        "home": lambda names: maintenance(names, MotorState.HOMING),
+        "calibrate": lambda names: calibrate_robot(
+            names, front_flexion_degrees=configured.front_flexion_clearance_degrees
+        ),
+        "full_calibrate": lambda names: calibrate_robot(
+            names, front_flexion_degrees=configured.front_flexion_clearance_degrees
+        ),
         "clear_errors": lambda names: maintenance(names),
+        "sample_home": lambda names: prompted_maintenance(names, MotorState.HOMING),
+        "sample_calibrate": lambda names: prompted_maintenance(
+            names, MotorState.MOTOR_CALIBRATION
+        ),
+        "home_robot": lambda names: home_robot(
+            names, front_flexion_degrees=configured.front_flexion_clearance_degrees
+        ),
+        "zero_all": zero_all,
+    }
+    for leg in ("fl", "fr", "bl", "br"):
+        for joint in ("a", "f", "k"):
+            axis = leg + joint
+            scripts[f"zero_{axis}"] = lambda names, selected=axis: zero_position(
+                names, (selected,)
+            )
+    scripts = {
+        name: (
+            lambda names, factory=factory: [
+                configured.step(step) for step in factory(names)
+            ]
+        )
+        for name, factory in scripts.items()
     }
     for plugin in entry_points(group="catbot_supervisor.scripts"):
         if plugin.name in scripts:
@@ -79,17 +117,176 @@ def registry():
     return scripts
 
 
+def zero_all(names):
+    names = tuple(names)
+    steps = zero_position(names, names)
+    return [
+        Step("position", names=names, positions=steps[1].positions),
+        Step("wait_ready", names=names, timeout=5.0),
+        steps[2],
+    ]
+
+
+def zero_position(names, selected):
+    """Move selected already-ready axes to logical zero without arming them."""
+    names, selected = tuple(names), tuple(selected)
+    if (
+        not names
+        or len(set(names)) != len(names)
+        or not selected
+        or len(set(selected)) != len(selected)
+        or not set(selected).issubset(names)
+    ):
+        raise ValueError("Zero position requires distinct configured actuator names")
+    zero = (0.0,) * len(selected)
+    return [
+        Step("wait_ready", names=names, timeout=5.0),
+        Step("position_armed", names=selected, positions=zero),
+        Step("wait_position", names=selected, positions=zero, timeout=15.0),
+    ]
+
+
+def calibrate_robot(names, *, front_flexion_degrees=30.0):
+    """Calibrate, hold abduction, home in order, then settle every joint at zero."""
+    groups = (
+        ("flk", "frk", "blk", "brk", "flf", "frf", "blf", "brf"),
+        ("bla", "bra"),
+        ("fla", "fra"),
+    )
+    required = {name for group in groups for name in group}
+    if len(names) != len(required) or set(names) != required:
+        raise ValueError(
+            "Robot calibration requires the complete standard 12-actuator roster"
+        )
+    steps = [
+        Step("motor", "idle"),
+        Step("wait_state", state=MotorState.IDLE),
+        Step("motor", "clear_errors"),
+        Step("wait_clear"),
+        Step("motor", "state", tuple(names), MotorState.FULL_CALIBRATION_SEQUENCE),
+        Step(
+            "wait_cycle",
+            names=tuple(names),
+            state=MotorState.FULL_CALIBRATION_SEQUENCE,
+            timeout=60.0,
+        ),
+        *arm_steps(("fla", "fra", "bla", "bra")),
+    ]
+    for group in groups:
+        if group == ("fla", "fra"):
+            front = ("flf", "frf")
+            steps += [
+                Step(
+                    "position",
+                    names=front,
+                    positions=(front_flexion_degrees, front_flexion_degrees),
+                ),
+                Step(
+                    "wait_position",
+                    names=front,
+                    positions=(front_flexion_degrees, front_flexion_degrees),
+                    timeout=15.0,
+                ),
+            ]
+        steps += [
+            Step("motor", "state", group, MotorState.HOMING),
+            Step("wait_cycle", names=group, state=MotorState.HOMING, timeout=30.0),
+            *arm_steps(group),
+        ]
+    zero = (0.0,) * len(names)
+    return steps + [
+        Step("position", names=tuple(names), positions=zero),
+        Step("wait_position", names=tuple(names), positions=zero, timeout=15.0),
+    ]
+
+
+def home_robot(names, *, front_flexion_degrees=30.0):
+    """Home knees/flexion together, then approved abduction. Never clear faults."""
+    groups = (
+        ("flk", "frk", "blk", "brk", "flf", "frf", "blf", "brf"),
+        ("fla", "fra", "bla", "bra"),
+    )
+    if set(names) != {name for group in groups for name in group}:
+        raise ValueError("home_robot requires the complete standard 12-actuator roster")
+    steps = [Step("motor", "idle"), Step("wait_state", state=MotorState.IDLE)]
+    for index, group in enumerate(groups):
+        if index == 1:
+            front = ("flf", "frf")
+            steps += [
+                Step(
+                    "position",
+                    names=front,
+                    positions=(front_flexion_degrees, front_flexion_degrees),
+                ),
+                Step(
+                    "wait_position",
+                    names=front,
+                    positions=(front_flexion_degrees, front_flexion_degrees),
+                    timeout=15.0,
+                ),
+                Step("delay", timeout=15.0),
+                Step(
+                    "wait_operator",
+                    "Confirm that the front legs are clear before "
+                    "abduction/adduction homing. Confirming allows the motors to move.",
+                    timeout=120.0,
+                ),
+                Step("delay", timeout=15.0),
+            ]
+        if index == 0:
+            steps += [
+                Step("motor", "state", group, MotorState.HOMING),
+                Step("wait_cycle", names=group, state=MotorState.HOMING, timeout=30.0),
+                *arm_steps(group),
+            ]
+        else:
+            for name in group:
+                steps += [
+                    Step("motor", "state", (name,), MotorState.HOMING),
+                    Step("wait_state", names=(name,), state=MotorState.HOMING),
+                    Step(
+                        "wait_state", names=(name,), state=MotorState.IDLE, timeout=30.0
+                    ),
+                    *arm_steps((name,)),
+                ]
+        steps.append(Step("delay", timeout=15.0))
+    return steps
+
+
+def prompted_maintenance(names, state):
+    """Example: confirm the setup, then approve each axis before it can move.
+
+    State 11 is controller homing; state 4 is motor calibration, not joint-zero
+    measurement. Adapt prompts and axis selection to the physical procedure.
+    Existing maintenance finishes by requesting closed loop for each axis.
+    """
+    steps = []
+    for step in maintenance(names, state):
+        if step.kind == "motor" and step.operation == "state" and step.state == state:
+            steps.append(
+                Step(
+                    "wait_operator",
+                    f"Support the robot and check clearance for {step.names[0]}. "
+                    f"Confirm to request controller state {state}; this can move the motor.",
+                    timeout=120.0,
+                )
+            )
+        steps.append(step)
+    return steps
+
+
 class ScriptRunner:
     """One step per tick; emergency replacement never waits for an old future."""
 
-    def __init__(self, dispatch, satisfied):
+    def __init__(self, dispatch, satisfied, describe_timeout=None):
         self.dispatch, self.satisfied = dispatch, satisfied
+        self.describe_timeout = describe_timeout
         self.steps = []
         self.index = 0
         self.deadline = None
         self.future = None
         self.error = ""
-
+        self.prompt = None
     @property
     def active(self):
         return self.index < len(self.steps) and not self.error
@@ -98,7 +295,15 @@ class ScriptRunner:
         self.steps, self.index = list(steps), 0
         self.deadline = self.future = None
         self.error = ""
+        self.prompt = None
 
+    def respond(self, token, now):
+        if not self.active or self.prompt is None or token != self.prompt["id"]:
+            raise ValueError("No matching operator prompt")
+        if self.deadline is None or now >= self.deadline:
+            raise ValueError("Operator prompt expired")
+        self.index += 1
+        self.deadline = self.future = self.prompt = None
     def tick(self, now):
         if not self.active:
             return
@@ -106,10 +311,20 @@ class ScriptRunner:
         try:
             if self.deadline is None:
                 self.deadline = now + step.timeout
+            if step.kind == "delay":
+                if now >= self.deadline:
+                    self.index += 1
+                    self.deadline = None
+                return
             if now >= self.deadline:
+                detail = self.describe_timeout(step) if self.describe_timeout else None
                 raise RuntimeError(
-                    f"Script step timed out: {step.kind} {step.operation}"
+                    detail or f"Script step timed out: {step.kind} {step.operation}"
                 )
+            if step.kind == "wait_operator":
+                if self.prompt is None:
+                    self.prompt = {"id": uuid4().hex, "text": step.operation}
+                return
             if not step.kind.startswith("wait_") and self.future is None:
                 self.future = self.dispatch(step)
             done = (
@@ -127,3 +342,4 @@ class ScriptRunner:
             self.deadline = self.future = None
         except (RuntimeError, ValueError, OSError, KeyError) as error:
             self.error = str(error)
+            self.prompt = None

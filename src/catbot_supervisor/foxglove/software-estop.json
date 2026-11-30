@@ -1,0 +1,34 @@
+{
+  "configById": {
+    "CallService!estop": {
+      "serviceName": "/rpi/supervisor/emergency",
+      "requestPayload": "{}",
+      "buttonText": "E-STOP \u2014 DISARM",
+      "buttonColor": "#d32f2f",
+      "buttonTooltip": "Latch emergency and disarm all motors",
+      "editingMode": false,
+      "timeoutSeconds": 3.0,
+      "foxglovePanelTitle": "E-STOP \u2014 DISARM"
+    },
+    "RawMessages!piStatus": {
+      "topicPath": "/rpi/supervisor/status",
+      "diffEnabled": false,
+      "diffMethod": "custom",
+      "diffTopicPath": "",
+      "showFullMessageForDiff": false,
+      "foxglovePanelTitle": "Pi status / available scripts"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "linkedGlobalVariables": [],
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "column",
+    "first": "CallService!estop",
+    "second": "RawMessages!piStatus",
+    "splitPercentage": 30
+  }
+}

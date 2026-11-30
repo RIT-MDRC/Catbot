@@ -5,8 +5,11 @@
   <maintainer email="hiroto125takeuchi@gmail.com">catbot</maintainer><license>MIT</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend><exec_depend>std_msgs</exec_depend>
+  <exec_depend>rcl_interfaces</exec_depend>
   <exec_depend>std_srvs</exec_depend><exec_depend>catbot_interfaces</exec_depend>
   <exec_depend>catbot_policy</exec_depend><exec_depend>foundation</exec_depend>
   <exec_depend>launch_ros</exec_depend>
+  <exec_depend>rosbag2_transport</exec_depend>
+  <exec_depend>rosbag2_storage_mcap</exec_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

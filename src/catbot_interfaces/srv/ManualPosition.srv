@@ -1,0 +1,8 @@
+string client_id
+uint64 sequence
+string actuator_name
+float64 position_degrees
+bool streaming
+---
+bool success
+string message

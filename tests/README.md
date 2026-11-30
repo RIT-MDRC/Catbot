@@ -51,3 +51,18 @@ stdlib fake inference worker. It checks sequential startup, a closed gate before
 running, forwarding acknowledgements, stale-stream emergency disarm, explicit
 recovery, and shutdown. Foundation hardware and Pi health readings are doubled;
 this does not establish physical motor behavior or measured Pi CPU headroom.
+
+The local calibration ROS test requests full calibration as one batch, simulates
+different per-axis completion times and calibration substates, and checks that
+no arming request occurs while any actuator remains in calibration or homing.
+It checks all four abduction/adduction axes are armed before the first homing
+group, the ordered homing groups, settled +30-degree front-flexion move,
+immediate front-abduction homing after that move settles, the final move of all
+12 actuators to zero, and final holding without policy. Completion waits for
+settled measured feedback from every actuator, including a delayed final joint.
+Both real-adapter ROS tests reject trajectory/hold commands from the supervisor
+to verify that arming requests only closed loop and preserves existing controller
+configuration and targets. The explicit +30-degree position command is retained.
+Foundation doubles check automatic move-mode selection, target delivery after
+closed-loop feedback, preserved speed/acceleration limits, sparse batch
+validation, and emergency latching across queued moves and explicit recovery.

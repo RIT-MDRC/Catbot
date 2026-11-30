@@ -104,8 +104,24 @@ A rejected message sends no targets. An error on an omitted actuator does not
 block the named subset. CAN frames cannot be sent atomically, so a transport
 failure after validation is logged for the affected actuator.
 
+For an explicit move that also selects position/trapezoidal mode and enters
+closed loop automatically, publish the same message to
+`/body/control/move/position`. Idle axes wait for a closed-loop heartbeat before
+receiving their target. Speed/acceleration limits are preserved. The streaming
+`/body/control/position` path still requires closed-loop axes and never re-arms
+them; Pi policy forwarding retains its explicit RUN gate. Invalid batches send
+no targets; a send failure disarms the selected batch.
+
 `/body/control/motor` provides `catbot_interfaces/srv/MotorCommand` for immediate
-`idle`, `clear_errors`, `trajectory`, `hold`, or explicit `state` requests.
+`idle`, `emergency`, `fault_stop`, `recover`, `clear_errors`, `trajectory`,
+`hold`, or explicit `state` requests. Arming (`state: 8`) sends only the
+axis-state request. An `emergency` request requires the complete roster, latches
+motion/arm requests off, and requests IDLE. `fault_stop` also latches motion
+off but retains healthy closed-loop axes. `clear_errors` leaves the latch set.
+`recover` requires fresh axes across the complete roster. Following an explicit
+emergency, every axis must be IDLE. After `fault_stop`, healthy axes may remain
+closed-loop while faulted axes must be cleared and stopped. Recovery clears the
+latch without changing axis states or targets.
 An empty actuator-name list selects the complete configured roster, including
 unresponsive axes for disarm. Requests validate names and operation before I/O;
 non-idle operations retain heartbeat, fault, and encoder checks where required.
@@ -122,6 +138,13 @@ actuator is included in CAN axis-ID order with its position in degrees and
 velocity in degrees per second. Encoder feedback older than 0.25 seconds, or
 feedback that has not arrived yet, is represented by `valid: false` and `NaN`
 position and velocity values.
+
+Readiness also requires fresh encoder feedback and a valid logical conversion;
+closed-loop state with zero controller fault masks alone does not imply readiness.
+Each check captures one motor snapshot before sampling the monotonic clock, then
+uses that same snapshot for conversion and the published readiness/fault fields.
+This prevents a concurrent CAN update from making fresh data appear to have a
+future timestamp. The heartbeat and encoder freshness limits remain enforced.
 
 ```bash
 ros2 topic echo /body/state/position \

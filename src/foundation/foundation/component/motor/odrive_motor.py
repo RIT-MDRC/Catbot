@@ -1,5 +1,5 @@
 import logging
-import os
+import math
 import time
 from dataclasses import dataclass
 from typing import cast
@@ -14,16 +14,19 @@ from state_management import (
     identifier,
 )
 
+from foundation.protocol import COMMAND_BITS, COMMAND_MASK, DBC_FILE, HEARTBEAT_COMMAND
+
 from ..can import can_actions
 from .odrive_enums import AxisError, ControlMode, InputMode, MotorState
 
 logger = logging.getLogger(__name__)
 ODRIVE_CAN_DB = cast(
     Database,
-    cantools.database.load_file(
-        os.path.dirname(__file__) + "/odrive-cansimple.dbc"
-    ),
+    cantools.database.load_file(DBC_FILE),
 )
+
+if ODRIVE_CAN_DB.get_message_by_name("Heartbeat").frame_id != HEARTBEAT_COMMAND:
+    raise ValueError("Heartbeat command does not match the configured DBC")
 
 
 @device
@@ -42,6 +45,9 @@ class ODriveMotor:
     current_velocity: float | None = None
     last_heartbeat_time: float | None = None
     last_encoder_estimate_time: float | None = None
+    last_motion_arm_request_time: float | None = None
+    pending_motion: tuple[str, dict, ControlMode, InputMode] | None = None
+    controller_mode_configured: bool = False
 
     motor_error: int = 0
     encoder_error: int = 0
@@ -52,9 +58,20 @@ class ODriveMotor:
     sensorless_error_flag: bool = False
     controller_error_flag: bool = False
 
+    controller_reboot_axis: int | None = None
+    encoder_log_period_seconds: float = 1.0
+    last_encoder_log_time: float = float("-inf")
+    heartbeat_timeout_seconds: float = 0.5
+    encoder_timeout_seconds: float = 0.25
+    motor_arm_timeout_seconds: float = 0.5
+
     strict_bounds: bool = True
 
     def __post_init__(self):
+        if type(self.axisID) is not int or not 0 <= self.axisID < (
+            1 << (11 - COMMAND_BITS)
+        ):
+            raise ValueError("CAN axisID is outside the configured standard-ID layout")
         can_actions.add_listener(
             self.bus, self.axisID, lambda msg: read_message(self, msg)
         )
@@ -80,6 +97,8 @@ class ODriveMotorState:
     sensorless_error_flag: bool
     controller_error_flag: bool
 
+    controller_reboot_axis: int | None = None
+
     @property
     def axisID(self) -> int:
         """Preserve the configured ODrive axis field spelling for consumers."""
@@ -99,7 +118,7 @@ EVENT_IGNORE = [
 
 
 def read_message(motor: ODriveMotor, msg):
-    msg_id = msg.arbitration_id & 0x1F
+    msg_id = msg.arbitration_id & COMMAND_MASK
     msg_db = ODRIVE_CAN_DB.get_message_by_frame_id(msg_id)
     if msg_db.name in EVENT_HANDLE:
         EVENT_HANDLE[msg_db.name](motor, msg_db.decode(msg.data))
@@ -129,6 +148,9 @@ def read_heartbeat(motor: ODriveMotor, data):
     motor.sensorless_error_flag = bool(
         motor.axis_error & AxisError.SENSORLESS_ESTIMATOR_FAILED
     )
+    if state != MotorState.CLOSED_LOOP_CONTROL or motor.axis_error:
+        # Calibration/homing and controller restarts may change firmware modes.
+        motor.controller_mode_configured = False
     if motor.current_state != state:
         motor.current_state = state
         logger.info(
@@ -141,17 +163,37 @@ def read_heartbeat(motor: ODriveMotor, data):
             logger.error(
                 f"Axis {motor.axisID} Error w/ following data: " + str(axis_error)
             )
+    pending = motor.pending_motion
+    if pending is not None:
+        requested_at = motor.last_motion_arm_request_time
+        if (
+            motor.axis_error
+            or requested_at is None
+            or time.monotonic() - requested_at > motor.motor_arm_timeout_seconds
+            or state not in (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
+        ):
+            set_axis_state(motor, MotorState.IDLE)
+        elif state == MotorState.CLOSED_LOOP_CONTROL:
+            motor.pending_motion = None
+            if not _send_motion(motor, *pending, auto_arm=False):
+                set_axis_state(motor, MotorState.IDLE)
+    if state == MotorState.CLOSED_LOOP_CONTROL:
+        motor.last_motion_arm_request_time = None
 
 
 @event_decorator("Get_Encoder_Estimates")
 def update_estimates(motor: ODriveMotor, data):
     posEstimate = data["Pos_Estimate"]
     velEstimate = data["Vel_Estimate"]
-    if motor.current_position != posEstimate or motor.current_velocity != velEstimate:
-        logger.info(f"New Axis {motor.axisID} Encoder Estimates {data}")
+    now = time.monotonic()
+    if (
+        motor.current_position != posEstimate or motor.current_velocity != velEstimate
+    ) and now - motor.last_encoder_log_time >= motor.encoder_log_period_seconds:
+        logger.debug("Axis %s Encoder Estimates %s", motor.axisID, data)
+        motor.last_encoder_log_time = now
     motor.current_position = posEstimate
     motor.current_velocity = velEstimate
-    motor.last_encoder_estimate_time = time.monotonic()
+    motor.last_encoder_estimate_time = now
 
     position = motor.current_position
     velocity = motor.current_velocity
@@ -236,19 +278,54 @@ def get_names() -> tuple[str, ...]:
     return tuple(ctx.store)
 
 
+def validate_feedback_timeouts(heartbeat, encoder, arm):
+    for name, value in (
+        ("heartbeat", heartbeat),
+        ("encoder", encoder),
+        ("motor arm", arm),
+    ):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+        ):
+            raise ValueError(f"{name} timeout must be positive and finite")
+
+
+@device_action(ctx)
+def set_feedback_timeouts(motor: ODriveMotor, heartbeat, encoder, arm):
+    """Configure feedback gates without changing controller state or targets."""
+    validate_feedback_timeouts(heartbeat, encoder, arm)
+    motor.heartbeat_timeout_seconds = heartbeat
+    motor.encoder_timeout_seconds = encoder
+    motor.motor_arm_timeout_seconds = arm
+
+
+@device_action(ctx)
+def set_encoder_log_period(motor: ODriveMotor, period_seconds: float):
+    """Bound routine receive-thread logging without suppressing controller faults."""
+    if (
+        isinstance(period_seconds, bool)
+        or not math.isfinite(period_seconds)
+        or period_seconds <= 0
+    ):
+        raise ValueError("encoder_log_period_seconds must be positive and finite")
+    motor.encoder_log_period_seconds = period_seconds
+
+
 @device_action(ctx)
 def get_state_snapshot(motor: ODriveMotor) -> ODriveMotorState:
     """Return a stable read-only snapshot of one motor's observable state."""
     return ODriveMotorState(
         axis_id=getattr(motor, "axisID", 0),
+        controller_reboot_axis=getattr(motor, "controller_reboot_axis", None),
         current_state=getattr(motor, "current_state", MotorState.UNDEFINED),
         axis_error=getattr(motor, "axis_error", 0),
         current_position=getattr(motor, "current_position", None),
         current_velocity=getattr(motor, "current_velocity", None),
         last_heartbeat_time=getattr(motor, "last_heartbeat_time", None),
-        last_encoder_estimate_time=getattr(
-            motor, "last_encoder_estimate_time", None
-        ),
+        last_encoder_estimate_time=getattr(motor, "last_encoder_estimate_time", None),
         motor_error=getattr(motor, "motor_error", 0),
         encoder_error=getattr(motor, "encoder_error", 0),
         sensorless_error=getattr(motor, "sensorless_error", 0),
@@ -261,9 +338,7 @@ def get_state_snapshot(motor: ODriveMotor) -> ODriveMotorState:
 
 
 @device_action(ctx)
-def set_position_bounds(
-    motor: ODriveMotor, minimum: float, maximum: float
-) -> None:
+def set_position_bounds(motor: ODriveMotor, minimum: float, maximum: float) -> None:
     """Set validated raw position bounds for an actuator-owned motor."""
     if motor.position_min is not None or motor.position_max is not None:
         raise ValueError(
@@ -278,13 +353,11 @@ def set_target_position(
     position: float,
     velocity_FF: float = 0.0,
     torque_FF: float = 0.0,
+    *,
+    auto_arm: bool = True,
 ) -> bool:
-    """Set the target position for this motor
-    Only use this function if Control Mode is set to POSITION_CONTROL"""
-    if motor.control_mode != ControlMode.POSITION_CONTROL:
-        logger.error(
-            f"Can not set position on motor {motor.axisID} when not set to POSITION_CONTROL."
-        )
+    """Select position mode and send a target, optionally entering closed loop."""
+    if not all(math.isfinite(v) for v in (position, velocity_FF, torque_FF)):
         return False
     if motor.position_min is not None and position < motor.position_min:
         if motor.strict_bounds:
@@ -306,11 +379,100 @@ def set_target_position(
             f"Attempting to set position on motor {motor.axisID} past upper bounds."
         )
         position = motor.position_max
-    return send_message(
+    return _send_motion(
         motor,
         "Set_Input_Pos",
         {"Input_Pos": position, "Vel_FF": velocity_FF, "Torque_FF": torque_FF},
+        ControlMode.POSITION_CONTROL,
+        InputMode.TRAP_TRAJ,
+        auto_arm=auto_arm,
     )
+
+
+def has_fault(motor) -> bool:
+    """Check axis and detailed fault state without sending a request."""
+    return any(
+        getattr(motor, key, 0)
+        for key in (
+            "axis_error",
+            "motor_error",
+            "encoder_error",
+            "sensorless_error",
+            "controller_error",
+            "motor_error_flag",
+            "encoder_error_flag",
+            "sensorless_error_flag",
+            "controller_error_flag",
+        )
+    )
+
+
+def _send_motion(motor, command, values, control_mode, input_mode, *, auto_arm):
+    """Select mode and enable motion, sending idle-axis targets after state 8."""
+    now = time.monotonic()
+    allowed = (
+        (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
+        if auto_arm
+        else (MotorState.CLOSED_LOOP_CONTROL,)
+    )
+    if (
+        motor.current_state not in allowed
+        or has_fault(motor)
+        or motor.last_heartbeat_time is None
+        or not 0 <= now - motor.last_heartbeat_time <= motor.heartbeat_timeout_seconds
+        or motor.last_encoder_estimate_time is None
+        or not 0
+        <= now - motor.last_encoder_estimate_time
+        <= motor.encoder_timeout_seconds
+        or motor.current_position is None
+        or not math.isfinite(motor.current_position)
+        or motor.current_velocity is None
+        or not math.isfinite(motor.current_velocity)
+    ):
+        logger.error(
+            "Motion rejected for axis %s: unavailable, busy, faulted or stale",
+            motor.axisID,
+        )
+        return False
+    pending = motor.last_motion_arm_request_time
+    if (
+        motor.current_state == MotorState.IDLE
+        and pending is not None
+        and now - pending > motor.motor_arm_timeout_seconds
+    ):
+        set_axis_state(motor, MotorState.IDLE)
+        logger.error("Axis %s did not confirm closed loop", motor.axisID)
+        return False
+    if motor.current_state == MotorState.IDLE and pending is not None:
+        motor.pending_motion = (command, values, control_mode, input_mode)
+        return True
+    # CANSimple mode updates reset the position input, and entering closed loop
+    # resets it again (ODrive fw-v0.5.6 controller.cpp / axis.cpp). Select mode
+    # before the target; defer idle-axis targets until a closed-loop heartbeat.
+    sent = True
+    if (
+        auto_arm
+        or not motor.controller_mode_configured
+        or motor.control_mode != control_mode
+        or motor.input_mode != input_mode
+    ):
+        sent = set_controller_mode(motor, control_mode, input_mode)
+    if sent and motor.current_state == MotorState.IDLE:
+        if not auto_arm:
+            return False
+        # Velocity input survives entry to closed loop. Zero its old value first.
+        if control_mode == ControlMode.VELOCITY_CONTROL:
+            sent = send_message(
+                motor, "Set_Input_Vel", {"Input_Vel": 0.0, "Input_Torque_FF": 0.0}
+            )
+        if sent:
+            motor.pending_motion = (command, values, control_mode, input_mode)
+            sent = set_axis_state(motor, MotorState.CLOSED_LOOP_CONTROL)
+    elif sent:
+        sent = send_message(motor, command, values)
+    if not sent:
+        set_axis_state(motor, MotorState.IDLE)
+    return sent
 
 
 @device_action(ctx)
@@ -372,34 +534,37 @@ def set_trajectory_accel(
 
 @device_action(ctx)
 def set_target_velocity(
-    motor: ODriveMotor, velocity: float, torque_FF: float = 0.0
+    motor: ODriveMotor,
+    velocity: float,
+    torque_FF: float = 0.0,
+    *,
+    auto_arm: bool = True,
 ) -> bool:
-    """Set the target velocity for this motor"""
+    """Select velocity/ramp mode without changing the configured ramp rate."""
     logger.info(f"Setting target velocity to {velocity}")
-    if (
-        motor.control_mode == ControlMode.POSITION_CONTROL
-        and motor.input_mode == InputMode.TRAP_TRAJ
-    ):
-        return set_trajectory_velocity(motor, velocity)
-    elif motor.control_mode != ControlMode.VELOCITY_CONTROL:
-        logger.error(
-            f"Can not set input velocity on motor {motor.axisID} when not set to VELOCITY_CONTROL."
-        )
+    if not all(math.isfinite(v) for v in (velocity, torque_FF)):
         return False
-    return send_message(
-        motor, "Set_Input_Vel", {"Input_Vel": velocity, "Input_Torque_FF": torque_FF}
+    return _send_motion(
+        motor,
+        "Set_Input_Vel",
+        {"Input_Vel": velocity, "Input_Torque_FF": torque_FF},
+        ControlMode.VELOCITY_CONTROL,
+        InputMode.VEL_RAMP,
+        auto_arm=auto_arm,
     )
 
 
 @device_action(ctx)
 def stop(motor: ODriveMotor):
     logger.info(f"Stopping motor(Axis: {motor.axisID})")
+    if motor.current_state != MotorState.CLOSED_LOOP_CONTROL:
+        return
     match motor.control_mode:
         case ControlMode.POSITION_CONTROL:
             if motor.current_position is not None:
-                set_target_position(motor, motor.current_position)
+                set_target_position(motor, motor.current_position, auto_arm=False)
         case ControlMode.VELOCITY_CONTROL:
-            set_target_velocity(motor, 0)
+            set_target_velocity(motor, 0, auto_arm=False)
 
 
 @device_action(ctx)
@@ -468,6 +633,7 @@ def set_controller_mode(
     if res:
         motor.control_mode = control_mode
         motor.input_mode = input_mode
+        motor.controller_mode_configured = True
     return res
 
 
@@ -513,7 +679,7 @@ def get_input_mode(motor: ODriveMotor) -> InputMode:
 @device_action(ctx)
 def send_message(motor: ODriveMotor, msg_name: str, data: dict) -> bool:
     msg = ODRIVE_CAN_DB.get_message_by_name(msg_name)
-    msg_id = msg.frame_id | motor.axisID << 5
+    msg_id = msg.frame_id | motor.axisID << COMMAND_BITS
     encoded_data = msg.encode(data)
     return can_actions.send_message(motor.bus, msg_id, encoded_data)
 
@@ -521,7 +687,7 @@ def send_message(motor: ODriveMotor, msg_name: str, data: dict) -> bool:
 @device_action(ctx)
 def request_message(motor: ODriveMotor, msg_name: str) -> bool:
     msg = ODRIVE_CAN_DB.get_message_by_name(msg_name)
-    msg_id = msg.frame_id | motor.axisID << 5
+    msg_id = msg.frame_id | motor.axisID << COMMAND_BITS
     return can_actions.request_message(motor.bus, msg_id, msg.length)
 
 
@@ -531,9 +697,46 @@ def reboot(motor: ODriveMotor) -> bool:
 
 
 @device_action(ctx)
+def hold_after_fault(motor: ODriveMotor) -> bool:
+    """Cancel queued motion and hold measured position, without arming or limits."""
+    motor.pending_motion = None
+    motor.last_motion_arm_request_time = None
+    return _send_motion(
+        motor,
+        "Set_Input_Pos",
+        {"Input_Pos": motor.current_position, "Vel_FF": 0.0, "Torque_FF": 0.0},
+        ControlMode.POSITION_CONTROL,
+        InputMode.TRAP_TRAJ,
+        auto_arm=False,
+    )
+
+
+@device_action(ctx)
 def set_axis_state(motor: ODriveMotor, state: MotorState) -> bool:
     logger.info(f"Motor {motor.axisID} is being set to state {state}")
-    return send_message(motor, "Set_Axis_State", {"Axis_Requested_State": state})
+    if state != MotorState.CLOSED_LOOP_CONTROL:
+        motor.pending_motion = None
+        motor.last_motion_arm_request_time = None
+    sent = send_message(motor, "Set_Axis_State", {"Axis_Requested_State": state})
+    if sent:
+        motor.last_motion_arm_request_time = (
+            time.monotonic() if state == MotorState.CLOSED_LOOP_CONTROL else None
+        )
+    return sent
 
 
 # endregion
+
+
+@device_action(ctx)
+def set_controller_gains(
+    motor: ODriveMotor, position: float, velocity: float, integrator: float
+) -> bool:
+    """ODrive 0.5.6 cascaded position/velocity gains; no mode or arming changes."""
+    if any(not math.isfinite(v) or v < 0 for v in (position, velocity, integrator)):
+        raise ValueError("controller gains must be finite and nonnegative")
+    return send_message(motor, "Set_Pos_Gain", {"Pos_Gain": position}) and send_message(
+        motor,
+        "Set_Vel_Gains",
+        {"Vel_Gain": velocity, "Vel_Integrator_Gain": integrator},
+    )
