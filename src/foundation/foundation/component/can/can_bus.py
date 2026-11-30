@@ -52,6 +52,24 @@ class CanBus:
     last_callback_seconds: float = field(default=0.0, init=False, repr=False)
     peak_callback_seconds: float = field(default=0.0, init=False, repr=False)
 
+    heartbeat_counts: dict[int, int] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    heartbeat_dispatch: dict[int, float] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    heartbeat_kernel: dict[int, float] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    tx_commands: dict[int, int] = field(default_factory=dict, init=False, repr=False)
+    rx_count: int = field(default=0, init=False, repr=False)
+    last_rx_monotonic: float | None = field(default=None, init=False, repr=False)
+    last_kernel_timestamp: float = field(default=0.0, init=False, repr=False)
+    peak_receive_lag: float = field(default=0.0, init=False, repr=False)
+    peak_receive_lag_at: float | None = field(default=None, init=False, repr=False)
+    last_callback_seconds: float = field(default=0.0, init=False, repr=False)
+    peak_callback_seconds: float = field(default=0.0, init=False, repr=False)
+
     def __post_init__(self):
         self.busConfig = {**DEFAULT_BUS_CONFIG, **self.busConfig}
         bus_factory = typing.cast(typing.Callable[..., can.BusABC], can.Bus)

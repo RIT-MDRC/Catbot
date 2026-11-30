@@ -8,6 +8,8 @@ ORIN_DEFAULTS = {
     "pi_lease_timeout": 0.5,
     "action_timeout": 0.25,
     "simulation_mode": False,
+    "operator_cmd_topic": "/policy/cmd_vel",
+    "ground_status_enabled": False,
     "scenario": "unspecified",
     "supervisor_run_id": "",
     "git_commit": "",

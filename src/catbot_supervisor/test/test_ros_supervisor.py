@@ -23,6 +23,7 @@ from catbot_interfaces.msg import (
     ActuatorPositionCommand,
     BodyErrorState,
     BodyKinematicState,
+    GroundTrackerStatus,
     PolicyFeedback,
     SupervisorStatus,
 )
@@ -51,6 +52,8 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
             "actuator_names:=" + json.dumps(names),
             "-p",
             "homing_delay_seconds:=0.2",
+            "-p",
+            "ground_status_enabled:=true",
             "-p",
             f"policy_bundle:={tmp_path}",
             # Both nodes share a CI executor with worker startup and teardown.
@@ -88,6 +91,15 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
         orin.resources.sample = lambda: dict(resources)
         orin.resource_sample = dict(resources)
         body = Node("supervisor_test_body", use_global_arguments=False)
+        ground_pub = body.create_publisher(
+            String, "/camera/ground/status",
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
+        ground_reports = []
+        body.create_subscription(
+            GroundTrackerStatus, "/orin/supervisor/ground/status", ground_reports.append,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
         states = dict.fromkeys(names, 1)
         positions = dict.fromkeys(names, 0.0)
         faults = dict.fromkeys(names, 0)
@@ -144,6 +156,10 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
         )
 
         def publish():
+            ground_pub.publish(String(data=json.dumps({
+                "state": "error", "confidence_percent": 12.0,
+                "correction_cm": -4.0, "error": "Floor view obstructed",
+            })))
             now = time.monotonic()
             for name, deadline in list(completing.items()):
                 if now >= deadline:
@@ -235,6 +251,13 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
             ).status_json
         )
         assert status["version"] == 1 and status["policy"]["ready"]
+        assert status["ground"]["state"] == "error"
+        assert status["ground"]["confidence_percent"] == 12.0
+        assert status["ground"]["correction_cm"] == -4.0
+        until(lambda: ground_reports and ground_reports[-1].state == "error")
+        assert ground_reports[-1].confidence_percent == 12.0
+        assert ground_reports[-1].correction_cm == -4.0
+        assert ground_reports[-1].error == "Floor view obstructed"
         assert (
             status["policy"]["verified"]
             and status["policy"]["bundle_id"] == fixture["metadata"]["policy_sha256"]
@@ -294,6 +317,8 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
         assert not received and all(s == 8 for s in states.values())
         call(Trigger, "/rpi/supervisor/run", Trigger.Request())
         until(lambda: len(received) >= 5)
+        assert pi.gate.mode == Mode.RUNNING
+        assert orin.ground.status(time.monotonic())["state"] == "error"
         assert list(received[-1].actuator_names) == names
         faults["bra"] = 256
         until(lambda: pi.gate.mode == Mode.EMERGENCY and not pi.runner.active)
@@ -1001,6 +1026,7 @@ def test_recover_clears_all_errors_and_preserves_original_stop_checks(outcome, f
     from concurrent.futures import Future
     from types import MethodType, SimpleNamespace
     from unittest.mock import Mock
+
     from catbot_supervisor.homing import ERROR_FIELDS
 
     axis = SimpleNamespace(**dict.fromkeys(ERROR_FIELDS, 0), axis_state=1, heartbeat_available=True)
@@ -1069,6 +1095,7 @@ def test_automatic_heartbeat_recovery_only_unlatches_after_stability(reason, fau
     from concurrent.futures import Future
     from types import MethodType, SimpleNamespace
     from unittest.mock import Mock
+
     from catbot_supervisor.heartbeat_recovery import HeartbeatRecovery
     from catbot_supervisor.homing import ERROR_FIELDS
 
