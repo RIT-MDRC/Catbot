@@ -1,6 +1,7 @@
 """Foundation service validation and immediate I/O, without ROS or CAN hardware."""
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -14,6 +15,7 @@ def body_io(monkeypatch):
     root = Path(__file__).parents[1] / "foundation"
     monkeypatch.syspath_prepend(str(root))
     modules = {
+        "std_msgs.msg": {"String": SimpleNamespace},
         "rclpy": {},
         "rcl_interfaces.msg": {"SetParametersResult": SimpleNamespace},
         "rclpy.node": {"Node": object},
@@ -37,7 +39,7 @@ def body_io(monkeypatch):
             ),
             object,
         ),
-        "catbot_interfaces.srv": {"MotorCommand": object},
+        "catbot_interfaces.srv": {"MotorCommand": object, "RebootControllers": object},
     }
     for name, attrs in modules.items():
         module = ModuleType(name)
@@ -98,6 +100,20 @@ def body_io(monkeypatch):
         module.actuator_actions, "set_target_position", Mock(return_value=True)
     )
     return module, node, snapshots
+
+
+def test_limits_topic_reports_each_active_profile(body_io, monkeypatch):
+    module, node, _ = body_io
+    values = {"a": (-27.0, 41.0), "b": (-55.0, 55.0)}
+    monkeypatch.setattr(
+        module.actuator_actions, "get_logical_position_limits", values.__getitem__
+    )
+    node.limits_publisher = SimpleNamespace(publish=Mock())
+    module.BodyControlNode._publish_limits(node)
+    assert json.loads(node.limits_publisher.publish.call_args.args[0].data) == {
+        "a": [-27.0, 41.0],
+        "b": [-55.0, 55.0],
+    }
 
 
 def test_unconvertible_feedback_blocks_position_control_without_motor_writes(body_io):
@@ -693,3 +709,23 @@ def test_group_gain_baselines_enable_group_scale_in_one_batch(body_io):
     assert all(
         node.tuning[f"{axis}.position_gain"] == 20.0 for axis in node.actuator_names
     )
+
+
+def test_reboot_checks_disarm_and_attempts_each_selected_board(body_io, monkeypatch):
+    module, node, axes = body_io
+    for i in range(2, 12):
+        axes[str(i)] = SimpleNamespace(**{**vars(axes["a"]), "axis_id": i})
+    node.ordered_motor_names = list(axes)
+    send = Mock(side_effect=[False, True])
+    monkeypatch.setattr(module.motor_actions, "reboot", send)
+    request = SimpleNamespace(actuator_names=["a", "b", "3"], all_controllers=False)
+    response = SimpleNamespace(sent_boards=[], success=False)
+    axes["3"].current_state = module.MotorState.CLOSED_LOOP_CONTROL
+    reboot = module.BodyControlNode._reboot_controllers
+    reboot(node, request, response)
+    send.assert_not_called()
+    axes["3"].current_state = module.MotorState.IDLE
+    reboot(node, request, response)
+    assert send.call_args_list == [call("a"), call("2")]
+    assert response.sent_boards == [2] and not response.success
+    assert node.motion_inhibited and node.emergency_disarm

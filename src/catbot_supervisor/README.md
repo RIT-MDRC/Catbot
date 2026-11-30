@@ -266,9 +266,9 @@ simulation scheduling remain deferred and are not implemented by these APIs.
 ## Clickable software e-stop in Foxglove
 
 For homing and policy controls together, import
-[foxglove/operator-controls.json](foxglove/operator-controls.json). It includes:
+[foxglove/main-dashboard.json](foxglove/main-dashboard.json). It includes:
 
-- **Home robot**: runs local `home_robot`; no policy or Orin supervisor required.
+- **Zero all** runs local `zero_all` and moves every configured actuator to its existing logical zero.
 - **Motor calibration**: explicitly runs the existing motor calibration script.
   `calibrate` and `full_calibrate` run the complete sequence below. They can move
   hardware, clear faults, and finish with all motors armed/holding. `home_robot`
@@ -313,9 +313,7 @@ for the same robot sequence. It does not start policy or enable forwarding:
 5. Repeat that homing/completion/arming barrier for `bla, bra`.
 6. Command the already armed `flf, frf` to absolute logical **+30 degrees** and
    wait for valid, settled measured feedback (15-second timeout).
-7. Pause for the operator's clearance confirmation. Use the current prompt ID
-   from `/rpi/supervisor/status` with the layout's confirmation control. No front
-   abduction homing is issued before that confirmation (120-second timeout).
+7. Continue automatically after the front flexion joints settle.
 8. Home `fla, fra` together, wait until both have finished and returned to IDLE,
    then arm/confirm them as above.
 9. Move **all 12 actuators** together to absolute logical **0 degrees** and wait
@@ -492,16 +490,26 @@ for this test and starts a kinematics worker that depends on saved policy files.
 
 The registered scripts `zero_flk`, `zero_fra`, and so on select one configured
 actuator by name. `zero_all` selects the entire configured roster. Start the
-chosen script using the existing Foxglove **Run named script** control and
+all-axis move using the Foxglove **Zero all** button and
 monitor `/rpi/supervisor/status` for progress or errors. For example, its request
-for the front-left knee is `{"name":"zero_flk"}`.
+for all axes is `{"name":"zero_all"}`.
 
-These scripts require fresh healthy state and all configured axes already ready
-in closed loop. They send a zero-degree logical position only to the selected
-axis or axes, then wait for fresh measured feedback to settle at zero. They do
-not arm, home, calibrate, set encoder zero, or start policy forwarding. Check
-the physical zero reference, clearance, and robot support before requesting
-motion. The existing emergency control preempts the script.
+The supervisor accepts this script in idle, ready, or holding mode with no active
+script. Pi network and temperature health must pass, and the complete Foundation
+roster must have fresh heartbeats and clear fault flags. Foundation separately
+checks the motion latch, encoder feedback and target limits when it receives the
+move. An accepted service response means the sequence has started. Watch the
+status reason and script error, plus Foundation logs for rejected commands.
+The script allows 5 seconds for closed-loop readiness, then 15 seconds for fresh
+positions within 1 degree of zero and speeds at or below 1 degree per second.
+
+`zero_all` requires fresh, fault-free feedback and idle or closed-loop axes. It
+requests a zero-degree position through Foundation's automatic closed-loop move
+path, then waits for all axes to report ready and settle at zero. Individual
+`zero_<axis>` scripts require all axes already ready in closed loop. Neither
+operation homes, calibrates, establishes the encoder zero, or starts policy.
+Check that the existing logical reference is valid, the robot is supported, and
+its path is clear before requesting motion. Emergency control preempts the script.
 
 ## Example: operator prompted homing/calibration from Foxglove
 
@@ -615,3 +623,25 @@ write fails; rejection reports that earlier writes may have applied.
 
 Runtime profiling, capture status, shutdown semantics, and extension priorities
 are documented in [RUNTIME_PERFORMANCE.md](../../docs/RUNTIME_PERFORMANCE.md).
+
+### Rebooting motor controllers
+
+On the Pi, select either actuator on a board, several actuators, or all six boards:
+
+```sh
+ros2 service call /rpi/supervisor/reboot_controllers catbot_interfaces/srv/RebootControllers '{actuator_names: [bla, brf]}'
+ros2 service call /rpi/supervisor/reboot_controllers catbot_interfaces/srv/RebootControllers '{all_controllers: true}'
+ros2 topic echo /rpi/supervisor/status --field missing_controller_heartbeat_axes
+ros2 param set /rpi_supervisor controller_reconnect_timeout 15.0
+```
+
+The six boards pair adjacent CAN axes (0/1 through 10/11). The response identifies
+each board by its even axis ID. Foundation sends one frame per selected board in
+a batch. The supervisor tracks both axes of each board concurrently. The command
+requires disarmed idle mode or operator emergency. The normal emergency recovery
+procedure is required afterward. The response distinguishes successful CAN sends
+from boards observed with fresh heartbeats on both axes. The status topic keeps
+listing missing axes after the service returns, including after a timeout.
+The Pi supervisor parameter `controller_reconnect_timeout` defaults to 10.0
+seconds and applies to the next request. Set it in the node's ROS parameter
+file for a persistent override.

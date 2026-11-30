@@ -1,6 +1,7 @@
 """Catbot ROS node for sparse, position-controlled body actuation."""
 
 import json
+import math
 import os
 import signal
 import time
@@ -28,12 +29,14 @@ from component.motor.odrive_enums import (
     MotorState,
     SensorlessError,
 )
-from rcl_interfaces.msg import SetParametersResult
+from heartbeat_diagnostics import HeartbeatDiagnostics
+from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 from state_management import configure_device
+from std_msgs.msg import String
 from tuning import validate_tuning
 
 from catbot_interfaces.msg import (
@@ -43,13 +46,9 @@ from catbot_interfaces.msg import (
     BodyErrorState,
     BodyKinematicState,
 )
-from catbot_interfaces.srv import MotorCommand
+from catbot_interfaces.srv import MotorCommand, RebootControllers
+from foundation.configuration import FOUNDATION_DEFAULTS
 
-POSITION_STATE_PERIOD_SECONDS = 0.02
-STATE_CHECK_PERIOD_SECONDS = 0.05
-HEARTBEAT_STALE_SECONDS = 0.5
-ENCODER_STALE_SECONDS = 0.25
-ERROR_REQUEST_PERIOD_SECONDS = 1.0
 JOINT_GROUPS = {
     "abduction": ("fla", "fra", "bla", "bra"),
     "flexion": ("flf", "frf", "blf", "brf"),
@@ -60,15 +59,31 @@ JOINT_GROUPS = {
 class BodyControlNode(Node):
     """Validate and perform immediate body I/O; the Pi owns all sequencing."""
 
+    encoder_log_period_seconds: float
+    heartbeat_timeout_seconds: float
+    encoder_timeout_seconds: float
+    motor_arm_timeout_seconds: float
+    position_state_period_seconds: float
+    state_check_period_seconds: float
+    error_request_period_seconds: float
+    gain_update_period_seconds: float
+    gain_scale_step: float
+    limits_publish_period_seconds: float
+
     def __init__(self):
-        config_path = os.path.join(os.path.dirname(__file__), "pinconfig.json")
-        configure_device(config_path)
         super().__init__("foundation_node")
+        config_path = self.declare_parameter(
+            "hardware_config_file",
+            os.path.join(os.path.dirname(__file__), "pinconfig.json"),
+            ParameterDescriptor(read_only=True),
+        ).value
+        configure_device(os.path.expanduser(config_path))
 
         self.actuator_names = actuator_actions.get_names()
         self.motion_inhibited = False
         self.emergency_disarm = False
         self.ordered_motor_names = actuator_names_by_axis_id(self.actuator_names)
+        self._configure_operational_limits()
         self.last_error_request_times = {}
         self.invalid_kinematics = set()
 
@@ -113,7 +128,7 @@ class BodyControlNode(Node):
         self.applied_group_scales = {group: 1.0 for group in JOINT_GROUPS}
         self.gains_dirty = True
         self.add_on_set_parameters_callback(self._tune)
-        self.create_timer(0.1, self._apply_gains)
+        self.create_timer(self.gain_update_period_seconds, self._apply_gains)
         position_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
@@ -152,9 +167,66 @@ class BodyControlNode(Node):
             "/body/state/error",
             error_state_qos,
         )
+        self.create_service(
+            RebootControllers,
+            "/body/control/reboot_controllers",
+            self._reboot_controllers,
+        )
         self.create_service(MotorCommand, "/body/control/motor", self._motor_command)
-        self.create_timer(POSITION_STATE_PERIOD_SECONDS, self._publish_position_state)
-        self.create_timer(STATE_CHECK_PERIOD_SECONDS, self._update_error_state)
+        self.limits_publisher = self.create_publisher(String, "/body/state/limits", 1)
+        self.create_timer(self.limits_publish_period_seconds, self._publish_limits)
+        self.create_timer(
+            self.position_state_period_seconds, self._publish_position_state
+        )
+        log_path = str(
+            self.declare_parameter(
+                "heartbeat_diagnostic_log",
+                "~/.local/state/catbot/heartbeat/heartbeat.jsonl",
+            ).value
+        )
+        self.heartbeat_diagnostics = (
+            HeartbeatDiagnostics(
+                log_path,
+                lambda: {
+                    name: can_actions.get_receive_health(name)
+                    for name in can_actions.get_names()
+                },
+            )
+            if log_path
+            else None
+        )
+        self.heartbeat_diagnostic_error_reported = False
+        self.get_logger().info(
+            "Heartbeat diagnostic log: "
+            + (os.path.expanduser(log_path) if log_path else "disabled")
+        )
+        self.create_timer(self.state_check_period_seconds, self._update_error_state)
+
+    def _configure_operational_limits(self):
+        defaults = FOUNDATION_DEFAULTS
+        values = {}
+        for name, default in defaults.items():
+            value = self.declare_parameter(
+                name, default, ParameterDescriptor(read_only=True)
+            ).value
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value <= 0
+            ):
+                raise ValueError(f"{name} must be positive and finite")
+            values[name] = value
+        for name, value in values.items():
+            setattr(self, name, value)
+        for name in self.ordered_motor_names:
+            motor_actions.set_feedback_timeouts(
+                name,
+                self.heartbeat_timeout_seconds,
+                self.encoder_timeout_seconds,
+                self.motor_arm_timeout_seconds,
+            )
+            motor_actions.set_encoder_log_period(name, self.encoder_log_period_seconds)
 
     def _ready_motor_names(self, *, allow_idle=False) -> set[str]:
         ready = set()
@@ -169,7 +241,7 @@ class BodyControlNode(Node):
 
     def _motor_ready(self, name, motor, now, *, allow_idle=False) -> bool:
         return (
-            heartbeat_available(motor, now, HEARTBEAT_STALE_SECONDS)
+            heartbeat_available(motor, now, self.heartbeat_timeout_seconds)
             and motor.current_state
             in (
                 (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
@@ -177,8 +249,10 @@ class BodyControlNode(Node):
                 else (MotorState.CLOSED_LOOP_CONTROL,)
             )
             and not motor_actions.has_fault(motor)
-            and encoder_available(motor, now, ENCODER_STALE_SECONDS)
-            and kinematic_values(name, now, ENCODER_STALE_SECONDS, motor_state=motor)[0]
+            and encoder_available(motor, now, self.encoder_timeout_seconds)
+            and kinematic_values(
+                name, now, self.encoder_timeout_seconds, motor_state=motor
+            )[0]
         )
 
     def _tune(self, parameters):
@@ -247,12 +321,17 @@ class BodyControlNode(Node):
     def _apply_gains(self):
         target = self.tuning["policy_gain_scale"]
         scale = self.applied_gain_scale + max(
-            -0.05, min(0.05, target - self.applied_gain_scale)
+            -self.gain_scale_step,
+            min(self.gain_scale_step, target - self.applied_gain_scale),
         )
         group_scales = {
             group: current
             + max(
-                -0.05, min(0.05, self.tuning.get(f"{group}.gain_scale", 1.0) - current)
+                -self.gain_scale_step,
+                min(
+                    self.gain_scale_step,
+                    self.tuning.get(f"{group}.gain_scale", 1.0) - current,
+                ),
             )
             for group, current in getattr(self, "applied_group_scales", {}).items()
         }
@@ -283,6 +362,49 @@ class BodyControlNode(Node):
             self.applied_gain_scale = scale
             self.applied_group_scales = group_scales
             self.gains_dirty = False
+
+    def _reboot_controllers(self, request, response):
+        names = set(request.actuator_names)
+        axes = {
+            name: motor_actions.get_state_snapshot(name)
+            for name in self.ordered_motor_names
+        }
+        by_id = {axis.axis_id: name for name, axis in axes.items()}
+        board_axes = {
+            name: int(representative)
+            if (representative := getattr(axis, "controller_reboot_axis", None))
+            is not None
+            else axis.axis_id & ~1
+            for name, axis in axes.items()
+        }
+        if len(by_id) != len(axes) or any(
+            board not in by_id for board in board_axes.values()
+        ):
+            response.message = "Controller reboot requires unique axis IDs and configured board representatives"
+            return response
+        if bool(names) == request.all_controllers or not names.issubset(axes):
+            response.message = "Select known actuators or all_controllers"
+            return response
+        now = time.monotonic()
+        if not self.emergency_disarm and not all(
+            heartbeat_available(axis, now, self.heartbeat_timeout_seconds)
+            and axis.current_state == MotorState.IDLE
+            for axis in axes.values()
+        ):
+            response.message = (
+                "Reboot requires disarmed axes or an all-axis emergency stop"
+            )
+            return response
+        self.motion_inhibited = self.emergency_disarm = True
+        boards = sorted({board_axes[name] for name in (names or axes)})
+        for board in boards:
+            if motor_actions.reboot(by_id[board]):
+                response.sent_boards.append(board)
+        response.success = len(response.sent_boards) == len(boards)
+        response.message = (
+            "Commands sent" if response.success else "Some CAN sends failed"
+        )
+        return response
 
     def _motor_command(self, request, response):
         names = list(request.actuator_names) or self.ordered_motor_names
@@ -326,7 +448,7 @@ class BodyControlNode(Node):
                     not heartbeat_available(
                         motor_actions.get_state_snapshot(name),
                         time.monotonic(),
-                        HEARTBEAT_STALE_SECONDS,
+                        self.heartbeat_timeout_seconds,
                     )
                     or (
                         motor_actions.get_state_snapshot(name).current_state
@@ -364,7 +486,7 @@ class BodyControlNode(Node):
                 motor = motor_actions.get_state_snapshot(name)
                 if request.operation not in ("idle", "emergency", "clear_errors"):
                     if not heartbeat_available(
-                        motor, time.monotonic(), HEARTBEAT_STALE_SECONDS
+                        motor, time.monotonic(), self.heartbeat_timeout_seconds
                     ):
                         raise ValueError(f"No fresh heartbeat for {name}")
                     if motor_actions.has_fault(motor):
@@ -374,7 +496,7 @@ class BodyControlNode(Node):
                         and request.state == int(MotorState.CLOSED_LOOP_CONTROL)
                     )
                     if needs_encoder and not encoder_available(
-                        motor, time.monotonic(), ENCODER_STALE_SECONDS
+                        motor, time.monotonic(), self.encoder_timeout_seconds
                     ):
                         raise ValueError(f"No fresh encoder for {name}")
             failed = []
@@ -400,6 +522,13 @@ class BodyControlNode(Node):
             response.message = str(error)
         return response
 
+    def _publish_limits(self) -> None:
+        limits = {
+            name: list(actuator_actions.get_logical_position_limits(name))
+            for name in self.actuator_names
+        }
+        self.limits_publisher.publish(String(data=json.dumps(limits, allow_nan=False)))
+
     def _publish_position_state(self) -> None:
         message = BodyKinematicState()
         message.stamp = self.get_clock().now().to_msg()
@@ -408,9 +537,11 @@ class BodyControlNode(Node):
             motor = motor_actions.get_state_snapshot(name)
             now = time.monotonic()
             valid, position, velocity = kinematic_values(
-                name, now, ENCODER_STALE_SECONDS, motor_state=motor
+                name, now, self.encoder_timeout_seconds, motor_state=motor
             )
-            if not valid and encoder_available(motor, now, ENCODER_STALE_SECONDS):
+            if not valid and encoder_available(
+                motor, now, self.encoder_timeout_seconds
+            ):
                 invalid_kinematics.add(name)
                 if name not in self.invalid_kinematics:
                     self.get_logger().error(
@@ -430,12 +561,16 @@ class BodyControlNode(Node):
         self.position_state_publisher.publish(message)
 
     def _update_error_state(self) -> None:
+        diagnostic_motors = {}
         message = BodyErrorState()
         message.stamp = self.get_clock().now().to_msg()
         for name in self.ordered_motor_names:
             motor = motor_actions.get_state_snapshot(name)
+            diagnostic_motors[name] = motor
             now = time.monotonic()
-            heartbeat_ok = heartbeat_available(motor, now, HEARTBEAT_STALE_SECONDS)
+            heartbeat_ok = heartbeat_available(
+                motor, now, self.heartbeat_timeout_seconds
+            )
             ready = self._motor_ready(name, motor, now)
             axis_messages = flag_messages(motor.axis_error, AxisError)
             motor_messages = flag_messages(motor.motor_error, MotorError)
@@ -446,6 +581,7 @@ class BodyControlNode(Node):
             actuator = ActuatorErrorState()
             actuator.actuator_name = name
             actuator.axis_id = motor.axis_id
+            actuator.heartbeat_monotonic_seconds = motor.last_heartbeat_time or 0.0
             actuator.heartbeat_available = heartbeat_ok
             actuator.ready = ready
             actuator.axis_state = int(motor.current_state)
@@ -472,7 +608,7 @@ class BodyControlNode(Node):
             last_request = self.last_error_request_times.get(name, float("-inf"))
             if (
                 has_detailed_error
-                and now - last_request >= ERROR_REQUEST_PERIOD_SECONDS
+                and now - last_request >= self.error_request_period_seconds
             ):
                 if not motor_actions.request_error_details(name):
                     self.get_logger().error(
@@ -481,6 +617,14 @@ class BodyControlNode(Node):
                 self.last_error_request_times[name] = now
 
         self.error_state_publisher.publish(message)
+        diagnostics = getattr(self, "heartbeat_diagnostics", None)
+        if diagnostics is not None:
+            diagnostics.observe(message, diagnostic_motors)
+            if diagnostics.error and not self.heartbeat_diagnostic_error_reported:
+                self.heartbeat_diagnostic_error_reported = True
+                self.get_logger().warning(
+                    "Heartbeat diagnostic log unavailable: " + diagnostics.error
+                )
 
     def _move_position_callback(self, message: ActuatorPositionCommand) -> None:
         self._position_callback(message, auto_arm=True)
@@ -536,6 +680,9 @@ class BodyControlNode(Node):
                 self.get_logger().error(
                     "Unable to close CAN bus %s: %s", bus_name, error
                 )
+        diagnostics = getattr(self, "heartbeat_diagnostics", None)
+        if diagnostics is not None:
+            diagnostics.close()
 
 
 def main(args=None):

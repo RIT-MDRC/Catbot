@@ -50,6 +50,9 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
             "actuator_names:=" + json.dumps(names),
             "-p",
             f"policy_bundle:={tmp_path}",
+            # Both nodes share a CI executor with worker startup and teardown.
+            "-p",
+            "clock_tolerance:=0.15",
             "-p",
             f"policy_worker_project:={tmp_path}",
             "-p",
@@ -576,7 +579,7 @@ def test_local_homing_without_orin_or_policy():
             RunScript.Request(name="calibrate"), RunScript.Response()
         )
         assert result.success
-        until(lambda: pi.runner.prompt is not None)
+        until(lambda: bool(zero_moves), timeout=60)
         assert [ns for op, state, ns in operations if op == "state" and state == 3] == [
             names
         ]
@@ -585,20 +588,11 @@ def test_local_homing_without_orin_or_policy():
         ] == [
             ["flk", "frk", "blk", "brk", "flf", "frf", "blf", "brf"],
             ["bla", "bra"],
+            ["fla", "fra"],
         ]
-        assert positions["flf"] == positions["frf"] == 30.0
         assert all(state == 8 for state in states.values())
-        assert positions["flk"] == positions["brk"] == 7.0
-        for _ in range(10):
-            executor.spin_once(timeout_sec=0.01)
-        assert not any(
-            op == "state" and state == 11 and ns == ["fla", "fra"]
-            for op, state, ns in operations
-        )  # Confirmation remains necessary even though these axes are holding.
-        assert pi.respond(
-            RunScript.Request(name=pi.runner.prompt["id"]), RunScript.Response()
-        ).success
-        until(lambda: bool(zero_moves))
+        assert positions[names[-1]] == 7.0
+        assert all(positions[name] == 0.0 for name in names[:-1])
         assert zero_moves == [dict.fromkeys(names, 0.0)]
         for _ in range(20):
             executor.spin_once(timeout_sec=0.01)
@@ -824,3 +818,150 @@ def test_cpu_health_warning_is_advisory_and_rate_limited(monkeypatch):
     clock[0] = 131.0
     RpiSupervisor.sample_health(node)
     assert logger.warning.call_count == 2
+
+
+@pytest.mark.ros
+def test_reboot_reports_partial_reconnection_and_late_heartbeat():
+    from catbot_interfaces.srv import RebootControllers
+
+    names = ["axis" + str(i) for i in range(12)]
+    rclpy.init(
+        args=[
+            "--ros-args",
+            "-p",
+            "actuator_names:=" + json.dumps(names),
+            "-p",
+            "controller_reconnect_timeout:=0.5",
+        ]
+    )
+    executor = SingleThreadedExecutor()
+    pi, body = RpiSupervisor(), Node("reboot_test_body")
+    try:
+        executor.add_node(pi)
+        executor.add_node(body)
+        body.create_service(
+            MotorCommand, "/body/control/motor", lambda _, response: response
+        )
+        requests = []
+
+        def reboot(request, response):
+            requests.append(list(request.actuator_names))
+            response.sent_boards = [0, 2]
+            response.success = True
+            return response
+
+        body.create_service(
+            RebootControllers, "/body/control/reboot_controllers", reboot
+        )
+        client = body.create_client(
+            RebootControllers, "/rpi/supervisor/reboot_controllers"
+        )
+        assert client.wait_for_service(timeout_sec=3)
+        assert pi.reboot_client.wait_for_service(timeout_sec=3)
+        initial = time.monotonic()
+
+        def feedback(late=False):
+            pi.body_state(
+                BodyErrorState(
+                    actuators=[
+                        ActuatorErrorState(
+                            actuator_name=name,
+                            axis_id=i,
+                            axis_state=1,
+                            heartbeat_available=True,
+                            heartbeat_monotonic_seconds=(
+                                initial if i == 3 and not late else time.monotonic()
+                            ),
+                        )
+                        for i, name in enumerate(names)
+                    ]
+                )
+            )
+
+        feedback()
+        pi.enter_emergency("operator emergency")
+        future = client.call_async(
+            RebootControllers.Request(actuator_names=[names[1], names[2]])
+        )
+        deadline = time.monotonic() + 4
+        while not future.done() and time.monotonic() < deadline:
+            feedback()
+            executor.spin_once(timeout_sec=0.01)
+        assert future.done()
+        result = future.result()
+        assert requests == [[names[1], names[2]]]
+        assert not result.success and list(result.sent_boards) == [0, 2]
+        assert list(result.reconnected_boards) == [0]
+        assert pi.missing_controller_axes() == [3]
+        feedback(late=True)
+        assert pi.missing_controller_axes() == []
+        assert pi.gate.mode == Mode.EMERGENCY
+    finally:
+        executor.shutdown()
+        pi.destroy_node()
+        body.destroy_node()
+        rclpy.shutdown()
+
+
+@pytest.mark.ros
+def test_manual_supervisor_rejects_policy_faults_and_reordered_commands(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from catbot_supervisor.manual import ManualControl
+
+    from catbot_interfaces.srv import ManualPosition
+
+    monkeypatch.setattr("catbot_supervisor.node.time.monotonic", lambda: 10.0)
+    axis = SimpleNamespace(
+        heartbeat_available=True,
+        axis_state=1,
+        axis_error_flags=0,
+        motor_error_flags=0,
+        encoder_error_flags=0,
+        sensorless_error_flags=0,
+        controller_error_flags=0,
+    )
+    moves = Mock()
+    moves.get_subscription_count.return_value = 1
+    node = SimpleNamespace(
+        gate=SimpleNamespace(mode=Mode.IDLE),
+        runner=SimpleNamespace(active=False),
+        system_reason=lambda: "",
+        names=("flk",),
+        body={"flk": axis},
+        positions={"flk": SimpleNamespace(valid=True)},
+        positions_at=10.0,
+        body_timeout=0.5,
+        manual_limits={"flk": (-55.0, 55.0)},
+        manual_limits_at=10.0,
+        manual=ManualControl(),
+        manual_seen={},
+        moves=moves,
+    )
+
+    def call(sequence, position=20.0):
+        request = ManualPosition.Request(
+            client_id="test",
+            sequence=sequence,
+            actuator_name="flk",
+            position_degrees=position,
+            streaming=False,
+        )
+        return RpiSupervisor.manual_position(node, request, ManualPosition.Response())
+
+    node.gate.mode = Mode.RUNNING
+    assert not call(1).success
+    node.gate.mode = Mode.IDLE
+    assert not call(2, 56.0).success
+    assert call(3).success
+    moves.publish.assert_called_once()
+    assert not call(2).success
+    axis.motor_error_flags = 1
+    assert not call(4).success
+    moves.publish.assert_called_once()
+    assert not RpiSupervisor.run(node, None, Trigger.Response()).success
+    valid = SimpleNamespace(name="manual_drag_timeout", value=0.8)
+    invalid = SimpleNamespace(name="manual_drag_timeout", value=-1.0)
+    assert RpiSupervisor.validate_manual_parameters(node, [valid]).successful
+    assert not RpiSupervisor.validate_manual_parameters(node, [invalid]).successful
