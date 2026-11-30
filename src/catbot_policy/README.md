@@ -196,10 +196,14 @@ model_radians = range_center + smoothed_action * range_half_width
 logical_degrees = clamp(sign * degrees(model_radians) + offset, minimum, maximum)
 ```
 
-Default signs are +1. Hip offsets are zero with ±40° limits; knee offsets
-are +90° with ±55° limits. These are provisional signs and zeros, not physically
-calibrated transforms. Clipping narrows the policy's simulated range and may
-change behavior. Action history retains the smoothed normalized action before
+Default signs are -1 for all flexion joints, all knees, and front abduction
+(`fla`, `fra`); rear abduction (`bla`, `bra`) retains +1. Hip offsets are zero
+with ±40° limits. Knee offsets are -90° with ±55° limits, preserving the mapping
+between hardware logical zero and model -90° while reversing knee direction.
+The same signs and offsets apply to policy commands and inverse measured-state
+feedback for the body model. These remain provisional deployment transforms.
+Clipping narrows the policy's simulated range and may change behavior. Action
+history retains the smoothed normalized action before
 hardware clipping, matching the training observation semantics.
 
 Copy the JSON and set `mapping_file` to override names, signs, offsets, and
