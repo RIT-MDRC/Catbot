@@ -182,6 +182,15 @@ def test_default_profile_is_valid_without_freezing_calibration():
     )
 
 
+@pytest.mark.parametrize(
+    "quaternion", [[0, 0, 0, 0], [1e308] * 4, [1, 0, 0], [True, 0, 0, 0]]
+)
+def test_invalid_sensor_rotation_fails_before_transport(design, quaternion):
+    design["sensors"]["body_from_camera_wxyz"] = quaternion
+    with pytest.raises(ValueError):
+        load_profile(design)
+
+
 def test_legacy_mapping_is_explicit_and_cannot_compete_with_profile(tmp_path, design):
     path = tmp_path / "mapping.json"
     path.write_text(json.dumps(to_mapping(load_profile(design))))

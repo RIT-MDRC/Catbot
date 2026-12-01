@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.14.*"
 resolution-markers = [
     "sys_platform == 'linux'",
@@ -16,10 +16,16 @@ wheels = [
 ]
 
 [[package]]
+name = "catbot-description"
+version = "0.1.0"
+source = { editable = "../src/catbot_description" }
+
+[[package]]
 name = "catbot-policy-tests"
 version = "0.0.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "catbot-description" },
     { name = "hypothesis" },
     { name = "numpy" },
     { name = "pytest" },
@@ -33,6 +39,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "catbot-description", editable = "../src/catbot_description" },
     { name = "hypothesis", specifier = ">=6,<7" },
     { name = "numpy" },
     { name = "pytest", specifier = ">=8,<10" },

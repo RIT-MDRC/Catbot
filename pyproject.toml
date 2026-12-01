@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Runtime dependencies for the Catbot ROS 2 workspace"
 requires-python = ">=3.10,<3.11"
 dependencies = [
+    "catbot-description",
     "adafruit-circuitpython-mcp230xx==2.6.2",
     "cantools==45.1.2",
     "gpiozero==2.0.1.post3",
@@ -32,6 +33,7 @@ ros-intellisense = [
 package = false
 
 [tool.uv.sources]
+catbot-description = { path = "src/catbot_description", editable = true }
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [[tool.uv.index]]

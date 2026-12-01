@@ -3,6 +3,7 @@ name = "catbot-policy-tests"
 version = "0.0.0"
 requires-python = ">=3.14,<3.15"
 dependencies = [
+  "catbot-description",
   "torch==2.14.0", "rsl-rl-lib==5.4.2", "tensordict", "numpy",
   "pytest>=8,<10", "pytest-cov>=6,<8", "hypothesis>=6,<7", "pyyaml>=6,<7",
 ]
@@ -11,6 +12,7 @@ dependencies = [
 package = false
 
 [tool.uv.sources]
+catbot-description = { path = "../src/catbot_description", editable = true }
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [[tool.uv.index]]

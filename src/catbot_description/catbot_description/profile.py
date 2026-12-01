@@ -179,8 +179,8 @@ def _load_profile(source=None, calibration=None):
     for name in ("body_from_camera_wxyz", "body_from_imu_wxyz"):
         q = _vector(data["sensors"][name], 4, name)
         norm = math.hypot(*q)
-        if norm < 1e-6:
-            raise ValueError("Sensor quaternion must be nonzero")
+        if not math.isfinite(norm) or norm < 1e-6:
+            raise ValueError("Sensor quaternion must have a finite nonzero norm")
         if not math.isclose(norm, 1.0, rel_tol=0, abs_tol=1e-12):
             data["sensors"][name] = [v / norm for v in q]
     if type(data["sensors"]["imu_includes_gravity"]) is not bool:
