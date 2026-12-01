@@ -57,6 +57,16 @@ else:
     )
     if not rollout and "--mapping-json" in sys.argv:
         ready["mapping"] = json.loads(sys.argv[sys.argv.index("--mapping-json") + 1])
+    if rollout and "--robot-description" in sys.argv:
+        from catbot_description import profile_hash, resolve_profile, to_mapping
+
+        description = resolve_profile(
+            resolved=sys.argv[sys.argv.index("--robot-description") + 1]
+        )
+        ready["contract"].update(
+            mapping=to_mapping(description),
+            robot_profile_sha256=profile_hash(description),
+        )
     print(json.dumps(ready), flush=True)
     for line in sys.stdin:
         request = json.loads(line)
