@@ -58,6 +58,10 @@ else:
     if not rollout and "--mapping-json" in sys.argv:
         ready["mapping"] = json.loads(sys.argv[sys.argv.index("--mapping-json") + 1])
     if rollout and "--robot-description" in sys.argv:
+        # WorkerLaunchSpec removes ROS PYTHONPATH for isolated interpreters.
+        sys.path.insert(
+            0, str(Path(__file__).resolve().parents[2] / "src/catbot_description")
+        )
         from catbot_description import profile_hash, resolve_profile, to_mapping
 
         description = resolve_profile(
