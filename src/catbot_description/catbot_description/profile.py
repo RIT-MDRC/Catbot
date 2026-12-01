@@ -228,6 +228,35 @@ def _reachable(link, low, high):
         ]
     if any(abs(link["B"] - link["L1"] * math.cos(a)) >= link["L2"] for a in angles):
         raise ValueError("Unreachable or singular linkage within joint limits")
+    # The inverse used for measured feedback selects one assembly branch.
+    for degrees in (low, high):
+        angle = math.radians(degrees)
+        vertical = link["B"] - link["L1"] * math.cos(angle)
+        root = math.sqrt(link["L2"] ** 2 - vertical**2)
+        slope = (
+            -link["L1"] * math.cos(angle)
+            - vertical * link["L1"] * math.sin(angle) / root
+        )
+        if abs(slope) < 1e-9 * max(1, link["L1"]):
+            raise ValueError("Singular knee linkage at joint limit")
+        horizontal = -link["L1"] * math.sin(angle) + root
+        distance = math.hypot(horizontal, link["B"])
+        if not distance or not math.isfinite(distance):
+            raise ValueError("Invalid knee linkage assembly")
+        cosine = (link["L1"] ** 2 + distance**2 - link["L2"] ** 2) / (
+            2 * link["L1"] * distance
+        )
+        if not math.isfinite(cosine) or abs(cosine) > 1 + 1e-10:
+            raise ValueError("Unreachable knee linkage assembly")
+        recovered = (
+            math.degrees(
+                math.atan2(link["B"], horizontal)
+                + math.acos(max(-1.0, min(1.0, cosine)))
+            )
+            - 90
+        )
+        if not math.isclose(recovered, degrees, rel_tol=0, abs_tol=1e-6):
+            raise ValueError("Joint limits exceed the invertible knee linkage range")
 
 
 def profile_hash(profile):

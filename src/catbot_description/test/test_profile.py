@@ -182,6 +182,23 @@ def test_default_profile_is_valid_without_freezing_calibration():
     )
 
 
+def test_reachable_but_noninvertible_linkage_range_is_rejected(design):
+    transmission = design["transmissions"]["rotary"]
+    transmission.pop("motor_turns_per_actuator_turn")
+    transmission["ballscrew_linkage"] = {
+        "L1": 2,
+        "L2": 4,
+        "A": 1,
+        "B": 0.5,
+        "ballscrew_travel_per_motor_turn": {"value": 4, "unit": "millimeters"},
+        "x_offset": {"value": 0, "unit": "centimeters"},
+    }
+    load_profile(design)
+    design["joints"][ACTION_NAMES[0]]["limits_deg"] = [-89, 10]
+    with pytest.raises(ValueError, match="invertible"):
+        load_profile(design)
+
+
 @pytest.mark.parametrize(
     "quaternion", [[0, 0, 0, 0], [1e308] * 4, [1, 0, 0], [True, 0, 0, 0]]
 )
