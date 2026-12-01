@@ -25,6 +25,88 @@ def quantity(value, unit):
     return MotionQuantity(value, unit)
 
 
+@pytest.mark.parametrize("ratio,inverted", [(12, False), (37.5, True), (96, False)])
+def test_shared_profile_changes_reach_command_and_measured_feedback(ratio, inverted):
+    from catbot_description import ACTION_NAMES, foundation_config, load_profile
+
+    description = load_profile()
+    description["transmissions"]["test_rotary"] = {
+        "motor_turns_per_actuator_turn": ratio,
+        "inverted": inverted,
+        "trajectory_velocity": {"value": 2, "unit": "motor_turns_per_second"},
+        "trajectory_acceleration": {
+            "value": 3,
+            "unit": "motor_turns_per_second_squared",
+        },
+    }
+    joint = description["joints"][ACTION_NAMES[0]]
+    joint.update(transmission="test_rotary", limits_deg=[-30, 45])
+    description = load_profile(description)
+    buses = {j["mc"]["bus"]: {} for j in description["joints"].values()}
+    hardware = foundation_config({"can_bus": buses}, description)
+    parsed = motion_profile_actions.parse_motion_profile(
+        hardware["actuator_motion_profile"][joint["actuator_name"]],
+        _identifier="varied",
+    )
+    actuator, motor = make_actuator("varied")
+    actuator.profile = parsed
+    expected_turns = (-1 if inverted else 1) * ratio / 24
+    assert actuator_actions.position_to_motor_turns(actuator, 15) == pytest.approx(
+        expected_turns
+    )
+    motor.current_position = expected_turns
+    assert actuator_actions.get_current_position(actuator) == pytest.approx(15)
+    with pytest.raises(ValueError):
+        actuator_actions.validate_target_position(actuator, 46)
+
+
+@pytest.mark.parametrize("pitch_mm,zero_cm", [(4, 0.5), (8, -0.2)])
+def test_calibrated_linkage_reaches_both_conversion_paths(pitch_mm, zero_cm):
+    import math
+
+    from catbot_description import ACTION_NAMES, foundation_config, load_profile
+
+    description = load_profile()
+    description["transmissions"]["test_screw"] = {
+        "inverted": False,
+        "trajectory_velocity": {"value": 2, "unit": "motor_turns_per_second"},
+        "trajectory_acceleration": {
+            "value": 3,
+            "unit": "motor_turns_per_second_squared",
+        },
+        "ballscrew_linkage": {
+            "L1": 2,
+            "L2": 4,
+            "A": 1,
+            "B": 0.5,
+            "ballscrew_travel_per_motor_turn": {
+                "value": pitch_mm,
+                "unit": "millimeters",
+            },
+            "x_offset": {"value": 0, "unit": "centimeters"},
+        },
+    }
+    joint = description["joints"][ACTION_NAMES[0]]
+    joint.update(transmission="test_screw", limits_deg=[-30, 45])
+    description = load_profile(
+        description, {"joints": {ACTION_NAMES[0]: {"screw_zero_offset_cm": zero_cm}}}
+    )
+    buses = {j["mc"]["bus"]: {} for j in description["joints"].values()}
+    hardware = foundation_config({"can_bus": buses}, description)
+    parsed = motion_profile_actions.parse_motion_profile(
+        hardware["actuator_motion_profile"][joint["actuator_name"]],
+        _identifier="calibrated",
+    )
+    actuator, motor = make_actuator("calibrated")
+    actuator.profile = parsed
+    expected_turns = (math.sqrt(13.75) - 1 - zero_cm) / (pitch_mm / 10)
+    assert actuator_actions.position_to_motor_turns(actuator, 0) == pytest.approx(
+        expected_turns
+    )
+    motor.current_position = expected_turns
+    assert actuator_actions.get_current_position(actuator) == pytest.approx(0, abs=1e-8)
+
+
 def profile(*, inverted=False, minimum=-40, maximum=40):
     return ActuatorMotionProfile(
         motor_turns_per_actuator_turn=64,

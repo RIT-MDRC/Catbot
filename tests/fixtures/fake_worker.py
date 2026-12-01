@@ -9,7 +9,16 @@ import time
 from pathlib import Path
 
 if "--preflight" in sys.argv:
-    print(json.dumps({"type": "preflight", "available": True, "device": sys.argv[sys.argv.index("--device") + 1]}), flush=True)
+    print(
+        json.dumps(
+            {
+                "type": "preflight",
+                "available": True,
+                "device": sys.argv[sys.argv.index("--device") + 1],
+            }
+        ),
+        flush=True,
+    )
     sys.exit(0)
 
 mode = os.environ.get("FAKE_WORKER_MODE", "ready")
@@ -46,6 +55,8 @@ else:
             "device": "cpu",
         }
     )
+    if not rollout and "--mapping-json" in sys.argv:
+        ready["mapping"] = json.loads(sys.argv[sys.argv.index("--mapping-json") + 1])
     print(json.dumps(ready), flush=True)
     for line in sys.stdin:
         request = json.loads(line)

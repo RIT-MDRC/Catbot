@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 import rclpy
 from catbot_supervisor.core import Mode
-from catbot_supervisor.rpi_configuration import OperationalSettings
 from catbot_supervisor.node import RpiSupervisor
 from catbot_supervisor.orin import OrinSupervisor
+from catbot_supervisor.rpi_configuration import OperationalSettings
 from catbot_supervisor.scripts import Step
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -38,8 +38,16 @@ FIXTURES = Path(__file__).resolve().parents[3] / "tests/fixtures"
 
 
 @pytest.mark.ros
-def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
+@pytest.mark.parametrize("use_profile", [False, True])
+def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path, use_profile):
+    from mapping_fixture import profile_values
+
+    from catbot_description import load_profile, profile_hash
+
     fixture = json.loads((FIXTURES / "contract.json").read_text())
+    profile = load_profile(profile_values(fixture["mapping"])) if use_profile else None
+    mapping = tmp_path / "mapping.json"
+    mapping.write_text(json.dumps(fixture["mapping"]))
     names = fixture["mapping"]["actuator_names"]
     # Fake worker validates the same bundle metadata and uses real pipes/acknowledgements.
     (tmp_path / "policy.json").write_text(json.dumps(fixture["metadata"]))
@@ -48,6 +56,10 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
     rclpy.init(
         args=[
             "--ros-args",
+            "-p",
+            "robot_description:=" + json.dumps(json.dumps(profile))
+            if profile
+            else "mapping_file:=" + str(mapping),
             "-p",
             "actuator_names:=" + json.dumps(names),
             "-p",
@@ -92,12 +104,15 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
         orin.resource_sample = dict(resources)
         body = Node("supervisor_test_body", use_global_arguments=False)
         ground_pub = body.create_publisher(
-            String, "/camera/ground/status",
+            String,
+            "/camera/ground/status",
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
         ground_reports = []
         body.create_subscription(
-            GroundTrackerStatus, "/orin/supervisor/ground/status", ground_reports.append,
+            GroundTrackerStatus,
+            "/orin/supervisor/ground/status",
+            ground_reports.append,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
         states = dict.fromkeys(names, 1)
@@ -156,10 +171,18 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
         )
 
         def publish():
-            ground_pub.publish(String(data=json.dumps({
-                "state": "error", "confidence_percent": 12.0,
-                "correction_cm": -4.0, "error": "Floor view obstructed",
-            })))
+            ground_pub.publish(
+                String(
+                    data=json.dumps(
+                        {
+                            "state": "error",
+                            "confidence_percent": 12.0,
+                            "correction_cm": -4.0,
+                            "error": "Floor view obstructed",
+                        }
+                    )
+                )
+            )
             now = time.monotonic()
             for name, deadline in list(completing.items()):
                 if now >= deadline:
@@ -200,6 +223,11 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
                             "version": 1,
                             **fixture["metadata"],
                             "mapping": fixture["mapping"],
+                            **(
+                                {"robot_profile_sha256": profile_hash(profile)}
+                                if profile
+                                else {}
+                            ),
                         }
                     )
                 )
@@ -397,7 +425,15 @@ def test_local_homing_without_orin_or_policy():
     names = json.loads((FIXTURES / "contract.json").read_text())["mapping"][
         "actuator_names"
     ]
-    rclpy.init(args=["--ros-args", "-p", "actuator_names:=" + json.dumps(names), "-p", "homing_delay_seconds:=0.2"])
+    rclpy.init(
+        args=[
+            "--ros-args",
+            "-p",
+            "actuator_names:=" + json.dumps(names),
+            "-p",
+            "homing_delay_seconds:=0.2",
+        ]
+    )
     executor = SingleThreadedExecutor()
     pi = body = None
     try:
@@ -646,7 +682,12 @@ def test_local_homing_without_orin_or_policy():
         assert "controller_error_flags=256 [UNDECODED]" in pi.gate.reason
         assert "motor_error_flags=0 [NONE]" in pi.gate.reason
         assert pi.recover(Trigger.Request(), Trigger.Response()).success
-        until(lambda: pi.gate.reason == "Foundation recovery timed out" and not pi.runner.active)
+        until(
+            lambda: (
+                pi.gate.reason == "Foundation recovery timed out"
+                and not pi.runner.active
+            )
+        )
         assert pi.hold_healthy
         assert states["bra"] == 1
         assert all(states[n] == 8 for n in names if n != "bra")
@@ -665,7 +706,8 @@ def test_local_homing_without_orin_or_policy():
         assert pi.recover(Trigger.Request(), Trigger.Response()).success
         until(lambda: pi.gate.mode == Mode.IDLE)
         assert operations[recovery_start:] == [
-            ("clear_errors", 0, names), ("recover", 0, [])
+            ("clear_errors", 0, names),
+            ("recover", 0, []),
         ]
         assert all(state == 1 for state in states.values())
         # A fault also aborts a local sequence, retaining healthy knees/flexion.
@@ -1019,53 +1061,73 @@ def test_manual_supervisor_rejects_policy_faults_and_reordered_commands(monkeypa
 
 
 @pytest.mark.ros
-@pytest.mark.parametrize('outcome', ['clear', 'persistent', 'send_failure', 'superseded'])
-@pytest.mark.parametrize('fault', [0, 8192, 768])
-@pytest.mark.parametrize('hold_healthy', [False, True])
-def test_recover_clears_all_errors_and_preserves_original_stop_checks(outcome, fault, hold_healthy):
+@pytest.mark.parametrize(
+    "outcome", ["clear", "persistent", "send_failure", "superseded"]
+)
+@pytest.mark.parametrize("fault", [0, 8192, 768])
+@pytest.mark.parametrize("hold_healthy", [False, True])
+def test_recover_clears_all_errors_and_preserves_original_stop_checks(
+    outcome, fault, hold_healthy
+):
     from concurrent.futures import Future
     from types import MethodType, SimpleNamespace
     from unittest.mock import Mock
 
     from catbot_supervisor.homing import ERROR_FIELDS
 
-    axis = SimpleNamespace(**dict.fromkeys(ERROR_FIELDS, 0), axis_state=1, heartbeat_available=True)
+    axis = SimpleNamespace(
+        **dict.fromkeys(ERROR_FIELDS, 0), axis_state=1, heartbeat_available=True
+    )
     axis.axis_error_flags = fault
     if fault == 768:
         axis.encoder_error_flags = 128
         axis.controller_error_flags = 32
     calls, futures = [], []
+
     def send(request):
         calls.append(request)
         future = Future()
         futures.append(future)
         return future
+
     pi = SimpleNamespace(
         settings=OperationalSettings(),
         axis_ids=tuple(range(12)),
         controller_boards={axis: axis & ~1 for axis in range(12)},
-        body={'a': axis}, names=('a',), body_at=0.0,
-        body_fresh=lambda: True, emergency_stopped=lambda: True,
+        body={"a": axis},
+        names=("a",),
+        body_at=0.0,
+        body_fresh=lambda: True,
+        emergency_stopped=lambda: True,
         gate=SimpleNamespace(mode=Mode.EMERGENCY, recover=Mock()),
-        runner=SimpleNamespace(active=False), reboot_wait=None,
-        recovery_deadline=None, recovery_generation=0, recovery_clear_at=None,
-        hold_healthy=hold_healthy, recovery_automatic=False, enter_emergency=Mock(),
+        runner=SimpleNamespace(active=False),
+        reboot_wait=None,
+        recovery_deadline=None,
+        recovery_generation=0,
+        recovery_clear_at=None,
+        hold_healthy=hold_healthy,
+        recovery_automatic=False,
+        enter_emergency=Mock(),
         motor=SimpleNamespace(service_is_ready=lambda: True, call_async=send),
     )
     pi._recover_foundation = MethodType(RpiSupervisor._recover_foundation, pi)
     pi._advance_recovery = MethodType(RpiSupervisor._advance_recovery, pi)
     assert RpiSupervisor.recover(pi, Trigger.Request(), Trigger.Response()).success
-    assert [(r.operation, list(r.actuator_names)) for r in calls] == [('clear_errors', ['a'])]
+    assert [(r.operation, list(r.actuator_names)) for r in calls] == [
+        ("clear_errors", ["a"])
+    ]
     assert not RpiSupervisor.recover(pi, Trigger.Request(), Trigger.Response()).success
-    if outcome == 'superseded':
+    if outcome == "superseded":
         pi.recovery_generation += 1
-    futures[0].set_result(SimpleNamespace(success=outcome != 'send_failure', message='send failed'))
-    if outcome == 'send_failure':
+    futures[0].set_result(
+        SimpleNamespace(success=outcome != "send_failure", message="send failed")
+    )
+    if outcome == "send_failure":
         pi.enter_emergency.assert_called_once()
-    elif outcome == 'superseded':
+    elif outcome == "superseded":
         assert pi.recovery_clear_at is None
     else:
-        if outcome == 'clear':
+        if outcome == "clear":
             for field in ERROR_FIELDS:
                 setattr(axis, field, 0)
         else:
@@ -1075,23 +1137,31 @@ def test_recover_clears_all_errors_and_preserves_original_stop_checks(outcome, f
         assert len(calls) == 1  # An older report cannot complete recovery.
         pi.body_at = pi.recovery_clear_at + 0.1
         pi._advance_recovery()
-        if outcome == 'persistent' and hold_healthy:
+        if outcome == "persistent" and hold_healthy:
             assert len(calls) == 1
         else:
-            assert calls[-1].operation == 'recover'
+            assert calls[-1].operation == "recover"
             futures[-1].set_result(SimpleNamespace(success=True))
             pi.gate.recover.assert_called_once()
             assert pi.recovery_deadline is None
-    assert all(r.operation in ('clear_errors', 'recover') for r in calls)
-    if outcome in ('send_failure', 'superseded') or outcome == 'persistent' and hold_healthy:
+    assert all(r.operation in ("clear_errors", "recover") for r in calls)
+    if (
+        outcome in ("send_failure", "superseded")
+        or outcome == "persistent"
+        and hold_healthy
+    ):
         pi.gate.recover.assert_not_called()
 
 
 @pytest.mark.ros
-@pytest.mark.parametrize('reason', ['Foundation actuator heartbeat unavailable: frk', 'Orin heartbeat lost'])
-@pytest.mark.parametrize('fault_after_request', [False, True])
-@pytest.mark.parametrize('position_feedback', ['fresh', 'invalid', 'stale'])
-def test_automatic_heartbeat_recovery_only_unlatches_after_stability(reason, fault_after_request, position_feedback):
+@pytest.mark.parametrize(
+    "reason", ["Foundation actuator heartbeat unavailable: frk", "Orin heartbeat lost"]
+)
+@pytest.mark.parametrize("fault_after_request", [False, True])
+@pytest.mark.parametrize("position_feedback", ["fresh", "invalid", "stale"])
+def test_automatic_heartbeat_recovery_only_unlatches_after_stability(
+    reason, fault_after_request, position_feedback
+):
     from concurrent.futures import Future
     from types import MethodType, SimpleNamespace
     from unittest.mock import Mock
@@ -1099,7 +1169,9 @@ def test_automatic_heartbeat_recovery_only_unlatches_after_stability(reason, fau
     from catbot_supervisor.heartbeat_recovery import HeartbeatRecovery
     from catbot_supervisor.homing import ERROR_FIELDS
 
-    axis = SimpleNamespace(**dict.fromkeys(ERROR_FIELDS, 0), axis_state=1, heartbeat_available=True)
+    axis = SimpleNamespace(
+        **dict.fromkeys(ERROR_FIELDS, 0), axis_state=1, heartbeat_available=True
+    )
     future = Future()
     motor = Mock()
     motor.service_is_ready.return_value = True
@@ -1108,25 +1180,37 @@ def test_automatic_heartbeat_recovery_only_unlatches_after_stability(reason, fau
         settings=OperationalSettings(),
         axis_ids=tuple(range(12)),
         controller_boards={axis: axis & ~1 for axis in range(12)},
-        heartbeat_recovery=HeartbeatRecovery(), body={'a': axis}, names=('a',),
-        positions={'a': SimpleNamespace(valid=position_feedback != 'invalid')},
-        positions_at=-10.0 if position_feedback == 'stale' else 0.0, body_timeout=3.0,
-        gate=SimpleNamespace(mode=Mode.EMERGENCY, check=Mock(return_value=True), recover=Mock()),
-        runner=SimpleNamespace(active=False), reboot_wait=None, recovery_deadline=None,
-        recovery_generation=0, recovery_automatic=False, hold_healthy=False,
-        system_reason=lambda: '', emergency_stopped=lambda: True,
-        motor=motor, get_logger=lambda: Mock(), enter_emergency=Mock(),
+        heartbeat_recovery=HeartbeatRecovery(),
+        body={"a": axis},
+        names=("a",),
+        positions={"a": SimpleNamespace(valid=position_feedback != "invalid")},
+        positions_at=-10.0 if position_feedback == "stale" else 0.0,
+        body_timeout=3.0,
+        gate=SimpleNamespace(
+            mode=Mode.EMERGENCY, check=Mock(return_value=True), recover=Mock()
+        ),
+        runner=SimpleNamespace(active=False),
+        reboot_wait=None,
+        recovery_deadline=None,
+        recovery_generation=0,
+        recovery_automatic=False,
+        hold_healthy=False,
+        system_reason=lambda: "",
+        emergency_stopped=lambda: True,
+        motor=motor,
+        get_logger=lambda: Mock(),
+        enter_emergency=Mock(),
     )
     pi._recover_foundation = MethodType(RpiSupervisor._recover_foundation, pi)
     pi.heartbeat_recovery.start(reason)
     RpiSupervisor._auto_recover_heartbeat(pi, 0)
     motor.call_async.assert_not_called()
     RpiSupervisor._auto_recover_heartbeat(pi, 1)
-    if position_feedback != 'fresh':
+    if position_feedback != "fresh":
         motor.call_async.assert_not_called()
         return
     assert motor.call_async.call_count == 1
-    assert motor.call_async.call_args.args[0].operation == 'recover'
+    assert motor.call_async.call_args.args[0].operation == "recover"
     assert not motor.call_async.call_args.args[0].actuator_names
     if fault_after_request:
         axis.axis_error_flags = 256

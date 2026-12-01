@@ -49,10 +49,6 @@ def generate_launch_description():
                 for name, default in {
                     **POLICY_DEFAULTS,
                     "policy_bundle": POLICY_BUNDLE,
-                    "mapping_file": str(
-                        Path(find_spec("catbot_policy").origin).parent
-                        / "default_mapping.json"
-                    ),
                 }.items()
                 if name != "simulation_mode"
             ],
@@ -78,6 +74,14 @@ def generate_launch_description():
                 ),
                 launch_arguments={
                     "mapping_file": LaunchConfiguration("mapping_file"),
+                    **{
+                        name: LaunchConfiguration(name)
+                        for name in (
+                            "robot_profile",
+                            "robot_calibration",
+                            "robot_description",
+                        )
+                    },
                     "network_interface": LaunchConfiguration("network_interface"),
                     **{
                         name: LaunchConfiguration(name)
@@ -104,7 +108,17 @@ def generate_launch_description():
                         "' == 'simulation' else 'main'",
                     ]
                 ),
-                parameters=[{"mapping_file": LaunchConfiguration("mapping_file")}],
+                parameters=[
+                    {
+                        name: LaunchConfiguration(name)
+                        for name in (
+                            "mapping_file",
+                            "robot_profile",
+                            "robot_calibration",
+                            "robot_description",
+                        )
+                    }
+                ],
                 output="screen",
                 additional_env={"PYTHONPATH": python_path},
                 on_exit=Shutdown(),

@@ -23,6 +23,7 @@ def main():
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--mapping", type=Path)
+    parser.add_argument("--mapping-json", default="")
     parser.add_argument("--device", default="cpu")
     parser.add_argument(
         "--torch-compatibility", choices=["auto", "exact", "load"], default="auto"
@@ -30,6 +31,8 @@ def main():
     parser.add_argument("--feedback-timeout", type=float, default=0.25)
     parser.add_argument("--ack-timeout", type=float, default=2.0)
     args = parser.parse_args()
+    if args.mapping and args.mapping_json:
+        parser.error("Use --mapping or --mapping-json, not both")
     if not math.isfinite(args.ack_timeout) or args.ack_timeout <= 0:
         parser.error("--ack-timeout must be finite and positive")
     output = os.fdopen(os.dup(sys.stdout.fileno()), "w", buffering=1)
@@ -72,7 +75,9 @@ def main():
             parser.error("--bundle is required unless --preflight is selected")
         runtime = PolicyRuntime(
             args.bundle.expanduser(),
-            args.mapping.expanduser() if args.mapping else None,
+            json.loads(args.mapping_json)
+            if args.mapping_json
+            else (args.mapping.expanduser() if args.mapping else None),
             args.feedback_timeout,
             device=args.device,
             torch_compatibility=("load" if args.device.startswith("cuda") else "exact")

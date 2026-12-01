@@ -104,6 +104,15 @@ class PolicyNode(Node):
             )
             bundle = str(selected / "bundle")
         mapping = str(param("mapping_file"))
+        from catbot_description import profile_hash, resolve_mapping
+
+        mapping_data, description = resolve_mapping(
+            mapping,
+            str(param("robot_profile")),
+            str(param("robot_calibration")),
+            str(param("robot_description")),
+        )
+        self.robot_profile_sha256 = profile_hash(description) if description else ""
         if not (Path(bundle).expanduser() / "policy.json").is_file():
             raise ValueError(
                 f"Missing policy bundle: {bundle}\n{available_models(param('policy_artifacts_directory'))}"
@@ -129,6 +138,7 @@ class PolicyNode(Node):
             environment=str(param("policy_worker_environment")),
             sync=str(param("policy_worker_sync")),
             torch_compatibility=str(param("policy_torch_compatibility")),
+            mapping_json=json.dumps(mapping_data) if description else "",
         )
         try:
             self.initialize()
@@ -224,6 +234,10 @@ class PolicyNode(Node):
             or value.get("policy_contract") != self.metadata["policy_contract"]
             or value.get("settings") != self.metadata["settings"]
             or value.get("mapping") != self.mapping
+            or (
+                getattr(self, "robot_profile_sha256", "")
+                and value.get("robot_profile_sha256") != self.robot_profile_sha256
+            )
         ):
             self.contract_ready = False
             self._publish_ready(False, "provider contract mismatch")

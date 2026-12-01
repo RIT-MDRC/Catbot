@@ -39,6 +39,7 @@ from state_management import configure_device
 from std_msgs.msg import String
 from tuning import validate_tuning
 
+from catbot_description import foundation_config, profile_hash, resolve_profile
 from catbot_interfaces.msg import (
     ActuatorErrorState,
     ActuatorKinematicState,
@@ -55,6 +56,7 @@ JOINT_GROUPS = {
     "knee": ("flk", "frk", "blk", "brk"),
 }
 
+
 class BodyControlNode(Node):
     """Validate and perform immediate body I/O; the Pi owns all sequencing."""
 
@@ -68,6 +70,7 @@ class BodyControlNode(Node):
     gain_update_period_seconds: float
     gain_scale_step: float
     limits_publish_period_seconds: float
+
     def __init__(self):
         super().__init__("foundation_node")
         config_path = self.declare_parameter(
@@ -75,7 +78,34 @@ class BodyControlNode(Node):
             os.path.join(os.path.dirname(__file__), "pinconfig.json"),
             ParameterDescriptor(read_only=True),
         ).value
-        configure_device(os.path.expanduser(config_path))
+        profile = self.declare_parameter("robot_profile", "").value
+        calibration = self.declare_parameter("robot_calibration", "").value
+        resolved = self.declare_parameter("robot_description", "").value
+        if not (profile or calibration or resolved):
+            with open(os.path.expanduser(config_path)) as stream:
+                profile = json.load(stream).get("robot_profile", "")
+            if profile and profile != "default":
+                profile = os.path.join(os.path.dirname(config_path), profile)
+        self.robot_profile_sha256 = ""
+        if profile or calibration or resolved:
+            description = resolve_profile(profile, calibration, resolved)
+            self.robot_profile_sha256 = profile_hash(description)
+
+            def configured_devices(path):
+                with open(path) as stream:
+                    hardware = json.load(stream)
+                yield from foundation_config(hardware, description).items()
+
+            configure_device(os.path.expanduser(config_path), configured_devices)
+            self.get_logger().info("Robot profile: " + self.robot_profile_sha256)
+        else:
+            configure_device(os.path.expanduser(config_path))
+        self.description_pub = self.create_publisher(
+            String,
+            "/body/description",
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
+        self.description_pub.publish(String(data=self.robot_profile_sha256))
 
         self.actuator_names = actuator_actions.get_names()
         self.motion_inhibited = False
@@ -624,6 +654,7 @@ class BodyControlNode(Node):
                 self.get_logger().warning(
                     "Heartbeat diagnostic log unavailable: " + diagnostics.error
                 )
+
     def _move_position_callback(self, message: ActuatorPositionCommand) -> None:
         self._position_callback(message, auto_arm=True)
 
