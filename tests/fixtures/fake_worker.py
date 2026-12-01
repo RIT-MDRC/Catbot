@@ -80,6 +80,19 @@ else:
                 model_sha256=hashlib.sha256(b"configured test geometry").hexdigest(),
                 geometry=description["geometry"],
             )
+        if description.get("model"):
+            import hashlib
+
+            ready["contract"].update(
+                version=2,
+                source_model_sha256=fixture["metadata"]["model_sha256"],
+                model_sha256=hashlib.sha256(
+                    b"configured full model fixture"
+                ).hexdigest(),
+                model=description["model"],
+            )
+            if "world" in description:
+                ready["contract"]["world"] = description["world"]
     print(json.dumps(ready), flush=True)
     for line in sys.stdin:
         request = json.loads(line)
