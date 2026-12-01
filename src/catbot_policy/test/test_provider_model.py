@@ -35,3 +35,20 @@ def test_configured_model_requires_source_geometry_and_effective_hash(change):
     value.update(change)
     assert provider_model_matches(value, "original", geometry) == (not change)
     assert not provider_model_matches(value, "original")
+
+
+def test_complete_model_and_world_must_match_selected_profile():
+    model = {"torso_mass_kg": 11}
+    world = {"gravity_mps2": [0, 0, -8.5]}
+    value = {
+        "version": 2,
+        "source_model_sha256": "original",
+        "model_sha256": "a" * 64,
+        "model": model,
+        "world": world,
+    }
+    assert provider_model_matches(value, "original", model=model, world=world)
+    assert not provider_model_matches(
+        value, "original", model={"torso_mass_kg": 12}, world=world
+    )
+    assert not provider_model_matches(value, "original", model=model, world={})

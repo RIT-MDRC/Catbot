@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 
 ACTION_NAMES = tuple(
@@ -14,7 +15,10 @@ ACTION_NAMES = tuple(
 
 
 def default_profile_path():
-    return Path(__file__).with_name("profiles") / "default.json"
+    """A deployed Orin-owned profile; Catbot has no hardware defaults."""
+    return Path(
+        os.environ.get("CATBOT_ROBOT_PROFILE", "~/.config/catbot/robot.json")
+    ).expanduser()
 
 
 def _number(value, name, *, positive=False):
@@ -84,17 +88,35 @@ def _load_profile(source=None, calibration=None):
     _keys(
         data,
         {"schema_version", "name", "joints", "transmissions", "sensors"}
-        | ({"geometry"} if data.get("schema_version") == 2 else set()),
+        | (
+            {"model"}
+            if data.get("schema_version") == 3
+            else {"geometry"}
+            if data.get("schema_version") == 2
+            else set()
+        )
+        | (data.keys() & {"foundation", "world"}),
         "profile",
     )
-    if type(data["schema_version"]) is not int or data["schema_version"] not in (1, 2):
+    if type(data["schema_version"]) is not int or data["schema_version"] not in (
+        1,
+        2,
+        3,
+    ):
         raise ValueError("Unsupported hardware profile schema_version")
-    if data["schema_version"] == 2:
-        _keys(data["geometry"], {"upper_length_m", "lower_length_m"}, "geometry")
-        for key in data["geometry"]:
-            data["geometry"][key] = float(
-                _number(data["geometry"][key], key, positive=True)
-            )
+    if data["schema_version"] == 3:
+        _finite_model_data(data["model"])
+    elif data["schema_version"] == 2:
+        _validate_geometry(data["geometry"])
+    if "world" in data:
+        if "model" not in data:
+            raise ValueError("World settings require a full model profile")
+        _validate_world(data["world"])
+    if "foundation" in data and (
+        not isinstance(data["foundation"], dict)
+        or not data["foundation"].keys() <= {"can_bus", "smbus2"}
+    ):
+        raise ValueError("Invalid Foundation I/O settings")
     if not isinstance(data["name"], str) or not data["name"].strip():
         raise ValueError("Profile name is required")
     _keys(data["joints"], ACTION_NAMES, "joints")
@@ -106,11 +128,28 @@ def _load_profile(source=None, calibration=None):
         _keys(
             transmission,
             common
-            | ({"ballscrew_linkage"} if linkage else {"motor_turns_per_actuator_turn"}),
+            | ({"ballscrew_linkage"} if linkage else {"motor_turns_per_actuator_turn"})
+            | ({"model"} if "model" in transmission else set()),
             name,
         )
         if type(transmission["inverted"]) is not bool:
             raise ValueError("Transmission inverted must be boolean")
+        if "model" in transmission:
+            if data["schema_version"] != 2:
+                raise ValueError(
+                    "Transmission model settings require a version 2 profile"
+                )
+            settings = transmission["model"]
+            if not isinstance(settings, dict) or not settings.keys() <= {
+                "joint_stiffness_nm_per_rad",
+                "joint_damping_nms_per_rad",
+                "backlash_deg",
+            }:
+                raise ValueError("Invalid transmission model settings")
+            for key, value in settings.items():
+                _number(value, key, positive=key == "joint_stiffness_nm_per_rad")
+                if value < 0:
+                    raise ValueError(f"{key} must be nonnegative")
         for key, unit in (
             ("trajectory_velocity", "motor_turns_per_second"),
             ("trajectory_acceleration", "motor_turns_per_second_squared"),
@@ -193,6 +232,90 @@ def _load_profile(source=None, calibration=None):
     if type(data["sensors"]["imu_includes_gravity"]) is not bool:
         raise ValueError("imu_includes_gravity must be boolean")
     return data
+
+
+def _finite_model_data(value):
+    """The pinned renderer owns the complete model schema; never fill defaults."""
+    if not isinstance(value, dict) or not value:
+        raise ValueError("A complete model configuration is required")
+    active = set()
+
+    def resolve(key):
+        item = value[key]
+        if isinstance(item, dict):
+            if (
+                item.keys() != {"ref"}
+                or not isinstance(item["ref"], str)
+                or item["ref"] not in value
+                or key in active
+            ):
+                raise ValueError("Invalid or cyclic model setting reference")
+            active.add(key)
+            value[key] = copy.deepcopy(resolve(item["ref"]))
+            active.remove(key)
+        return value[key]
+
+    for key in value:
+        resolve(key)
+    for key, item in value.items():
+        if not isinstance(key, str):
+            raise ValueError("Model setting names must be strings")  # noqa: TRY004 - invalid configuration
+        if type(item) is bool:
+            continue
+        if isinstance(item, list):
+            for number in item:
+                _number(number, key)
+        else:
+            _number(item, key)
+
+
+def _validate_world(world):
+    allowed = {
+        "timestep_seconds",
+        "gravity_mps2",
+        "ground_friction",
+        "ground_half_size_m",
+        "initial_body_position_m",
+    }
+    if not isinstance(world, dict) or not world.keys() <= allowed:
+        raise ValueError("Invalid world settings")
+    if "timestep_seconds" in world:
+        _number(world["timestep_seconds"], "timestep_seconds", positive=True)
+    for key in world.keys() - {"timestep_seconds"}:
+        values = _vector(world[key], 3, key)
+        if key == "ground_friction" and any(v < 0 for v in values):
+            raise ValueError("Ground friction must be nonnegative")
+        if key == "ground_half_size_m" and any(v <= 0 for v in values):
+            raise ValueError("Ground dimensions must be positive")
+
+
+def _validate_geometry(geometry):
+    required = {"upper_length_m", "lower_length_m"}
+    positive = required | {
+        "torso_mass_kg",
+        "hip_y_m",
+        "upper_radius_m",
+        "lower_radius_m",
+        "foot_radius_m",
+    }
+    signed = {"front_hip_x_m", "rear_hip_x_m", "hip_z_m"}
+    if (
+        not isinstance(geometry, dict)
+        or not required <= geometry.keys()
+        or not geometry.keys() <= positive | signed | {"torso_size_m"}
+    ):
+        raise ValueError("Invalid geometry fields")
+    for key in geometry.keys() & (positive | signed):
+        geometry[key] = float(_number(geometry[key], key, positive=key in positive))
+    if "torso_size_m" in geometry:
+        size = _vector(geometry["torso_size_m"], 3, "torso_size_m")
+        if any(v <= 0 for v in size):
+            raise ValueError("Torso dimensions must be positive")
+        geometry["torso_size_m"] = size
+    if {"front_hip_x_m", "rear_hip_x_m"} <= geometry.keys() and geometry[
+        "front_hip_x_m"
+    ] <= geometry["rear_hip_x_m"]:
+        raise ValueError("Front hips must be ahead of rear hips")
 
 
 def _quantity(value, unit, name):
@@ -306,7 +429,10 @@ def resolve_mapping(mapping_file="", profile="", calibration="", resolved=""):
 
 def foundation_config(config, profile):
     """Project profile data into registered Foundation parsers, preserving order."""
-    result = copy.deepcopy(config)
+    result = copy.deepcopy(profile.get("foundation", {}))
+    if (config.keys() - {"robot_profile"}) & result.keys():
+        raise ValueError("Foundation I/O must be defined once in the selected profile")
+    result.update(copy.deepcopy(config))
     result.pop("robot_profile", None)
     for key in ("actuator_motion_profile", "odrive_motor", "actuator"):
         if key in result:
@@ -319,6 +445,7 @@ def foundation_config(config, profile):
         if joint["mc"]["bus"] not in result.get("can_bus", {}):
             raise ValueError(f"Unknown CAN bus for {name}")
         motion = copy.deepcopy(profile["transmissions"][joint["transmission"]])
+        motion.pop("model", None)
         if joint["screw_zero_offset_cm"] is not None:
             motion["ballscrew_linkage"]["x_offset"] = {
                 "value": joint["screw_zero_offset_cm"],

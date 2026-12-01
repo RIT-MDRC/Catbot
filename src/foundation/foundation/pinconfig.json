@@ -1,15 +1,3 @@
 {
-  "smbus2": {
-    "smbus": 1
-  },
-  "can_bus": {
-    "can_bus_1": {
-      "silence": true,
-      "busConfig": {
-        "channel": "can0",
-        "interface": "socketcan"
-      }
-    }
-  },
   "robot_profile": "default"
 }

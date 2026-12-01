@@ -15,7 +15,9 @@ def test_resolved_mapping_reaches_real_inference_process(tmp_path):
     from test_runtime import make_bundle
 
     bundle = make_bundle(tmp_path)
-    profile = load_profile()
+    from mapping_fixture import profile_values
+
+    profile = load_profile(profile_values())
     profile["joints"][ACTION_NAMES[0]]["model_offset_deg"] = 17
     mapping = to_mapping(load_profile(profile))
     runner = Path(__file__).parents[1] / "catbot_policy/inference/run_worker.py"
@@ -49,7 +51,9 @@ from catbot_description import ACTION_NAMES, load_profile, to_mapping
 def test_varied_profile_maps_commands_and_clamps_physical_limits(
     sign, offset, low, high
 ):
-    profile = load_profile()
+    from mapping_fixture import profile_values
+
+    profile = load_profile(profile_values())
     for joint in profile["joints"].values():
         joint.update(model_sign=sign, model_offset_deg=offset, limits_deg=[low, high])
         # This fixture exercises a rotary transmission, independent of knee reach.

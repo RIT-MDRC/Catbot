@@ -118,6 +118,8 @@ class PolicyNode(Node):
         )
         self.robot_profile_sha256 = profile_hash(description) if description else ""
         self.provider_geometry = description.get("geometry") if description else None
+        self.provider_model = description.get("model") if description else None
+        self.provider_world = description.get("world") if description else None
         if not (Path(bundle).expanduser() / "policy.json").is_file():
             raise ValueError(
                 f"Missing policy bundle: {bundle}\n{available_models(param('policy_artifacts_directory'))}"
@@ -238,6 +240,8 @@ class PolicyNode(Node):
                 value,
                 self.metadata["model_sha256"],
                 getattr(self, "provider_geometry", None),
+                getattr(self, "provider_model", None),
+                getattr(self, "provider_world", None),
             )
             or value.get("policy_contract") != self.metadata["policy_contract"]
             or value.get("settings") != self.metadata["settings"]

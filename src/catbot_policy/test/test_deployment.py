@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import shlex
 import shutil
 import sys
@@ -139,6 +140,12 @@ class DeploymentTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        profile_environment = patch.dict(
+            os.environ,
+            {"CATBOT_ROBOT_PROFILE": str(self.root / "no-deployed-robot.json")},
+        )
+        profile_environment.start()
+        self.addCleanup(profile_environment.stop)
         discovery = patch(
             "catbot_policy.deployment.find_rollout_repository", return_value=None
         )
@@ -208,7 +215,12 @@ class DeploymentTests(unittest.TestCase):
         from tensordict import TensorDict
 
         bundle = self.prepare()
-        runtime = PolicyRuntime(bundle)
+        from catbot_policy.configuration import model_mapping
+
+        metadata = json.loads((bundle / "policy.json").read_text())
+        runtime = PolicyRuntime(
+            bundle, mapping=model_mapping(metadata["policy_contract"])
+        )
         self.assertEqual((self.cache / "selected").resolve(), bundle.parent)
         self.assertEqual((self.cache / "latest").resolve(), bundle)
         self.assertTrue((bundle.parent / self.checkpoint.name).is_file())

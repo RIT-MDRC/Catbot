@@ -172,7 +172,12 @@ def test_linkage_validation_checks_interior_of_range(design):
         load_profile(design)
 
 
-def test_default_profile_is_valid_without_freezing_calibration():
+def test_selected_profile_is_valid_without_freezing_calibration(
+    design, tmp_path, monkeypatch
+):
+    path = tmp_path / "deployed-orin-profile.json"
+    path.write_text(json.dumps(design))
+    monkeypatch.setenv("CATBOT_ROBOT_PROFILE", str(path))
     profile = load_profile()
     mapping = to_mapping(profile)
     assert len(set(mapping["actuator_names"])) == len(ACTION_NAMES)
@@ -242,3 +247,52 @@ def test_legacy_mapping_is_explicit_and_cannot_compete_with_profile(tmp_path, de
         foundation_config({"actuator": {}}, load_profile(design))
     with pytest.raises(ValueError, match="CAN bus"):
         foundation_config({"can_bus": {}}, load_profile(design))
+
+
+def test_no_implicit_robot_is_defined_by_catbot(monkeypatch, tmp_path):
+    monkeypatch.setenv("CATBOT_ROBOT_PROFILE", str(tmp_path / "not-deployed.json"))
+    with pytest.raises(FileNotFoundError):
+        load_profile()
+
+
+def test_orin_supplies_io_and_model_characteristics(design):
+    design.update(
+        schema_version=2,
+        geometry={
+            "upper_length_m": 0.3,
+            "lower_length_m": 0.2,
+            "torso_size_m": [0.6, 0.3, 0.2],
+            "torso_mass_kg": 11,
+        },
+    )
+    design["foundation"] = {
+        "can_bus": {
+            "test_can": {
+                "busConfig": {"channel": "fixture_can", "interface": "socketcan"}
+            }
+        }
+    }
+    design["transmissions"]["rotary"]["model"] = {
+        "joint_stiffness_nm_per_rad": 31,
+        "joint_damping_nms_per_rad": 1.2,
+        "backlash_deg": 3,
+    }
+    profile = load_profile(design)
+    hardware = foundation_config({"robot_profile": "default"}, profile)
+    assert hardware["can_bus"]["test_can"]["busConfig"]["channel"] == "fixture_can"
+    assert "model" not in hardware["actuator_motion_profile"]["axis_0"]
+    with pytest.raises(ValueError, match="once"):
+        foundation_config({"can_bus": {}}, profile)
+
+
+def test_model_references_resolve_without_defaults(design):
+    design.update(
+        schema_version=3,
+        model={"lower_length_m": 0.265, "foot_offset_m": {"ref": "lower_length_m"}},
+    )
+    profile = load_profile(design)
+    assert profile["model"]["foot_offset_m"] == 0.265
+    assert design["model"]["foot_offset_m"] == {"ref": "lower_length_m"}
+    design["model"]["lower_length_m"] = {"ref": "foot_offset_m"}
+    with pytest.raises(ValueError, match="cyclic"):
+        load_profile(design)

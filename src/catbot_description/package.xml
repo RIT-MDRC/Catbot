@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <package format="3">
-  <name>catbot_description</name><version>0.2.0</version>
+  <name>catbot_description</name><version>0.3.0</version>
   <description>Shared Catbot hardware descriptions and validation</description>
   <maintainer email="hiroto125takeuchi@gmail.com">Catbot</maintainer><license>MIT</license>
   <buildtool_depend>ament_python</buildtool_depend>

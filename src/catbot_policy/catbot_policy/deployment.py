@@ -27,6 +27,7 @@ from catbot_policy.artifacts import (
 from catbot_policy.artifacts import (
     run_path as normalize_run_path,
 )
+from catbot_policy.configuration import model_mapping
 from catbot_policy.files import sha256_file
 from catbot_policy.protocol import OBSERVATION_DIMENSION
 from catbot_policy.rollout_setup import find_rollout_repository, prepare_rollout
@@ -149,7 +150,7 @@ def export_checkpoint(checkpoint: Path, output: Path) -> Path:
     (output / "policy.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
     # Load through the same path as the ROS node and check deterministic parity.
-    runtime = PolicyRuntime(output)
+    runtime = PolicyRuntime(output, mapping=model_mapping(metadata["policy_contract"]))
     generator = torch.Generator().manual_seed(0)
     with torch.inference_mode():
         for inputs in (
@@ -192,7 +193,10 @@ def prepare_policy(
         )
         bundle = destination / "bundle"
         if destination.exists():
-            PolicyRuntime(bundle)
+            saved_metadata = json.loads((bundle / "policy.json").read_text())
+            PolicyRuntime(
+                bundle, mapping=model_mapping(saved_metadata["policy_contract"])
+            )
         else:
             export_checkpoint(staging / checkpoint, staging / "bundle")
             (staging / "bundle/source.json").write_text(

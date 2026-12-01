@@ -27,9 +27,11 @@ def quantity(value, unit):
 
 @pytest.mark.parametrize("ratio,inverted", [(12, False), (37.5, True), (96, False)])
 def test_shared_profile_changes_reach_command_and_measured_feedback(ratio, inverted):
+    from mapping_fixture import profile_values
+
     from catbot_description import ACTION_NAMES, foundation_config, load_profile
 
-    description = load_profile()
+    description = load_profile(profile_values())
     description["transmissions"]["test_rotary"] = {
         "motor_turns_per_actuator_turn": ratio,
         "inverted": inverted,
@@ -64,9 +66,11 @@ def test_shared_profile_changes_reach_command_and_measured_feedback(ratio, inver
 def test_calibrated_linkage_reaches_both_conversion_paths(pitch_mm, zero_cm):
     import math
 
+    from mapping_fixture import profile_values
+
     from catbot_description import ACTION_NAMES, foundation_config, load_profile
 
-    description = load_profile()
+    description = load_profile(profile_values())
     description["transmissions"]["test_screw"] = {
         "inverted": False,
         "trajectory_velocity": {"value": 2, "unit": "motor_turns_per_second"},
