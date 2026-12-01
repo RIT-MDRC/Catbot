@@ -10,7 +10,7 @@ setup(
         ("share/catbot_description", ["package.xml"]),
     ],
     python_requires=">=3.10",
-    install_requires=["setuptools"],
+    install_requires=[],
     zip_safe=False,
     maintainer="Catbot",
     maintainer_email="hiroto125takeuchi@gmail.com",
