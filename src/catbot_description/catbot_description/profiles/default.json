@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "name": "catbot",
   "joints": {
     "fl_hip_abduction": {
@@ -277,5 +277,9 @@
       0.0
     ],
     "imu_includes_gravity": true
+  },
+  "geometry": {
+    "upper_length_m": 0.343,
+    "lower_length_m": 0.265
   }
 }

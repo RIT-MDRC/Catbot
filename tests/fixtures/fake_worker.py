@@ -71,6 +71,15 @@ else:
             mapping=to_mapping(description),
             robot_profile_sha256=profile_hash(description),
         )
+        if description.get("geometry"):
+            import hashlib
+
+            ready["contract"].update(
+                version=2,
+                source_model_sha256=fixture["metadata"]["model_sha256"],
+                model_sha256=hashlib.sha256(b"configured test geometry").hexdigest(),
+                geometry=description["geometry"],
+            )
     print(json.dumps(ready), flush=True)
     for line in sys.stdin:
         request = json.loads(line)

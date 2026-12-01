@@ -3,15 +3,18 @@
 `catbot_description` owns hardware data for Foundation, the Policy worker ROS
 adapter, Orin and the rollout worker. It uses only the Python standard library,
 supports Python 3.10+, and can be installed as a standalone package or built by
-colcon. Training is unchanged; saved checkpoint XML remains the model source.
+colcon. Training is unchanged; saved checkpoint XML remains the source artifact.
 
 Edit `catbot_description/profiles/default.json`, or select a complete JSON
 profile using `robot_profile:=/absolute/path/robot.json`. An empty selection uses
 the packaged profile. There is no separate default mapping file. The existing
 Foundation `pinconfig.json` now contains host I/O and a profile reference only.
 
-Profiles have `schema_version: 1`, a name, named `joints`, shared `transmissions`,
-and `sensors`. Joint object order is irrelevant: mapping arrays are projected in
+Profiles with `schema_version: 1` retain checkpoint geometry. Version 2 adds
+`geometry.upper_length_m` and `geometry.lower_length_m`, both positive meters,
+alongside the name, named `joints`, shared `transmissions`, and `sensors`.
+The lower length is knee to foot center; the lower capsule and foot placement
+share that value. Geometry is robot design data, outside the calibration overlay. Joint object order is irrelevant: mapping arrays are projected in
 the versioned model action order. Each joint defines its hardware actuator name,
 model-to-body sign and offset in degrees, physical limits in degrees,
 transmission reference, and MC addressing/configuration. Physical limits remain
@@ -62,3 +65,19 @@ Tests use explicit profiles and varied ratios, signs, offsets, physical limits,
 and sensor mounts. The packaged profile is checked for validity without asserting
 its current numerical calibration. Fixed golden data remains reserved for the
 versioned policy interface. Run the complete repository checks after changes.
+
+## Runtime limb geometry
+
+The packaged profile owns both limb measurements.
+Orin forwards these resolved values to rollout for simulation and physical-state
+kinematics/visualization. All four limbs use the same measurements. The worker
+changes the upper link, knee attachment, lower link and foot center together,
+preserving their directions and joint rotations. Source mass/density settings
+are retained; MuJoCo compiles the resulting geometry normally.
+
+Provider contract version 2 reports the effective `model_sha256`, the original
+`source_model_sha256`, and the selected geometry. Policy compatibility still
+requires the original checkpoint hash, identical action/observation layout,
+control ranges, timing and deployment settings, plus matching profile and geometry.
+Version 1 profiles retain the original model and provider contract. Saved run
+files and training defaults are not rewritten. Restart after selecting a new profile.

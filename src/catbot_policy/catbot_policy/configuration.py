@@ -31,6 +31,27 @@ POLICY_DEFAULTS = {
 POLICY_PARAMETERS = tuple(POLICY_DEFAULTS)
 
 
+def provider_model_matches(value, source_hash, geometry=None):
+    """A configured model must retain its checkpoint lineage and policy interface."""
+    if type(value.get("version")) is not int:
+        return False
+    if geometry is None:
+        return (
+            value.get("version") == 1
+            and value.get("model_sha256") == source_hash
+            and "geometry" not in value
+        )
+    effective_hash = value.get("model_sha256")
+    return (
+        value.get("version") == 2
+        and value.get("source_model_sha256") == source_hash
+        and value.get("geometry") == geometry
+        and isinstance(effective_hash, str)
+        and len(effective_hash) == 64
+        and all(c in "0123456789abcdef" for c in effective_hash)
+    )
+
+
 def inference_python(device, requested="auto"):
     """Keep JetPack inference independent of the modern CPU/training interpreter."""
     if requested == "auto":

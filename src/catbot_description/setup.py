@@ -2,7 +2,7 @@ from setuptools import find_packages, setup
 
 setup(
     name="catbot_description",
-    version="0.1.0",
+    version="0.2.0",
     packages=find_packages(),
     package_data={"catbot_description": ["profiles/*.json"]},
     data_files=[

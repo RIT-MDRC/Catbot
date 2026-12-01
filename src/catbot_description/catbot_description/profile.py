@@ -83,11 +83,18 @@ def _load_profile(source=None, calibration=None):
         _merge(data, overlay)
     _keys(
         data,
-        {"schema_version", "name", "joints", "transmissions", "sensors"},
+        {"schema_version", "name", "joints", "transmissions", "sensors"}
+        | ({"geometry"} if data.get("schema_version") == 2 else set()),
         "profile",
     )
-    if type(data["schema_version"]) is not int or data["schema_version"] != 1:
+    if type(data["schema_version"]) is not int or data["schema_version"] not in (1, 2):
         raise ValueError("Unsupported hardware profile schema_version")
+    if data["schema_version"] == 2:
+        _keys(data["geometry"], {"upper_length_m", "lower_length_m"}, "geometry")
+        for key in data["geometry"]:
+            data["geometry"][key] = float(
+                _number(data["geometry"][key], key, positive=True)
+            )
     if not isinstance(data["name"], str) or not data["name"].strip():
         raise ValueError("Profile name is required")
     _keys(data["joints"], ACTION_NAMES, "joints")

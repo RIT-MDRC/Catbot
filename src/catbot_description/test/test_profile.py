@@ -182,6 +182,27 @@ def test_default_profile_is_valid_without_freezing_calibration():
     )
 
 
+@pytest.mark.parametrize("upper,lower", [(0.343, 0.265), (0.25, 0.30), (0.4, 0.2)])
+def test_geometry_is_versioned_and_survives_transport(design, upper, lower):
+    design.update(
+        schema_version=2, geometry={"upper_length_m": upper, "lower_length_m": lower}
+    )
+    resolved = load_profile(design)
+    assert resolve_profile(resolved=json.dumps(resolved))["geometry"] == {
+        "upper_length_m": upper,
+        "lower_length_m": lower,
+    }
+
+
+@pytest.mark.parametrize("value", [0, -0.1, True, float("inf")])
+def test_invalid_geometry_is_rejected(design, value):
+    design.update(
+        schema_version=2, geometry={"upper_length_m": value, "lower_length_m": 0.2}
+    )
+    with pytest.raises(ValueError):
+        load_profile(design)
+
+
 def test_reachable_but_noninvertible_linkage_range_is_rejected(design):
     transmission = design["transmissions"]["rotary"]
     transmission.pop("motor_turns_per_actuator_turn")

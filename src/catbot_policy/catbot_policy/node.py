@@ -25,7 +25,11 @@ from catbot_interfaces.msg import (
     PolicyReady,
 )
 from catbot_policy.artifacts import available_models, resolve_downloaded
-from catbot_policy.configuration import POLICY_DEFAULTS, POLICY_PARAMETERS
+from catbot_policy.configuration import (
+    POLICY_DEFAULTS,
+    POLICY_PARAMETERS,
+    provider_model_matches,
+)
 from catbot_policy.protocol import FEEDBACK_FIELDS, finite_values, validate_feedback
 from catbot_policy.recording import SourceJournal
 from catbot_policy.worker_client import WorkerClient
@@ -113,6 +117,7 @@ class PolicyNode(Node):
             str(param("robot_description")),
         )
         self.robot_profile_sha256 = profile_hash(description) if description else ""
+        self.provider_geometry = description.get("geometry") if description else None
         if not (Path(bundle).expanduser() / "policy.json").is_file():
             raise ValueError(
                 f"Missing policy bundle: {bundle}\n{available_models(param('policy_artifacts_directory'))}"
@@ -229,8 +234,11 @@ class PolicyNode(Node):
             return
         value = json.loads(message.data)
         if (
-            value.get("version") != 1
-            or value.get("model_sha256") != self.metadata["model_sha256"]
+            not provider_model_matches(
+                value,
+                self.metadata["model_sha256"],
+                getattr(self, "provider_geometry", None),
+            )
             or value.get("policy_contract") != self.metadata["policy_contract"]
             or value.get("settings") != self.metadata["settings"]
             or value.get("mapping") != self.mapping
