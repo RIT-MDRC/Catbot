@@ -42,9 +42,18 @@ def test_builtin_arming_never_reconfigures_or_overwrites_motor_targets(name):
     )
     steps = registry()[name](names)
     assert any(s.kind == "motor" and s.state == 8 for s in steps)
-    assert not any(
-        s.kind == "motor" and s.operation in ("trajectory", "hold") for s in steps
-    )
+    reconfiguring = [
+        s
+        for s in steps
+        if s.kind == "motor" and s.operation in ("trajectory", "hold")
+    ]
+    if name in ("calibrate", "full_calibrate"):
+        # Calibration deliberately pushes Foundation's trajectory config as
+        # its first step, before any motion; arming itself never does.
+        assert reconfiguring == [steps[0]]
+        assert steps[0].operation == "trajectory"
+    else:
+        assert not reconfiguring
 
 
 def test_runner_waits_for_service_and_confirmation_then_advances():

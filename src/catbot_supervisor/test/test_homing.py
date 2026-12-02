@@ -134,6 +134,8 @@ def test_parallel_cycle_requires_every_axis_heartbeat(missing):
 def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group_barriers():
     steps = registry()["calibrate"](NAMES)
     assert registry()["full_calibrate"](NAMES) == steps
+    assert steps[0] == Step("motor", "trajectory", NAMES)
+    assert [s for s in steps if s.operation == "trajectory"] == [steps[0]]
     assert [
         (s.names, s.state) for s in steps if s.kind == "motor" and s.state == 3
     ] == [(NAMES, 3)]

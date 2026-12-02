@@ -159,6 +159,10 @@ def calibrate_robot(names, *, front_flexion_degrees=30.0):
             "Robot calibration requires the complete standard 12-actuator roster"
         )
     steps = [
+        # Push Foundation's trajectory speed/accel and controller mode to
+        # every drive first: CANSimple cannot read the drives' saved
+        # trap_traj config back, so overwrite it before any motion.
+        Step("motor", "trajectory", tuple(names)),
         Step("motor", "idle"),
         Step("wait_state", state=MotorState.IDLE),
         Step("motor", "clear_errors"),
