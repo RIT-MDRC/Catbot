@@ -1,9 +1,12 @@
 # Catbot actuator tuning panel
 
-Install `../ritmdrc.catbot-tuning-0.1.2.foxe` in Foxglove, then import the
+Install `../ritmdrc.catbot-tuning-0.1.3.foxe` in Foxglove, then import the
 adjacent `../main-dashboard.json` layout. Installing a local extension may
 require a Foxglove developer seat. The panel needs a live ROS 2 Foxglove Bridge
-connection with parameter access to `/foundation_node`.
+connection with parameter access to `/foundation_node`. On open it fetches the
+current values from Foundation's `/foundation_node/get_parameters` service
+(retrying until Foundation answers) so the speed and gain already set on the
+hardware show at startup; live parameter reports override the fetched values.
 
 Global gain uses `policy_gain_scale` (0.1–1.0). The three speed controls set
 `abduction.speed_motor_turns_s`, `flexion.speed_motor_turns_s`, and

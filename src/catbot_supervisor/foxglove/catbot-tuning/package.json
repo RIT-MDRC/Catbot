@@ -4,7 +4,7 @@
   "description": "Actuator gain and speed controls",
   "publisher": "rit-mdrc",
   "homepage": "",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "UNLICENSED",
   "main": "./dist/extension.js",
   "keywords": [],
