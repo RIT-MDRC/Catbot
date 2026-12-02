@@ -5,7 +5,7 @@ const { JSDOM } = require("jsdom");
 const groups = ["abduction", "flexion", "knee"];
 const parameter = (group) => `/foundation_node.${group}.speed_motor_turns_s`;
 
-function panel() {
+function panel(options = {}) {
   const dom = new JSDOM('<div id="panel"></div>');
   const oldDocument = global.document;
   global.document = dom.window.document;
@@ -20,10 +20,12 @@ function panel() {
     panelElement: document.querySelector("#panel"),
     watch() {},
     setParameter(name, value) { calls.push({ name, value }); },
+    ...options,
   };
   const cleanup = init(context);
   return {
     calls,
+    render(state) { context.onRender(state, () => {}); },
     report(values) { context.onRender({ parameters: new Map(Object.entries(values)) }, () => {}); },
     row(label) {
       const slider = context.panelElement.querySelector(`[aria-label="${label}"]`);
@@ -73,6 +75,80 @@ test("sliders and numeric inputs request low and high speeds and wait for ROS re
       }
     }
     assert.equal(p.calls.length, 9);
+  } finally { p.close(); }
+});
+
+const flush = async () => { await Promise.resolve(); await new Promise((resolve) => setImmediate(resolve)); };
+const fetchedValues = { gain: 0.4, abduction: 2.5, flexion: 2.5, knee: 3 };
+const getParametersResponse = (values) => ({
+  values: [values.gain, values.abduction, values.flexion, values.knee].map((double_value) => ({ type: 3, double_value })),
+});
+
+test("startup fetch displays the speed and gain already set on Foundation", async () => {
+  const requests = [];
+  const p = panel({
+    callService(name, req) { requests.push({ name, req }); return Promise.resolve(getParametersResponse(fetchedValues)); },
+  });
+  try {
+    await flush();
+    assert.deepEqual(requests, [{
+      name: "/foundation_node/get_parameters",
+      req: { names: ["policy_gain_scale", "abduction.speed_motor_turns_s", "flexion.speed_motor_turns_s", "knee.speed_motor_turns_s"] },
+    }]);
+    const gain = p.row("Global gain");
+    assert.equal(gain.slider.disabled, false);
+    assert.equal(Number(gain.number.value), 0.4);
+    assert.match(gain.section.textContent, /0\.4 \(ROS\)/);
+    assert.equal(Number(p.row("Abduction speed").number.value), 2.5);
+    assert.equal(Number(p.row("Knee speed").number.value), 3);
+    assert.deepEqual(p.calls, []);
+  } finally { p.close(); }
+});
+
+test("startup fetch retries while Foundation is unavailable, then live reports override it", async () => {
+  const realSetInterval = global.setInterval;
+  const realClearInterval = global.clearInterval;
+  let tick;
+  global.setInterval = (fn) => { tick = fn; return 1; };
+  global.clearInterval = () => {};
+  let attempts = 0;
+  const p = panel({
+    callService() {
+      attempts += 1;
+      if (attempts === 1) return Promise.reject(new Error("service unavailable"));
+      return Promise.resolve(getParametersResponse(fetchedValues));
+    },
+  });
+  try {
+    await flush();
+    assert.equal(attempts, 1);
+    assert.equal(p.row("Knee speed").slider.disabled, true);
+    tick();
+    await flush();
+    assert.equal(attempts, 2);
+    assert.equal(Number(p.row("Knee speed").number.value), 3);
+    tick();
+    await flush();
+    assert.equal(attempts, 2);
+    p.report({ [parameter("knee")]: 5 });
+    assert.equal(Number(p.row("Knee speed").number.value), 5);
+    assert.equal(Number(p.row("Global gain").number.value), 0.4);
+  } finally {
+    p.close();
+    global.setInterval = realSetInterval;
+    global.clearInterval = realClearInterval;
+  }
+});
+
+test("a render without parameters keeps the reported values, and service-less connections wait for reports", () => {
+  const p = panel();
+  try {
+    assert.equal(p.row("Knee speed").slider.disabled, true);
+    p.report({ [parameter("knee")]: 2 });
+    assert.equal(Number(p.row("Knee speed").number.value), 2);
+    p.render({ parameters: undefined });
+    assert.equal(p.row("Knee speed").slider.disabled, false);
+    assert.equal(Number(p.row("Knee speed").number.value), 2);
   } finally { p.close(); }
 });
 
