@@ -431,10 +431,13 @@ def test_local_homing_without_orin_or_policy():
 
         def motor(request, response):
             # Calibration deliberately sends one trajectory batch first, to
-            # overwrite the drives' saved config before any motion; arming
-            # itself must still never reconfigure.
+            # overwrite the drives' saved config before any motion: it must
+            # precede every state operation (idle/emergency housekeeping
+            # from earlier phases may already be logged). Arming itself
+            # must still never reconfigure.
             assert request.operation != "hold" and (
-                request.operation != "trajectory" or not operations
+                request.operation != "trajectory"
+                or not any(op == "state" for op, _, _ in operations)
             ), "Arming must preserve controller configuration and target"
             operations.append(
                 (request.operation, request.state, list(request.actuator_names))
