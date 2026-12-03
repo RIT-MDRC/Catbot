@@ -3,16 +3,19 @@
 # build command itself flag-free:
 #   colcon build
 build:
-  # Plain installs only, unlike the Orin workspace. Symlink/develop
-  # installs depend on setuptools' legacy develop command
+  # Symlink installs: Python/config/launch edits take effect without a
+  # rebuild. This depends on setuptools' legacy develop command
   # (setup.py develop --uninstall --editable), which setuptools 80+
-  # dropped; the Pi's system setuptools is not pinned below 80, and
-  # switching modes on an existing build tree fails one package at a
-  # time with stale-artifact errors. Locking the mode here means no
-  # shell or stray user defaults file can flip it. If the Pi's
-  # setuptools is ever pinned like the Orin's (68.1.2), this can flip
-  # to true — after one full clean of build/ and install/.
-  symlink-install: false
+  # dropped. Verified 2026-12-03: the Pi's /usr/bin/python3 resolves
+  # setuptools 59.6.0 from apt (/usr/lib/python3/dist-packages), with
+  # no user-site shadow, so no pin is needed — but if a setuptools >= 80
+  # ever lands in ~/.local on the Pi, develop installs break the way
+  # they did on the Orin; check with:
+  #   /usr/bin/python3 -c "import setuptools; print(setuptools.__version__, setuptools.__file__)"
+  # Switching modes on an existing build tree fails one package at a
+  # time, so after changing this setting do one full clean
+  # (rm -rf build install) before the next build.
+  symlink-install: true
   # Cap parallelism so a build cannot spike RAM/CPU on the Pi while
   # robot services share the machine.
   parallel-workers: 4
