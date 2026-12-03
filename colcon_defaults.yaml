@@ -1,0 +1,22 @@
+# Workspace build defaults, picked up automatically by every colcon
+# invocation run from this root (the Pi's ~/main checkout). Keep the
+# build command itself flag-free:
+#   colcon build
+build:
+  # Plain installs only, unlike the Orin workspace. Symlink/develop
+  # installs depend on setuptools' legacy develop command
+  # (setup.py develop --uninstall --editable), which setuptools 80+
+  # dropped; the Pi's system setuptools is not pinned below 80, and
+  # switching modes on an existing build tree fails one package at a
+  # time with stale-artifact errors. Locking the mode here means no
+  # shell or stray user defaults file can flip it. If the Pi's
+  # setuptools is ever pinned like the Orin's (68.1.2), this can flip
+  # to true — after one full clean of build/ and install/.
+  symlink-install: false
+  # Cap parallelism so a build cannot spike RAM/CPU on the Pi while
+  # robot services share the machine.
+  parallel-workers: 4
+  # Print each package's full output as one block when it finishes, so a
+  # failure's stderr is visible in context instead of only in log/.
+  event-handlers:
+    - "console_cohesion+"
