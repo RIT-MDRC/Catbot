@@ -147,6 +147,7 @@ def test_unready_or_faulted_requested_actuator_is_rejected() -> None:
         ("clear_errors", 0),
         ("hold", 0),
         ("trajectory", 0),
+        ("trajectory_default", 0),
         ("state", 1),
         ("state", 3),
         ("state", 4),
@@ -172,3 +173,12 @@ def test_immediate_motor_commands_validate_explicit_operations(operation, state)
 def test_invalid_motor_batch_rejected_before_io(names, operation, state):
     with pytest.raises(ValueError):
         validate_motor_command(names, {"flk"}, operation, state)
+
+
+def test_trajectory_cap_requires_a_positive_finite_value():
+    validate_motor_command(["flk"], {"flk"}, "trajectory_cap", 0, 10.0)
+    for value in (0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            validate_motor_command(["flk"], {"flk"}, "trajectory_cap", 0, value)
+    with pytest.raises(ValueError):
+        validate_motor_command(["flk"], {"flk"}, "trajectory", 0, 10.0)

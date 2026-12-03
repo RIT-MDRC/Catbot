@@ -438,7 +438,11 @@ class BodyControlNode(Node):
         names = list(request.actuator_names) or self.ordered_motor_names
         try:
             validate_motor_command(
-                names, self.actuator_names, request.operation, request.state
+                names,
+                self.actuator_names,
+                request.operation,
+                request.state,
+                getattr(request, "value", 0.0),
             )
             if request.operation in ("emergency", "fault_stop", "recover") and set(
                 names
@@ -520,7 +524,12 @@ class BodyControlNode(Node):
                         raise ValueError(f"No fresh heartbeat for {name}")
                     if motor_actions.has_fault(motor):
                         raise ValueError(f"Axis fault on {name}")
-                    needs_encoder = request.operation in ("hold", "trajectory") or (
+                    needs_encoder = request.operation in (
+                        "hold",
+                        "trajectory",
+                        "trajectory_cap",
+                        "trajectory_default",
+                    ) or (
                         request.operation == "state"
                         and request.state == int(MotorState.CLOSED_LOOP_CONTROL)
                     )
@@ -536,6 +545,12 @@ class BodyControlNode(Node):
                     sent = motor_actions.clear_error_message(name)
                 elif request.operation == "trajectory":
                     sent = actuator_actions.configure_trajectory(name)
+                elif request.operation == "trajectory_cap":
+                    sent = actuator_actions.configure_trajectory_capped(
+                        name, request.value
+                    )
+                elif request.operation == "trajectory_default":
+                    sent = actuator_actions.configure_trajectory_default(name)
                 elif request.operation == "hold":
                     sent = motor_actions.hold_current_position(name)
                 else:

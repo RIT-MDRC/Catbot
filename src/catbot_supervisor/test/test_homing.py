@@ -134,6 +134,11 @@ def test_parallel_cycle_requires_every_axis_heartbeat(missing):
 def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group_barriers():
     steps = registry()["calibrate"](NAMES)
     assert registry()["full_calibrate"](NAMES) == steps
+    assert steps[0].kind == "motor" and steps[0].operation == "trajectory_cap"
+    assert steps[0].names == NAMES and steps[0].value > 0
+    assert [s for s in steps if s.operation == "trajectory_cap"] == [steps[0]]
+    assert steps[-1] == Step("motor", "trajectory_default", NAMES)
+    assert [s for s in steps if s.operation == "trajectory_default"] == [steps[-1]]
     assert [
         (s.names, s.state) for s in steps if s.kind == "motor" and s.state == 3
     ] == [(NAMES, 3)]
@@ -178,7 +183,7 @@ def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group
         "motor",
     ]
     assert steps[move + 2].names == ("fla", "fra")
-    assert steps[-2:] == [
+    assert steps[-3:-1] == [
         Step("position", names=NAMES, positions=(0.0,) * len(NAMES)),
         Step("wait_position", names=NAMES, positions=(0.0,) * len(NAMES), timeout=15.0),
     ]
@@ -188,7 +193,7 @@ def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group
             for i, s in enumerate(steps)
             if i > first_home and s.kind == "wait_ready" and s.names == ("fra",)
         )
-        < len(steps) - 2
+        < len(steps) - 3
     )
     assert not any(s.kind.startswith("job_") for s in steps)
     for names in (NAMES[:-1], (*NAMES, "extra"), (*NAMES, NAMES[0])):

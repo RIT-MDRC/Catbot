@@ -4,9 +4,14 @@ string[] actuator_names
 # idle, emergency (latches motion off and idles all),
 # fault_stop (latches motion off, retains healthy closed-loop axes),
 # recover (unlatches without changing states or targets),
-# clear_errors, trajectory, hold, state
+# clear_errors, trajectory, trajectory_cap, trajectory_default, hold, state
 string operation
 uint8 state
+# Speed cap in motor turns/s; only trajectory_cap uses it, 0 for all others.
+# trajectory_cap pushes the trajectory config with the speed capped at this
+# value (never above the profile default); trajectory_default pushes the
+# profile default speed/acceleration from the hardware config.
+float64 value
 ---
 bool success
 string message

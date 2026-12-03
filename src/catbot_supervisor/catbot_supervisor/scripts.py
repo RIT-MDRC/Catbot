@@ -1,5 +1,6 @@
 """Extensible nonblocking scripts; hardware effects go through Foundation I/O."""
 
+import math
 from dataclasses import dataclass
 from importlib.metadata import entry_points
 from uuid import uuid4
@@ -7,6 +8,7 @@ from uuid import uuid4
 from foundation.protocol import MotorState
 
 from catbot_supervisor.rpi_configuration import OperationalSettings
+
 
 @dataclass(frozen=True)
 class Step:
@@ -16,6 +18,7 @@ class Step:
     state: int = 0
     timeout: float = 3.0
     positions: tuple[float, ...] = ()
+    value: float = 0.0
 
 def maintenance(names, state=None):
     steps = [
@@ -81,10 +84,14 @@ def registry(settings: OperationalSettings | None = None):
         ],
         "home": lambda names: maintenance(names, MotorState.HOMING),
         "calibrate": lambda names: calibrate_robot(
-            names, front_flexion_degrees=configured.front_flexion_clearance_degrees
+            names,
+            front_flexion_degrees=configured.front_flexion_clearance_degrees,
+            speed_cap_motor_turns_s=configured.calibration_speed_cap_motor_turns_s,
         ),
         "full_calibrate": lambda names: calibrate_robot(
-            names, front_flexion_degrees=configured.front_flexion_clearance_degrees
+            names,
+            front_flexion_degrees=configured.front_flexion_clearance_degrees,
+            speed_cap_motor_turns_s=configured.calibration_speed_cap_motor_turns_s,
         ),
         "clear_errors": lambda names: maintenance(names),
         "sample_home": lambda names: prompted_maintenance(names, MotorState.HOMING),
@@ -146,8 +153,22 @@ def zero_position(names, selected):
     ]
 
 
-def calibrate_robot(names, *, front_flexion_degrees=30.0):
-    """Calibrate, hold abduction, home in order, then settle every joint at zero."""
+def calibrate_robot(
+    names, *, front_flexion_degrees=30.0, speed_cap_motor_turns_s=10.0
+):
+    """Calibrate, hold abduction, home in order, then settle every joint at zero.
+
+    All calibration motion runs with the trajectory speed capped at
+    ``speed_cap_motor_turns_s``; the final step pushes each drive's profile
+    default speed/acceleration back, so normal operation uses the defaults.
+    """
+    if (
+        isinstance(speed_cap_motor_turns_s, bool)
+        or not isinstance(speed_cap_motor_turns_s, (int, float))
+        or not math.isfinite(speed_cap_motor_turns_s)
+        or speed_cap_motor_turns_s <= 0
+    ):
+        raise ValueError("Calibration speed cap must be finite and positive")
     groups = (
         ("flk", "frk", "blk", "brk", "flf", "frf", "blf", "brf"),
         ("bla", "bra"),
@@ -159,6 +180,15 @@ def calibrate_robot(names, *, front_flexion_degrees=30.0):
             "Robot calibration requires the complete standard 12-actuator roster"
         )
     steps = [
+        # Push Foundation's trajectory config to every drive first, with the
+        # speed capped: CANSimple cannot read the drives' saved trap_traj
+        # config back, so overwrite it before any motion.
+        Step(
+            "motor",
+            "trajectory_cap",
+            tuple(names),
+            value=float(speed_cap_motor_turns_s),
+        ),
         Step("motor", "idle"),
         Step("wait_state", state=MotorState.IDLE),
         Step("motor", "clear_errors"),
@@ -197,6 +227,9 @@ def calibrate_robot(names, *, front_flexion_degrees=30.0):
     return steps + [
         Step("position", names=tuple(names), positions=zero),
         Step("wait_position", names=tuple(names), positions=zero, timeout=15.0),
+        # Calibration is done and every joint is settled at zero: restore
+        # each drive's profile default speed/acceleration for normal use.
+        Step("motor", "trajectory_default", tuple(names)),
     ]
 
 
