@@ -1222,3 +1222,80 @@ def test_automatic_heartbeat_recovery_only_unlatches_after_stability(
         pi.gate.recover.assert_called_once()
     RpiSupervisor._auto_recover_heartbeat(pi, 2)
     assert motor.call_async.call_count == 1
+
+
+@pytest.mark.ros
+def test_orin_system_actions_require_disarmed_or_operator_emergency():
+    rclpy.init(args=["--ros-args"])
+    executor = SingleThreadedExecutor()
+    orin = body = None
+    try:
+        orin = OrinSupervisor()
+        scheduled = []
+        orin.system_action_runner = scheduled.append
+        body = Node("system_action_test_body", use_global_arguments=False)
+        status_pub = body.create_publisher(
+            SupervisorStatus,
+            "/rpi/supervisor/status",
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
+        restart = body.create_client(Trigger, "/orin/supervisor/restart_ros")
+        reboot = body.create_client(Trigger, "/orin/supervisor/reboot_system")
+        executor.add_node(orin)
+        executor.add_node(body)
+
+        def until(predicate, timeout=10):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if predicate():
+                    return
+                executor.spin_once(timeout_sec=0.01)
+            raise AssertionError("condition not met")
+
+        def call(client):
+            future = client.call_async(Trigger.Request())
+            until(future.done)
+            return future.result()
+
+        def publish(mode, reason="", script=""):
+            status_pub.publish(
+                SupervisorStatus(mode=mode, reason=reason, script=script)
+            )
+            until(lambda: orin.pi_mode == mode and orin.pi_script == script)
+
+        assert restart.wait_for_service(timeout_sec=3)
+        assert reboot.wait_for_service(timeout_sec=3)
+
+        # No Pi status yet: the Orin cannot verify the robot is disarmed.
+        result = call(restart)
+        assert not result.success and "cannot verify" in result.message
+        assert not scheduled
+
+        publish("running", "healthy")
+        result = call(restart)
+        assert not result.success and "disarmed" in result.message
+        assert not scheduled
+
+        publish("idle", "recovered; explicit startup required")
+        result = call(restart)
+        assert result.success and scheduled == ["restart_ros"]
+
+        # The latch refuses a second action while the first is pending.
+        result = call(reboot)
+        assert not result.success and "already scheduled" in result.message
+
+        # A non-operator emergency is not a safe state either.
+        orin.system_action_pending = ""
+        publish("emergency", "Orin heartbeat lost")
+        result = call(reboot)
+        assert not result.success and "non-operator" in result.message
+
+        publish("emergency", "operator emergency")
+        result = call(reboot)
+        assert result.success and scheduled == ["restart_ros", "reboot_system"]
+    finally:
+        for node in (orin, body):
+            if node is not None:
+                executor.remove_node(node)
+                node.destroy_node()
+        rclpy.shutdown()

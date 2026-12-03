@@ -15,6 +15,7 @@ from catbot_policy.recording import SessionRecorder
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String, UInt64
+from std_srvs.srv import Trigger
 from catbot_interfaces.msg import (
     ClockProbe,
     ClockReply,
@@ -38,6 +39,12 @@ from catbot_supervisor.preflight import (
     policy_fault,
     seconds,
     verdict,
+)
+from catbot_supervisor.system_control import (
+    ACTION_DELAY,
+    SERVICE_UNIT,
+    schedule_system_action,
+    system_action_refusal,
 )
 from catbot_supervisor.telemetry import Resources
 
@@ -134,6 +141,13 @@ class OrinSupervisor(Node):
             }
         )
         self.pi_idle_at = None
+        self.pi_status_at = None
+        self.pi_mode = self.pi_reason = self.pi_script = ""
+        # Latched for the node's lifetime: a scheduled action takes this
+        # node (restart) or the whole machine (reboot) down, so a second
+        # request can never be legitimate.
+        self.system_action_pending = ""
+        self.system_action_runner = schedule_system_action
         self.create_subscription(
             SupervisorStatus, "/rpi/supervisor/status", self.pi_status, 1
         )
@@ -196,6 +210,12 @@ class OrinSupervisor(Node):
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
         self.create_service(SupervisorJob, "/orin/supervisor/job", self.job)
+        self.create_service(
+            Trigger, "/orin/supervisor/restart_ros", self.restart_ros
+        )
+        self.create_service(
+            Trigger, "/orin/supervisor/reboot_system", self.reboot_system
+        )
         self.create_service(
             GetSupervisorStatus, "/orin/supervisor/get_status", self.get_status
         )
@@ -292,9 +312,64 @@ class OrinSupervisor(Node):
         )
 
     def pi_status(self, message):
+        self.pi_status_at = time.monotonic()
+        self.pi_mode = message.mode
+        self.pi_reason = message.reason
+        self.pi_script = message.script
         self.pi_idle_at = (
             time.monotonic() if message.mode == "idle" and not message.script else None
         )
+
+    def system_action(self, action, response):
+        if self.system_action_pending:
+            response.success = False
+            response.message = (
+                f"System action {self.system_action_pending} already scheduled"
+            )
+            return response
+        age = (
+            None
+            if self.pi_status_at is None
+            else time.monotonic() - self.pi_status_at
+        )
+        refusal = system_action_refusal(
+            self.pi_mode,
+            self.pi_reason,
+            self.pi_script,
+            age,
+            self.lease_timeout,
+        )
+        if refusal:
+            response.success, response.message = False, refusal
+            return response
+        try:
+            self.system_action_runner(action)
+        except ValueError as error:
+            response.success, response.message = False, str(error)
+            return response
+        self.system_action_pending = action
+        target = (
+            f"systemd unit {SERVICE_UNIT} restart"
+            if action == "restart_ros"
+            else "Orin machine reboot"
+        )
+        self.get_logger().warning(
+            f"System action scheduled by service call: {target} "
+            f"in {ACTION_DELAY} (Pi mode {self.pi_mode!r}, "
+            f"reason {self.pi_reason!r})"
+        )
+        response.success = True
+        response.message = (
+            f"{target} scheduled in {ACTION_DELAY}; "
+            "the system comes back in its disarmed boot state"
+        )
+        return response
+
+    def restart_ros(self, request, response):
+        return self.system_action("restart_ros", response)
+
+    def reboot_system(self, request, response):
+        return self.system_action("reboot_system", response)
 
     def probe(self, message):
         self.probe_id, self.probe_at = message.data, time.monotonic()
@@ -362,6 +437,7 @@ class OrinSupervisor(Node):
                 else {},
                 "offline": self.offline.status(),
                 "pi": self.pi_status_snapshot(),
+                "system_action_pending": self.system_action_pending,
                 "policy": {
                     "state": self.jobs.status("policy")["policy"]["state"],
                     "session": self.session,

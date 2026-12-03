@@ -243,6 +243,34 @@ uncertainty/reason), `tags`, and `resources`. Unknown job names fail explicitly.
 States are stopped, running, stopping, restarting, and failed. Loading/verified
 readiness is reported separately from the job's process existence.
 
+## Orin system actions (restart / reboot)
+
+Two `std_srvs/Trigger` services on the Orin Supervisor take the whole system
+down through systemd, never by killing the supervisor's own process tree:
+
+```bash
+ros2 service call /orin/supervisor/restart_ros std_srvs/srv/Trigger "{}"
+ros2 service call /orin/supervisor/reboot_system std_srvs/srv/Trigger "{}"
+```
+
+`restart_ros` restarts the installed `catbot-orin.service` unit (the single
+service that launches the whole physical system); `reboot_system` reboots the
+Orin machine, and the same unit relaunches the system on boot. Both are
+scheduled 2 s ahead as a detached `systemd-run` transient unit, so the service
+reply is delivered before anything stops, and both end in the disarmed boot
+state with no auto-resume. The supervisor runs them with `sudo -n`;
+`services/install.sh` in catbot-orin installs a sudoers rule granting the
+service account exactly these two command lines and nothing else.
+
+Both refuse unless the Pi Supervisor's latest status (no older than the Pi
+lease timeout) proves the robot is safe to take down: mode `idle` with no
+script running (disarmed), or mode `emergency` with reason
+`operator emergency`, also with no script running. Any other mode, a
+non-operator emergency, a running Pi script, or a missing/stale Pi status is
+refused with the reason in the response message. A successful call latches:
+further system-action calls are refused until the restart/reboot lands.
+`get_status` reports the latched action as `system_action_pending`.
+
 A policy worker reports verified only after metadata/checksum validation and
 actor loading. Bundle ID is the SHA-256 of the serialized policy actor, distinct
 from the physical model hash. `PolicyReady` is tied to the current process session;
