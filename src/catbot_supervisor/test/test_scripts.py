@@ -45,15 +45,31 @@ def test_builtin_arming_never_reconfigures_or_overwrites_motor_targets(name):
     reconfiguring = [
         s
         for s in steps
-        if s.kind == "motor" and s.operation in ("trajectory", "hold")
+        if s.kind == "motor"
+        and s.operation in ("trajectory", "trajectory_cap", "trajectory_default", "hold")
     ]
     if name in ("calibrate", "full_calibrate"):
         # Calibration deliberately pushes Foundation's trajectory config as
-        # its first step, before any motion; arming itself never does.
-        assert reconfiguring == [steps[0]]
-        assert steps[0].operation == "trajectory"
+        # its first step (speed-capped, before any motion) and restores the
+        # profile defaults as its last step; arming itself never does.
+        assert reconfiguring == [steps[0], steps[-1]]
+        assert steps[0].operation == "trajectory_cap"
+        assert steps[-1].operation == "trajectory_default"
     else:
         assert not reconfiguring
+
+
+def test_calibration_speed_cap_comes_from_operational_settings():
+    from catbot_supervisor.rpi_configuration import OperationalSettings
+
+    names = tuple(
+        f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
+    )
+    settings = OperationalSettings(calibration_speed_cap_motor_turns_s=7.5)
+    steps = registry(settings)["calibrate"](names)
+    assert steps[0].operation == "trajectory_cap" and steps[0].value == 7.5
+    with pytest.raises(ValueError):
+        registry(OperationalSettings(calibration_speed_cap_motor_turns_s=0))
 
 
 def test_runner_waits_for_service_and_confirmation_then_advances():

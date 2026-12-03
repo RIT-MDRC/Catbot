@@ -291,6 +291,59 @@ def configure_trajectory(actuator: Actuator) -> bool:
     )
 
 
+def _profile_trajectory_limits(actuator: Actuator) -> tuple[float, float]:
+    """Return the profile (robot.json) default speed/accel in motor turns."""
+    profile = _profile(actuator)
+    return (
+        profile_actions.velocity_to_motor_turns(
+            profile, profile.trajectory_velocity
+        ),
+        profile_actions.acceleration_to_motor_turns(
+            profile, profile.trajectory_acceleration
+        ),
+    )
+
+
+@device_action(ctx)
+def configure_trajectory_capped(actuator: Actuator, cap_motor_turns: float) -> bool:
+    """Push trajectory config with the speed capped at a positive motor-turns/s.
+
+    The cap never raises an axis above its profile default, and the retained
+    runtime speed is left unchanged, so a later default push restores it.
+    """
+    if not math.isfinite(cap_motor_turns) or cap_motor_turns <= 0:
+        raise ValueError("trajectory speed cap must be finite and positive")
+    profile_velocity, _ = _profile_trajectory_limits(actuator)
+    return (
+        motor_actions.set_controller_mode(
+            actuator.motor, ControlMode.POSITION_CONTROL, InputMode.TRAP_TRAJ
+        )
+        and motor_actions.set_trajectory_velocity(
+            actuator.motor, min(cap_motor_turns, profile_velocity)
+        )
+        and motor_actions.set_trajectory_accel(
+            actuator.motor, actuator.trajectory_acceleration_motor_turns
+        )
+    )
+
+
+@device_action(ctx)
+def configure_trajectory_default(actuator: Actuator) -> bool:
+    """Push the profile default speed/accel and retain them as the runtime values."""
+    velocity, acceleration = _profile_trajectory_limits(actuator)
+    sent = (
+        motor_actions.set_controller_mode(
+            actuator.motor, ControlMode.POSITION_CONTROL, InputMode.TRAP_TRAJ
+        )
+        and motor_actions.set_trajectory_velocity(actuator.motor, velocity)
+        and motor_actions.set_trajectory_accel(actuator.motor, acceleration)
+    )
+    if sent:
+        actuator.trajectory_velocity_motor_turns = velocity
+        actuator.trajectory_acceleration_motor_turns = acceleration
+    return sent
+
+
 def _nonlinear_motor_turns_per_degree(actuator: Actuator, angle: float) -> float:
     """Return the signed local ballscrew slope at a logical knee angle."""
     profile = _profile(actuator)

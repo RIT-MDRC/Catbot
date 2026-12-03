@@ -497,6 +497,7 @@ class RpiSupervisor(Node):
                     actuator_names=list(step.names),
                     operation=step.operation,
                     state=step.state,
+                    value=step.value,
                 )
             )
         if step.kind in ("job_start", "job_stop", "job_restart"):

@@ -25,18 +25,22 @@ def quantity(value, unit):
     return MotionQuantity(value, unit)
 
 
-def profile(*, inverted=False, minimum=-40, maximum=40):
+def profile(*, inverted=False, minimum=-40, maximum=40, velocity=1, acceleration=1):
     return ActuatorMotionProfile(
         motor_turns_per_actuator_turn=64,
         inverted=inverted,
         position_min=quantity(minimum, "degrees"),
         position_max=quantity(maximum, "degrees"),
-        trajectory_velocity=quantity(1, "motor_turns_per_second"),
-        trajectory_acceleration=quantity(1, "motor_turns_per_second_squared"),
+        trajectory_velocity=quantity(velocity, "motor_turns_per_second"),
+        trajectory_acceleration=quantity(
+            acceleration, "motor_turns_per_second_squared"
+        ),
     )
 
 
-def make_actuator(name, *, inverted=False, minimum=-40, maximum=40):
+def make_actuator(
+    name, *, inverted=False, minimum=-40, maximum=40, velocity=1, acceleration=1
+):
     motor = SimpleNamespace(
         axisID=0,
         control_mode=ControlMode.POSITION_CONTROL,
@@ -50,7 +54,11 @@ def make_actuator(name, *, inverted=False, minimum=-40, maximum=40):
     motor_actions.ctx.store[name] = motor
     motor_actions.ctx.stored_keys.add(name)
     motion_profile_actions.ctx.store[profile_name] = profile(
-        inverted=inverted, minimum=minimum, maximum=maximum
+        inverted=inverted,
+        minimum=minimum,
+        maximum=maximum,
+        velocity=velocity,
+        acceleration=acceleration,
     )
     motion_profile_actions.ctx.stored_keys.add(profile_name)
     actuator = Actuator(motor=name, profile=profile_name)
@@ -240,6 +248,58 @@ def test_trajectory_magnitudes_stay_positive_and_runtime_speeds_are_isolated():
         assert actuator_actions.configure_trajectory(second) is True
     assert velocity.call_args.args[1] == 1
     assert accel.call_args.args[1] == 1
+
+
+def test_trajectory_cap_limits_speed_without_changing_retained_runtime():
+    actuator, _ = make_actuator("capped", velocity=15, acceleration=30)
+    with (
+        patch.object(motor_actions, "set_controller_mode", return_value=True),
+        patch.object(
+            motor_actions, "set_trajectory_velocity", return_value=True
+        ) as velocity,
+        patch.object(motor_actions, "set_trajectory_accel", return_value=True) as accel,
+    ):
+        assert actuator_actions.configure_trajectory_capped(actuator, 10.0)
+    assert velocity.call_args.args[1] == pytest.approx(10.0)
+    assert accel.call_args.args[1] == pytest.approx(30)
+    # The retained runtime values still hold the profile defaults, so the
+    # cap is only what was sent to the drive for this calibration.
+    assert actuator.trajectory_velocity_motor_turns == pytest.approx(15)
+    assert actuator.trajectory_acceleration_motor_turns == pytest.approx(30)
+    for value in (0, -1, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            actuator_actions.configure_trajectory_capped(actuator, value)
+
+
+def test_trajectory_cap_never_raises_speed_above_profile_default():
+    actuator, _ = make_actuator("low", velocity=5, acceleration=9)
+    with (
+        patch.object(motor_actions, "set_controller_mode", return_value=True),
+        patch.object(
+            motor_actions, "set_trajectory_velocity", return_value=True
+        ) as velocity,
+        patch.object(motor_actions, "set_trajectory_accel", return_value=True),
+    ):
+        assert actuator_actions.configure_trajectory_capped(actuator, 10.0)
+    assert velocity.call_args.args[1] == pytest.approx(5)
+
+
+def test_trajectory_default_restores_profile_limits_and_retains_them():
+    actuator, _ = make_actuator("restore", velocity=15, acceleration=30)
+    actuator.trajectory_velocity_motor_turns = 10.0
+    actuator.trajectory_acceleration_motor_turns = 12.0
+    with (
+        patch.object(motor_actions, "set_controller_mode", return_value=True),
+        patch.object(
+            motor_actions, "set_trajectory_velocity", return_value=True
+        ) as velocity,
+        patch.object(motor_actions, "set_trajectory_accel", return_value=True) as accel,
+    ):
+        assert actuator_actions.configure_trajectory_default(actuator)
+    assert velocity.call_args.args[1] == pytest.approx(15)
+    assert accel.call_args.args[1] == pytest.approx(30)
+    assert actuator.trajectory_velocity_motor_turns == pytest.approx(15)
+    assert actuator.trajectory_acceleration_motor_turns == pytest.approx(30)
 
 
 def test_runtime_motor_acceleration_is_isolated_and_retained_when_rearming():
