@@ -10,9 +10,15 @@ setup(
         ("share/ament_index/resource_index/packages", ["resource/catbot_supervisor"]),
         ("share/catbot_supervisor", ["package.xml"]),
         ("share/catbot_supervisor/launch", glob("launch/*.launch.py")),
+        # The .foxe extension package is deliberately not installed: its
+        # filename carries the panel version, so every version bump would
+        # change this package's file set and break incremental builds
+        # against a stale build/ staging area. It is installed into
+        # Foxglove by hand from the source tree's foxglove/ directory;
+        # only the dashboards (stable filenames) ship in the install.
         (
             "share/catbot_supervisor/foxglove",
-            glob("foxglove/*.json") + glob("foxglove/*.foxe"),
+            glob("foxglove/*.json"),
         ),
     ],
     install_requires=["setuptools"],

@@ -1,6 +1,6 @@
 # Catbot actuator tuning panel
 
-Install `../ritmdrc.catbot-tuning.foxe` in Foxglove, then import the
+Install `../ritmdrc.catbot-tuning-0.1.3.foxe` in Foxglove, then import the
 adjacent `../main-dashboard.json` layout. Installing a local extension may
 require a Foxglove developer seat. The panel needs a live ROS 2 Foxglove Bridge
 connection with parameter access to `/foundation_node`. On open it fetches the
