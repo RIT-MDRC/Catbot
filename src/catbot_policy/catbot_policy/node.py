@@ -129,6 +129,8 @@ class PolicyNode(Node):
             environment=str(param("policy_worker_environment")),
             sync=str(param("policy_worker_sync")),
             torch_compatibility=str(param("policy_torch_compatibility")),
+            backend=str(param("policy_worker_backend")),
+            rust_binary=str(param("policy_worker_rust_binary")),
         )
         try:
             self.initialize()
@@ -215,7 +217,7 @@ class PolicyNode(Node):
             "ready" if self.contract_ready else "waiting for provider contract",
         )
         self.get_logger().info(
-            f"Policy worker ready on Python {self.worker.ready['python_version']}, device {self.worker.ready['device']}; ROS stays on its own interpreter"
+            f"Policy worker ready ({self.worker.ready.get('worker_version', 'python ' + self.worker.ready['python_version'])}), device {self.worker.ready['device']}; ROS stays on its own interpreter"
         )
 
     def contract_callback(self, message):

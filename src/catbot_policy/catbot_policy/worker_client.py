@@ -13,6 +13,46 @@ from catbot_policy.protocol import MAX_LINE_BYTES, VERSION
 from catbot_policy.worker_launch import WorkerLaunchSpec
 
 
+def rust_launch_spec(
+    rust_binary, bundle, mapping, feedback_timeout, ack_timeout, device
+):
+    """Launch the native worker directly; it needs no uv project or torch.
+
+    The bundle must carry a verified ONNX policy (deployment.py writes
+    policy.onnx and its hash into policy.json); older bundles keep using
+    the Python worker.
+    """
+    binary = Path(rust_binary).expanduser() if rust_binary else None
+    if binary is None or not binary.is_file():
+        raise ValueError(
+            "policy_worker_backend=rust needs policy_worker_rust_binary "
+            "pointing at the built catbot-policy-worker binary"
+        )
+    try:
+        metadata = json.loads((Path(bundle).expanduser() / "policy.json").read_text())
+    except (OSError, ValueError) as error:
+        raise ValueError(f"Cannot read policy bundle metadata: {error}") from error
+    if not metadata.get("policy_onnx_sha256"):
+        raise ValueError(
+            "The Rust worker needs a bundle with policy.onnx; re-export it "
+            "with deployment.py or use policy_worker_backend:=python"
+        )
+    arguments = [
+        str(binary),
+        "--bundle",
+        str(bundle),
+        "--feedback-timeout",
+        str(feedback_timeout),
+        "--ack-timeout",
+        str(ack_timeout),
+        "--device",
+        str(device),
+    ]
+    if mapping:
+        arguments += ["--mapping", str(mapping)]
+    return WorkerLaunchSpec(arguments, os.environ.copy())
+
+
 class WorkerClient:
     def __init__(
         self,
@@ -28,48 +68,59 @@ class WorkerClient:
         environment="auto",
         sync="auto",
         torch_compatibility="auto",
+        backend="python",
+        rust_binary="",
     ):
-        project = Path(project).expanduser().resolve()
-        runner = project / "run_worker.py"
-        if not runner.is_file() or not (project / "uv.lock").is_file():
-            raise ValueError(
-                "policy_worker_project needs the initialized inference uv project"
+        if backend == "rust":
+            spec = rust_launch_spec(
+                rust_binary, bundle, mapping, feedback_timeout, ack_timeout, device
             )
-        arguments = [
-            str(runner),
-            "--bundle",
-            bundle,
-            "--feedback-timeout",
-            str(feedback_timeout),
-            "--ack-timeout",
-            str(ack_timeout),
-            "--torch-compatibility",
-            torch_compatibility,
-        ]
-        if mapping:
-            arguments += ["--mapping", mapping]
-        environment, sync = WorkerLaunchSpec.resolve(device, project, environment, sync)
-        if str(device).startswith("cuda"):
-            if sync:
+        elif backend == "python":
+            project = Path(project).expanduser().resolve()
+            runner = project / "run_worker.py"
+            if not runner.is_file() or not (project / "uv.lock").is_file():
                 raise ValueError(
-                    "CUDA inference requires policy_worker_sync:=false (or auto); "
-                    "prepare the Jetson environment with inference/setup_environment.py"
+                    "policy_worker_project needs the initialized inference uv project"
                 )
-            # This project permits older Python without applying the CPU Torch lock.
-            project = project / "cuda"
-            if not (project / "pyproject.toml").is_file():
-                raise ValueError(
-                    "policy_worker_project needs its cuda project directory"
-                )
-        spec = WorkerLaunchSpec.build(
-            project,
-            uv,
-            arguments,
-            python=inference_python(device, python),
-            device=device,
-            environment=environment,
-            sync=sync,
-        )
+            arguments = [
+                str(runner),
+                "--bundle",
+                bundle,
+                "--feedback-timeout",
+                str(feedback_timeout),
+                "--ack-timeout",
+                str(ack_timeout),
+                "--torch-compatibility",
+                torch_compatibility,
+            ]
+            if mapping:
+                arguments += ["--mapping", mapping]
+            environment, sync = WorkerLaunchSpec.resolve(
+                device, project, environment, sync
+            )
+            if str(device).startswith("cuda"):
+                if sync:
+                    raise ValueError(
+                        "CUDA inference requires policy_worker_sync:=false (or auto); "
+                        "prepare the Jetson environment with inference/setup_environment.py"
+                    )
+                # This project permits older Python without applying the CPU Torch lock.
+                project = project / "cuda"
+                if not (project / "pyproject.toml").is_file():
+                    raise ValueError(
+                        "policy_worker_project needs its cuda project directory"
+                    )
+            spec = WorkerLaunchSpec.build(
+                project,
+                uv,
+                arguments,
+                python=inference_python(device, python),
+                device=device,
+                environment=environment,
+                sync=sync,
+            )
+        else:
+            raise ValueError("policy_worker_backend must be python or rust")
         self.closed = False
         self.events = queue.Queue(maxsize=8)
         self.process = subprocess.Popen(

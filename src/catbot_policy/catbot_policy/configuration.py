@@ -15,6 +15,8 @@ POLICY_DEFAULTS = {
     "policy_device": "cpu",
     "policy_worker_environment": "auto",
     "policy_worker_sync": "auto",
+    "policy_worker_backend": "python",
+    "policy_worker_rust_binary": "",
     "policy_torch_compatibility": "auto",
     "mapping_file": "",
     "simulation_mode": False,

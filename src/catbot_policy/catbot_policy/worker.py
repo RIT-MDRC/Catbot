@@ -89,6 +89,7 @@ def main():
                 "metadata": runtime.metadata,
                 "mapping": runtime.mapping.metadata,
                 "python_version": sys.version.split()[0],
+                "worker_version": f"python {sys.version.split()[0]}",
             }
         )
         while True:
