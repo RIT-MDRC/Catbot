@@ -1,6 +1,7 @@
 """Window accounting and missing measurements without ROS bindings."""
 
 import importlib.util
+import json
 import math
 import sys
 from collections import deque
@@ -94,6 +95,31 @@ def test_typed_metrics_window_and_reset(adapter):
     )
     assert node.worker_cpu_previous == 12.0
     assert node.metrics_started == 15.0
+
+
+def test_metrics_window_is_journaled(adapter):
+    report, node = adapter
+    node.journal = SimpleNamespace(dropped=0, error="", submit=Mock(return_value=True))
+    report(node)
+    kind, payload = node.journal.submit.call_args.args
+    assert kind == "metrics"
+    assert "stamp" not in payload
+    assert payload["published_hz"] == 0.4
+    assert payload["feedback_age_p99_ms"] == 5.0
+    assert payload["gate_p95_ms"] == 7.0
+    assert payload["discarded_results"] == 5
+    json.dumps(payload, allow_nan=False)
+
+
+def test_journaled_metrics_turn_unavailable_values_into_null(adapter):
+    report, node = adapter
+    node.samples.clear()
+    node.journal = SimpleNamespace(dropped=0, error="", submit=Mock(return_value=True))
+    report(node)
+    _, payload = node.journal.submit.call_args.args
+    assert payload["gate_p50_ms"] is None
+    assert payload["inference_p95_ms"] is None
+    json.dumps(payload, allow_nan=False)
 
 
 def test_empty_window_and_unavailable_worker_stats(adapter):
@@ -190,7 +216,10 @@ def test_recording_health_is_published_without_changing_policy_accounting(adapte
         "capacity": 16,
     }
     node.journal = SimpleNamespace(
-        dropped=2, error="disk reserve", status=lambda: status
+        dropped=2,
+        error="disk reserve",
+        status=lambda: status,
+        submit=Mock(return_value=True),
     )
     node.recording_status = Mock()
     logger = Mock()

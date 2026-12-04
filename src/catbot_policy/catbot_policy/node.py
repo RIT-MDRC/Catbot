@@ -513,6 +513,26 @@ class PolicyNode(Node):
             ).items():
                 report[f"{prefix}_{percentile}_ms"] = value
         self.metrics.publish(PolicyMetrics(**report))
+        if getattr(self, "journal", None) is not None:
+            # Capture the same window in the always-on source journal, so
+            # a session's loop health (publish rate, feedback age, gate
+            # round trip, discards) is on record even when nobody started
+            # an MCAP recording. One bounded non-blocking enqueue per
+            # metrics window; serialization and file IO stay on the
+            # journal's writer thread. The journal encoding forbids NaN,
+            # so unavailable values are recorded as null.
+            self.journal.submit(
+                "metrics",
+                {
+                    key: (
+                        None
+                        if isinstance(value, float) and math.isnan(value)
+                        else value
+                    )
+                    for key, value in report.items()
+                    if key != "stamp"
+                },
+            )
         if getattr(self, "journal", None) is not None and (
             self.journal.dropped or self.journal.error
         ):

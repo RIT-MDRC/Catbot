@@ -159,6 +159,7 @@ class OrinSupervisor(Node):
                 "recording_topics",
                 [
                     "/policy/feedback",
+                    "/policy/metrics",
                     "/policy/recording/status",
                     "/orin/policy/action",
                     "/rpi/supervisor/action_ack",
@@ -488,6 +489,7 @@ class OrinSupervisor(Node):
         )
         self.resource_sample = self.resources.sample()
         sample = self.resource_sample
+        clock_status = self.clock.status(time.monotonic())
         self.telemetry.publish(
             OrinTelemetry(
                 stamp=self.get_clock().now().to_msg(),
@@ -508,6 +510,16 @@ class OrinSupervisor(Node):
                 gpu_available=sample["gpu_percent"] is not None,
                 bundle_id=self.bundle_id,
                 detail="; ".join(sample["errors"]),
+                clock_available=clock_status["offset_seconds"] is not None,
+                clock_offset_ms=clock_status["offset_seconds"] * 1000
+                if clock_status["offset_seconds"] is not None
+                else math.nan,
+                clock_uncertainty_ms=clock_status["uncertainty_seconds"] * 1000
+                if clock_status["uncertainty_seconds"] is not None
+                else math.nan,
+                clock_bound_ms=clock_status["bound_seconds"] * 1000
+                if clock_status["bound_seconds"] is not None
+                else math.nan,
                 **self.tags,
             )
         )

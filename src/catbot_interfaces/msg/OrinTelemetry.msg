@@ -13,3 +13,7 @@ string git_commit
 string scenario
 string bundle_id
 string detail
+bool clock_available
+float64 clock_offset_ms
+float64 clock_uncertainty_ms
+float64 clock_bound_ms
