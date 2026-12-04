@@ -37,6 +37,7 @@ from catbot_supervisor.preflight import (
     compute_warning,
     pi_link_status,
     policy_fault,
+    recording_auto_start_reason,
     seconds,
     verdict,
 )
@@ -177,6 +178,9 @@ class OrinSupervisor(Node):
             )
         )
         self.recording = None
+        self.recording_auto_start = bool(param("recording_auto_start", True))
+        self.recording_auto_suppressed = False
+        self.recording_attempt_at = float("-inf")
         if "recording" in commands or "recording" in offline_commands:
             raise ValueError("recording is a reserved managed job")
         commands["recording"] = ["ros2", "bag", "record", "-s", "mcap"]
@@ -295,6 +299,12 @@ class OrinSupervisor(Node):
             self.policy_ready = self.policy_verified = False
             self.bundle_id, self.load_error = "", "loading"
             self.jobs.commands["policy"] = self.policy_command()
+
+    def recording_disk_ready(self):
+        probe = Path(self.recording_root).expanduser()
+        while not probe.exists() and probe.parent != probe:
+            probe = probe.parent
+        return shutil.disk_usage(probe).free >= self.min_disk
 
     def clock_probe(self):
         self.clock_sequence += 1
@@ -417,6 +427,10 @@ class OrinSupervisor(Node):
                 ):
                     raise ValueError(self.pi_status_snapshot()["reason"])
             getattr(self.jobs, operation)(request.name, time.monotonic())
+            if request.name == "recording":
+                # An operator stop latches the auto-start off until an
+                # operator start (or a supervisor restart) re-arms it.
+                self.recording_auto_suppressed = operation == "stop"
             if request.name == "policy" and operation == "stop":
                 self.policy_ready = self.policy_verified = False
                 self.load_error = self.bundle_id = ""
@@ -562,6 +576,26 @@ class OrinSupervisor(Node):
             and "policy" not in self.jobs.pending,
         )
         preflight = self.preflight_reason()
+        if not recording_auto_start_reason(
+            enabled=self.recording_auto_start,
+            suppressed=self.recording_auto_suppressed,
+            active=self.recording is not None
+            or "recording" in self.jobs.children
+            or "recording" in self.jobs.pending,
+            policy_active="policy" in self.jobs.children,
+            lease_lost=lease_lost,
+            preflight_reason=preflight,
+            disk_ready=self.recording_disk_ready(),
+            attempt_age=now - self.recording_attempt_at,
+        ):
+            self.recording_attempt_at = now
+            try:
+                self.jobs.start("recording", now)
+            except (ValueError, OSError):
+                # before_start re-checks the lease and preflight; losing
+                # that race must not take the tick down with it. The
+                # attempt timestamp bounds the retry rate.
+                pass
         reason = self.pi_status_snapshot()["reason"] if lease_lost else preflight
         if not reason:
             reason = policy_fault(

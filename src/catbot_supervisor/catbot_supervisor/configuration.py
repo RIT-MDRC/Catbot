@@ -4,6 +4,7 @@ ORIN_DEFAULTS = {
     "jobs_json": "{}",
     "offline_jobs_json": "{}",
     "recording_directory": "~/.local/share/catbot/recordings",
+    "recording_auto_start": True,
     "operator": "",
     "pi_lease_timeout": 0.5,
     "action_timeout": 0.25,

@@ -122,3 +122,52 @@ def test_pi_absence_has_actionable_reason_and_recovery(received, now, state):
         assert "motion remain blocked" in status["reason"]
     else:
         assert status["reason"] == ""
+
+
+def _auto_start_reason(**overrides):
+    from catbot_supervisor.preflight import recording_auto_start_reason
+
+    state = {
+        "enabled": True,
+        "suppressed": False,
+        "active": False,
+        "policy_active": True,
+        "lease_lost": False,
+        "preflight_reason": "",
+        "disk_ready": True,
+        "attempt_age": 60.0,
+    }
+    state.update(overrides)
+    return recording_auto_start_reason(**state)
+
+
+def test_recording_auto_start_runs_with_a_healthy_policy():
+    assert _auto_start_reason() == ""
+
+
+@pytest.mark.parametrize(
+    "overrides,fragment",
+    [
+        ({"enabled": False}, "disabled"),
+        ({"suppressed": True}, "operator"),
+        ({"active": True}, "already active"),
+        ({"policy_active": False}, "policy not running"),
+        ({"lease_lost": True}, "lease"),
+        ({"preflight_reason": "clock offset"}, "clock offset"),
+        ({"disk_ready": False}, "disk reserve"),
+        ({"attempt_age": 9.9}, "backing off"),
+    ],
+)
+def test_recording_auto_start_refusals(overrides, fragment):
+    assert fragment in _auto_start_reason(**overrides)
+
+
+def test_recording_auto_start_attempt_interval_boundary():
+    assert _auto_start_reason(attempt_age=10.0) == ""
+    assert _auto_start_reason(attempt_age=5.0, interval=5.0) == ""
+
+
+def test_recording_auto_start_is_the_supervisor_default():
+    from catbot_supervisor.configuration import ORIN_DEFAULTS
+
+    assert ORIN_DEFAULTS["recording_auto_start"] is True
