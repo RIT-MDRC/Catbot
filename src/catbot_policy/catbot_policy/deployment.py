@@ -38,6 +38,9 @@ SETTINGS = (
     "bound_speed",
     "gait_transition_seconds",
     "air_time_limit",
+    # Optional: runs saved before the startup blend have no such key; their
+    # bundles simply omit it and the runtime defaults it to 0 (off).
+    "startup_blend_steps",
 )
 
 
@@ -108,7 +111,11 @@ def checkpoint_metadata(checkpoint: Path) -> tuple[dict, dict]:
         "policy_sha256": "0" * 64,
         "model_sha256": manifest["model_sha256"],
         "policy_contract": manifest["policy_contract"],
-        "settings": {name: config["environment"][name] for name in SETTINGS},
+        "settings": {
+            name: config["environment"][name]
+            for name in SETTINGS
+            if name in config["environment"]
+        },
     }
     validate_metadata(metadata)
     return config, metadata

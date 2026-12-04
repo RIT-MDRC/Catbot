@@ -166,6 +166,15 @@ def _validate_metadata(
         or settings["air_time_limit"] <= 0
     ):
         raise ValueError("Invalid policy timing, smoothing, or gait settings")
+    # Optional: bundles exported before the startup blend have no key and
+    # keep the legacy immediate start (0 steps).
+    startup_steps = settings.get("startup_blend_steps", 0)
+    if (
+        isinstance(startup_steps, bool)
+        or not isinstance(startup_steps, int)
+        or startup_steps < 0
+    ):
+        raise ValueError("Invalid deployment setting: startup_blend_steps")
     return contract, settings
 
 
@@ -241,6 +250,9 @@ class PolicyRuntime:
             offset += size
         self.previous_action = torch.zeros(12, device=self.device)
         self.previous_action_delta = torch.zeros(12, device=self.device)
+        self.startup_blend_steps = self.settings.get("startup_blend_steps", 0)
+        self.startup_action = torch.zeros(12, device=self.device)
+        self.startup_step: int | None = None
         self.gait_phase = 0.0
         self.gait_blend = 0.0
         self.feedback = None
@@ -289,6 +301,25 @@ class PolicyRuntime:
             self.observation_buffer[0, self.observation_slices[name]].fill_(value)
         return self.observation_buffer
 
+    def _seed_startup(self) -> None:
+        """Seed the startup blend from the measured joint positions.
+
+        The first published targets then reproduce the pose the robot is
+        already holding, and step() ramps from there to the policy output
+        over startup_blend_steps, mirroring the training-time startup
+        transient. Runs once, on the first step with valid feedback.
+        """
+        positions = self.feedback["joint_positions"]
+        span = torch.where(
+            self.half_range > 0, self.half_range, torch.ones_like(self.half_range)
+        )
+        self.startup_action = ((positions - self.center) / span).clamp(-1, 1) * (
+            self.half_range > 0
+        )
+        self.previous_action = self.startup_action.clone()
+        self.previous_action_delta = torch.zeros(12, device=self.device)
+        self.startup_step = 0
+
     def step(self, now: float, publish) -> bool:
         """Publish if feedback is fresh; commit history only after successful send."""
         if (
@@ -296,6 +327,8 @@ class PolicyRuntime:
             or not 0 <= now - self.feedback_received <= self.feedback_timeout
         ):
             return False
+        if self.startup_blend_steps > 0 and self.startup_step is None:
+            self._seed_startup()
         with torch.inference_mode():
             observation = self.observation()
             inference_started = time.perf_counter()
@@ -309,10 +342,23 @@ class PolicyRuntime:
                 0
             ].clamp(-1, 1)
             action = action * (self.half_range > 0)
+            if (
+                self.startup_step is not None
+                and self.startup_step < self.startup_blend_steps
+            ):
+                weight = 0.5 - 0.5 * math.cos(
+                    math.pi * self.startup_step / self.startup_blend_steps
+                )
+                action = torch.lerp(self.startup_action, action, weight)
             targets = self.mapping.convert(self.center + action * self.half_range)
         publish(list(self.mapping.names), targets)
         self.previous_action_delta = action - self.previous_action
         self.previous_action = action
+        if (
+            self.startup_step is not None
+            and self.startup_step < self.startup_blend_steps
+        ):
+            self.startup_step += 1
         target_blend = min(
             1.0,
             max(

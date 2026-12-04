@@ -28,7 +28,7 @@ class ConstantActor(torch.nn.Module):
         return torch.ones_like(obs[:, :12]) * 2
 
 
-def make_bundle(root: Path) -> Path:
+def make_bundle(root: Path, settings: dict | None = None) -> Path:
     torch.jit.script(ConstantActor()).save(str(root / "policy.pt"))
     metadata = {
         "schema_version": 1,
@@ -54,6 +54,7 @@ def make_bundle(root: Path) -> Path:
             "bound_speed": 0.6,
             "gait_transition_seconds": 0.5,
             "air_time_limit": 0.5,
+            **(settings or {}),
         },
     }
     (root / "policy.json").write_text(json.dumps(metadata))
@@ -298,6 +299,77 @@ class RuntimeTests(unittest.TestCase):
         runtime.step(0, self.publish)
         self.assertEqual(runtime.previous_action[0].item(), 0)
         self.assertAlmostEqual(self.commands[0][1][0], math.degrees(0.1), places=5)
+
+
+class StartupBlendTests(unittest.TestCase):
+    """The runtime mirror of the training-time startup transient."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.mapping = write_mapping(self.root)
+        self.commands = []
+
+    def publish(self, names, targets):
+        self.commands.append((names, targets))
+
+    def make_runtime(self, settings=None):
+        make_bundle(self.root, settings)
+        return PolicyRuntime(self.root, mapping=self.mapping)
+
+    @staticmethod
+    def posed_feedback():
+        # Half-way between center and the positive limit on every channel:
+        # abduction/flexion at +0.35 rad (range [-0.7, 0.7]), knees at
+        # -pi/4 (range [-pi, 0]). The startup action is therefore 0.5.
+        values = feedback_values()
+        values["joint_positions"] = [0.35, 0.35, -math.pi / 4] * 4
+        return values
+
+    def test_first_step_reproduces_measured_pose(self):
+        runtime = self.make_runtime({"startup_blend_steps": 25})
+        runtime.update_feedback(self.posed_feedback(), 0.0)
+        self.assertTrue(runtime.step(0.0, self.publish))
+        # Blend weight is zero on the first step: the published targets are
+        # the measured pose itself (degrees through the mapping fixture:
+        # signs +1, offsets [0, 0, 90]), not the policy's demand.
+        expected = [math.degrees(0.35), math.degrees(0.35), 45.0] * 4
+        for got, want in zip(self.commands[0][1], expected, strict=True):
+            self.assertAlmostEqual(got, want, places=4)
+        torch.testing.assert_close(runtime.previous_action, torch.full((12,), 0.5))
+        torch.testing.assert_close(runtime.previous_action_delta, torch.zeros(12))
+        self.assertEqual(runtime.startup_step, 1)
+
+    def test_ramp_releases_to_policy_output(self):
+        runtime = self.make_runtime({"startup_blend_steps": 25})
+        runtime.update_feedback(self.posed_feedback(), 0.0)
+        runtime.step(0.0, self.publish)
+        # A stale-feedback step neither publishes nor advances the ramp.
+        self.assertFalse(runtime.step(10.0, self.publish))
+        self.assertEqual(runtime.startup_step, 1)
+        for step in range(1, 80):
+            now = 10.0 + step * 0.02
+            runtime.update_feedback(self.posed_feedback(), now)
+            self.assertTrue(runtime.step(now, self.publish))
+        # Long past the 25-step ramp, the committed action is the actor's
+        # clamped demand (1.0), fully released from the 0.5 seed.
+        torch.testing.assert_close(
+            runtime.previous_action, torch.ones(12), atol=1e-3, rtol=0
+        )
+
+    def test_absent_setting_keeps_legacy_immediate_start(self):
+        runtime = self.make_runtime()
+        self.assertIsNone(runtime.startup_step)
+        runtime.update_feedback(feedback_values(), 0.0)
+        self.assertTrue(runtime.step(0.0, self.publish))
+        # Legacy first step: 0.8 * 0 + 0.2 * actor(1 after clamp) = 0.2.
+        torch.testing.assert_close(runtime.previous_action, torch.full((12,), 0.2))
+
+    def test_invalid_startup_setting_rejected(self):
+        for bad in (-1, 2.5, True):
+            with self.subTest(value=bad), self.assertRaises(ValueError):
+                self.make_runtime({"startup_blend_steps": bad})
 
 
 if __name__ == "__main__":
