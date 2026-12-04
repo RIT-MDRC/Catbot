@@ -124,30 +124,23 @@ def test_first_worker_cpu_measurement_is_not_a_zero(adapter):
 
 
 @pytest.mark.parametrize("forwarded", [True, False])
-def test_pi_acknowledgement_controls_worker_history(adapter, forwarded):
+def test_pi_acknowledgement_is_counted_without_gating_history(adapter, forwarded):
     report, node = adapter
     node.action_session = "session"
     node.worker.send = Mock()
-    node.pending = {
-        "id": 20,
-        "gate_sequence": 7,
-        "gate_acknowledged": False,
-        "accepted": False,
-        "sample": (1, 2, 3),
-        "published_at": 14.0,
-    }
+    node.gate_pending = {7: ((1, 2, 3), 14.0)}
     ack = report.__globals__["PolicyNode"].action_ack
     before = (node.published, node.discarded, len(node.samples))
     ack(node, SimpleNamespace(session="old", sequence=7, forwarded=True))
     ack(node, SimpleNamespace(session="session", sequence=6, forwarded=True))
-    node.worker.send.assert_not_called()
+    assert node.gate_pending
     message = SimpleNamespace(session="session", sequence=7, forwarded=forwarded)
     ack(node, message)
     ack(node, message)
-    node.worker.send.assert_called_once_with(
-        {"type": "ack", "id": 20, "published": forwarded}
-    )
-    assert node.pending["accepted"] == forwarded
+    # The worker is never acked from here: its history commit was already
+    # released when the action was published locally.
+    node.worker.send.assert_not_called()
+    assert not node.gate_pending
     assert node.published == before[0] + int(forwarded)
     assert node.discarded == before[1] + int(not forwarded)
     assert len(node.samples) == before[2] + int(forwarded)

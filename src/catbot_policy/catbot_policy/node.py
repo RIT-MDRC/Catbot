@@ -163,6 +163,10 @@ class PolicyNode(Node):
         self.epoch = 0
         self.command = [0.0, 0.0, 0.0]
         self.pending = None
+        # Gate sequences published to the Pi whose acknowledgement is still
+        # outstanding, mapped to (metrics sample, publish time). Acks feed
+        # counting and metrics only; they no longer gate the worker.
+        self.gate_pending = {}
         self.sequence = 0
         self.contract_ready = not self.requires_contract
         self.action_sequence = 0
@@ -315,6 +319,17 @@ class PolicyNode(Node):
             raise RuntimeError(
                 "Policy worker stalled; restart the full session to reset history"
             )
+        # Gate acknowledgements are bookkeeping now, but an entry whose ack
+        # never arrives (Pi unreachable) must not linger: count it as not
+        # forwarded once it is older than the worker timeout.
+        for sequence, (_, published_at) in list(self.gate_pending.items()):
+            if now - published_at > self.worker_timeout:
+                del self.gate_pending[sequence]
+                self.discarded += 1
+                self.get_logger().warning(
+                    f"Gate acknowledgement for action {sequence} timed out; "
+                    "counted as not forwarded"
+                )
         while True:
             try:
                 result = self.worker.events.get_nowait()
@@ -374,11 +389,13 @@ class PolicyNode(Node):
                 if accepted:
                     message = ActuatorPositionCommand()
                     message.actuator_names, message.positions_degrees = names, targets
+                    sample = (
+                        inference * 1000,
+                        (time.monotonic() - pending["started"]) * 1000,
+                        (now - pending["received"]) * 1000,
+                    )
                     if self.supervised:
                         self.action_sequence += 1
-                        pending["gate_sequence"] = self.action_sequence
-                        pending["gate_acknowledged"] = False
-                        pending["published_at"] = time.monotonic()
                         self.publisher.publish(
                             PolicyAction(
                                 stamp=pending["stamp"],
@@ -387,24 +404,27 @@ class PolicyNode(Node):
                                 command=message,
                             )
                         )
+                        self.gate_pending[self.action_sequence] = (
+                            sample,
+                            time.monotonic(),
+                        )
                     else:
                         self.publisher.publish(message)
-                    sample = (
-                        inference * 1000,
-                        (time.monotonic() - pending["started"]) * 1000,
-                        (now - pending["received"]) * 1000,
-                    )
-                    pending["sample"] = sample
-                    if not self.supervised:
-                        pending["accepted"] = True
                         self.published += 1
                         self.samples.append((*sample, math.nan))
                 else:
                     self.discarded += 1
-                if not (self.supervised and accepted):
-                    self.worker.send(
-                        {"type": "ack", "id": pending["id"], "published": accepted}
-                    )
+                pending["accepted"] = accepted
+                # Release the worker's history commit as soon as the action
+                # is published locally. Waiting for the Pi gate's
+                # acknowledgement here serialized two network traversals
+                # (~20 ms each) into every step and roughly halved the
+                # control rate. The gate still decides what reaches the
+                # actuators; its verdict is counted when it arrives, in
+                # action_ack, and no longer blocks the policy.
+                self.worker.send(
+                    {"type": "ack", "id": pending["id"], "published": accepted}
+                )
             elif result["type"] == "done":
                 if result["published"] != pending["accepted"]:
                     raise RuntimeError("Policy action-history acknowledgement mismatch")
@@ -422,30 +442,28 @@ class PolicyNode(Node):
                 raise RuntimeError("Unknown policy worker response")
 
     def action_ack(self, message):
-        pending = self.pending
-        if (
-            message.session != self.action_session
-            or pending is None
-            or message.sequence != pending.get("gate_sequence")
-            or pending.get("gate_acknowledged")
-        ):
+        # The gate's verdict is bookkeeping: it drives the published /
+        # discarded counts and the gate round-trip metric, and nothing
+        # else. The worker's history was already released when the action
+        # was published locally (see poll), so acks match purely by gate
+        # sequence and may arrive after later steps have started.
+        if message.session != self.action_session:
+            return
+        entry = self.gate_pending.pop(message.sequence, None)
+        if entry is None:
             return
         if getattr(self, "journal", None) is not None:
             self.journal.submit(
                 "action_ack",
                 {"sequence": message.sequence, "forwarded": message.forwarded},
             )
-        pending["gate_acknowledged"] = True
-        pending["accepted"] = message.forwarded
+        sample, published_at = entry
         if message.forwarded:
             self.published += 1
-            gate_ms = (time.monotonic() - pending["published_at"]) * 1000
-            self.samples.append((*pending["sample"], gate_ms))
+            gate_ms = (time.monotonic() - published_at) * 1000
+            self.samples.append((*sample, gate_ms))
         else:
             self.discarded += 1
-        self.worker.send(
-            {"type": "ack", "id": pending["id"], "published": message.forwarded}
-        )
 
     def report_metrics(self):
         elapsed = time.monotonic() - self.metrics_started
