@@ -9,6 +9,8 @@ import importlib.metadata
 import json
 import os
 import shlex
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -42,6 +44,37 @@ SETTINGS = (
     # bundles simply omit it and the runtime defaults it to 0 (off).
     "startup_blend_steps",
 )
+
+
+def _export_onnx(scripted: Path, output: Path) -> None:
+    """Export the scripted actor to ONNX in a clean interpreter.
+
+    The exporter stack is sensitive to host-process state (protobuf
+    registration, dynamo caches, modules evicted by test doubles), and a
+    bundle export must not depend on what the calling process imported
+    or patched earlier. The helper either succeeds completely or the
+    export fails with the exporter's own output attached.
+    """
+    package_root = str(Path(__file__).resolve().parents[1])
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = os.pathsep.join(
+        filter(None, (package_root, environment.get("PYTHONPATH", "")))
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "catbot_policy.onnx_export",
+            str(scripted),
+            str(output),
+        ],
+        capture_output=True,
+        check=False,
+        text=True,
+        env=environment,
+    )
+    if result.returncode != 0:
+        raise ValueError(f"ONNX export failed: {result.stderr.strip()[-500:]}")
 
 
 def latest_checkpoint(files: dict) -> str | None:
@@ -153,6 +186,13 @@ def export_checkpoint(checkpoint: Path, output: Path) -> Path:
     output.mkdir(parents=True)
     exported.save(str(output / "policy.pt"))
     metadata["policy_sha256"] = sha256_file(output / "policy.pt")
+    # The Rust worker consumes the same actor through ONNX Runtime. Export
+    # the scripted module so the ONNX graph encodes identical weights and
+    # normalization; its hash lets that worker verify the policy file the
+    # way PolicyRuntime verifies policy.pt.
+    onnx_path = output / "policy.onnx"
+    _export_onnx(output / "policy.pt", onnx_path)
+    metadata["policy_onnx_sha256"] = sha256_file(onnx_path)
     (output / "policy.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
     # Load through the same path as the ROS node and check deterministic parity.
