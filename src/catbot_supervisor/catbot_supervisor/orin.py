@@ -12,6 +12,8 @@ from pathlib import Path
 import rclpy
 from catbot_policy.configuration import POLICY_DEFAULTS
 from catbot_policy.recording import SessionRecorder
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String, UInt64
@@ -29,14 +31,14 @@ from catbot_interfaces.msg import (
 from catbot_interfaces.srv import GetSupervisorStatus, SupervisorJob
 from catbot_supervisor.configuration import ORIN_DEFAULTS
 from catbot_supervisor.ground_status import GroundStatus
-from catbot_supervisor.jobs import Jobs
+from catbot_supervisor.jobs import STOP_ESCALATION_TIMEOUT, Jobs
 from catbot_supervisor.offline import OfflineQueue
 from catbot_supervisor.preflight import (
     ClockMonitor,
     ComputeProbe,
     compute_warning,
     pi_link_status,
-    policy_fault,
+    policy_lifecycle,
     recording_auto_start_reason,
     seconds,
     verdict,
@@ -48,6 +50,10 @@ from catbot_supervisor.system_control import (
     system_action_refusal,
 )
 from catbot_supervisor.telemetry import Resources
+
+# A policy stop service call waits for the process to actually exit and be
+# reaped: the full SIGINT -> SIGTERM -> SIGKILL escalation plus margin.
+POLICY_STOP_TIMEOUT = STOP_ESCALATION_TIMEOUT + 3.0
 
 
 class OrinSupervisor(Node):
@@ -187,6 +193,7 @@ class OrinSupervisor(Node):
         self.operator = str(param("operator", ""))
         self.session = uuid.uuid4().hex
         self.policy_ready = self.policy_verified = False
+        self.policy_started_at = self.policy_ready_at = None
         self.bundle_id = self.load_error = ""
         self.probe_id = self.sequence = self.action_sequence = 0
         self.action_at = self.probe_at = None
@@ -214,7 +221,16 @@ class OrinSupervisor(Node):
             self.readiness,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
-        self.create_service(SupervisorJob, "/orin/supervisor/job", self.job)
+        # The job service waits for policy stop completion, so it runs on
+        # its own callback group under the multi-threaded executor: the
+        # timer-driven tick (and heartbeat) keeps running while it waits.
+        self.job_callback_group = MutuallyExclusiveCallbackGroup()
+        self.create_service(
+            SupervisorJob,
+            "/orin/supervisor/job",
+            self.job,
+            callback_group=self.job_callback_group,
+        )
         self.create_service(
             Trigger, "/orin/supervisor/restart_ros", self.restart_ros
         )
@@ -297,6 +313,8 @@ class OrinSupervisor(Node):
             self.sequence = self.action_sequence = 0
             self.action_at = None
             self.policy_ready = self.policy_verified = False
+            self.policy_started_at = now
+            self.policy_ready_at = None
             self.bundle_id, self.load_error = "", "loading"
             self.jobs.commands["policy"] = self.policy_command()
 
@@ -391,11 +409,31 @@ class OrinSupervisor(Node):
         valid_hash = len(message.bundle_id) == 64 and all(
             c in "0123456789abcdef" for c in message.bundle_id
         )
+        was_ready = self.policy_ready
         self.policy_verified = bool(message.verified and valid_hash)
         self.policy_ready = bool(message.ready and self.policy_verified)
+        if self.policy_ready and not was_ready:
+            self.policy_ready_at = time.monotonic()
+        elif not self.policy_ready:
+            self.policy_ready_at = None
         self.bundle_id = message.bundle_id if self.policy_verified else ""
         self.load_error = (
             "" if self.policy_ready else message.detail or "policy bundle not verified"
+        )
+
+    def current_policy_lifecycle(self, now):
+        """The single lifecycle derivation behind heartbeat and get_status."""
+        return policy_lifecycle(
+            present="policy" in self.jobs.children or "policy" in self.jobs.pending,
+            stopping="policy" in self.jobs.stopping,
+            pending="policy" in self.jobs.pending,
+            error=self.jobs.errors.get("policy", ""),
+            ready=self.policy_ready,
+            action_at=self.action_at,
+            started_at=self.policy_started_at,
+            ready_at=self.policy_ready_at,
+            now=now,
+            timeout=self.timeout,
         )
 
     def action(self, message):
@@ -426,15 +464,51 @@ class OrinSupervisor(Node):
                     or time.monotonic() - self.probe_at > self.lease_timeout
                 ):
                     raise ValueError(self.pi_status_snapshot()["reason"])
+            if request.name == "policy" and operation == "stop":
+                # The stop call ends when the policy has actually stopped:
+                # wait_stopped drives the escalation/reaping tick from
+                # this service thread while the timer tick (heartbeat)
+                # keeps running on its own executor thread.
+                self.jobs.stop("policy", time.monotonic())
+                if not self.jobs.wait_stopped("policy", POLICY_STOP_TIMEOUT):
+                    response.success = False
+                    response.message = (
+                        "policy is still stopping; query get_status for completion"
+                    )
+                    return response
+                self.policy_ready = self.policy_verified = False
+                self.policy_started_at = self.policy_ready_at = None
+                self.load_error = self.bundle_id = ""
+                self.jobs.errors.pop("policy", None)
+                response.success, response.message = True, "policy stopped"
+                return response
+            if request.name == "policy" and operation == "restart":
+                previous_pid = self.jobs.status("policy")["policy"]["pid"]
+                self.jobs.restart("policy", time.monotonic())
+                if previous_pid is not None and not self.jobs.wait_until(
+                    lambda: self.jobs.status("policy")["policy"]["pid"] != previous_pid,
+                    POLICY_STOP_TIMEOUT,
+                ):
+                    response.success = False
+                    response.message = (
+                        "policy restart is still stopping the previous process; "
+                        "query get_status for completion"
+                    )
+                    return response
+                response.success, response.message = (
+                    True,
+                    (
+                        "policy restarting; previous process stopped"
+                        if previous_pid is not None
+                        else "policy starting"
+                    ),
+                )
+                return response
             getattr(self.jobs, operation)(request.name, time.monotonic())
             if request.name == "recording":
                 # An operator stop latches the auto-start off until an
                 # operator start (or a supervisor restart) re-arms it.
                 self.recording_auto_suppressed = operation == "stop"
-            if request.name == "policy" and operation == "stop":
-                self.policy_ready = self.policy_verified = False
-                self.load_error = self.bundle_id = ""
-                self.jobs.errors.pop("policy", None)
             response.success, response.message = (
                 True,
                 "accepted; query get_status for completion",
@@ -445,6 +519,7 @@ class OrinSupervisor(Node):
 
     def get_status(self, request, response):
         try:
+            lifecycle = self.current_policy_lifecycle(time.monotonic())
             value = {
                 "version": 1,
                 "jobs": self.jobs.status(request.name)
@@ -454,7 +529,10 @@ class OrinSupervisor(Node):
                 "pi": self.pi_status_snapshot(),
                 "system_action_pending": self.system_action_pending,
                 "policy": {
-                    "state": self.jobs.status("policy")["policy"]["state"],
+                    "state": lifecycle["state"],
+                    "job_state": self.jobs.status("policy")["policy"]["state"],
+                    "active": lifecycle["active"],
+                    "present": lifecycle["present"],
                     "session": self.session,
                     "ready": self.policy_ready and self.jobs.running("policy"),
                     "verified": self.policy_verified,
@@ -596,20 +674,14 @@ class OrinSupervisor(Node):
                 # that race must not take the tick down with it. The
                 # attempt timestamp bounds the retry rate.
                 pass
-        reason = self.pi_status_snapshot()["reason"] if lease_lost else preflight
-        if not reason:
-            reason = policy_fault(
-                running=self.jobs.running("policy"),
-                error=self.jobs.errors.get("policy", ""),
-                ready=self.policy_ready,
-                action_at=self.action_at,
-                now=now,
-                timeout=self.timeout,
-            )
         if not self.jobs.running("policy"):
             self.policy_ready = False
             if self.load_error in ("", "loading"):
                 self.load_error = self.jobs.errors.get("policy", self.load_error)
+        lifecycle = self.current_policy_lifecycle(now)
+        reason = self.pi_status_snapshot()["reason"] if lease_lost else preflight
+        if not reason:
+            reason = lifecycle["fault"]
         self.sequence += 1
         self.publisher.publish(
             OrinHeartbeat(
@@ -618,16 +690,16 @@ class OrinSupervisor(Node):
                 sequence=self.sequence,
                 action_sequence=self.action_sequence,
                 probe_id=self.probe_id,
-                policy_active="policy" in self.jobs.children,
+                policy_active=lifecycle["active"],
                 degraded=bool(reason),
-                reason=reason
-                or ("policy running" if self.jobs.running("policy") else "standby"),
+                reason=reason or lifecycle["detail"],
                 policy_ready=self.policy_ready,
                 policy_verified=self.policy_verified,
                 bundle_id=self.bundle_id,
                 load_error=self.load_error,
                 preflight_passed=not bool(preflight),
                 preflight_reason=preflight,
+                policy_present=lifecycle["present"],
             )
         )
 
@@ -645,7 +717,10 @@ def main(args=None):
     node = None
     try:
         node = OrinSupervisor()
-        rclpy.spin(node)
+        # Multi-threaded so the job service can wait for policy stop
+        # completion on its own callback group without stalling the
+        # timer-driven heartbeat tick.
+        rclpy.spin(node, executor=MultiThreadedExecutor())
     except KeyboardInterrupt:
         pass
     finally:

@@ -40,15 +40,97 @@ def pi_link_status(received, now, timeout):
     }
 
 
-def policy_fault(*, running, error, ready, action_at, now, timeout):
-    """An intentionally stopped policy is standby; failures remain visible."""
-    if not running:
-        return error
-    if not ready:
-        return "policy not ready"
-    if action_at is None or not 0 <= now - action_at <= timeout:
-        return "policy action stream unavailable"
-    return ""
+# Bounded policy startup windows. Loading and verifying a bundle and
+# starting the inference worker legitimately take seconds, so "not ready"
+# and "no action yet" are startup phases, not faults, until these expire.
+# Motion stays gated on readiness itself (the Pi's wait_policy_ready step),
+# so a generous ready window does not weaken safety; it only keeps the
+# degraded signal meaningful.
+POLICY_READY_TIMEOUT = 30.0
+POLICY_FIRST_ACTION_TIMEOUT = 5.0
+
+
+def policy_lifecycle(
+    *,
+    present,
+    stopping,
+    pending,
+    error,
+    ready,
+    action_at,
+    started_at,
+    ready_at,
+    now,
+    timeout,
+    ready_timeout=POLICY_READY_TIMEOUT,
+    first_action_timeout=POLICY_FIRST_ACTION_TIMEOUT,
+):
+    """Derive the one policy lifecycle from job, readiness and stream facts.
+
+    ``state`` is one of stopped, starting, awaiting_action, active,
+    stopping, failed. ``active`` is true only when the policy is verified
+    ready and its action stream is fresh; ``present`` stays true until the
+    process is fully stopped and reaped (a pending restart counts as
+    present, so consumers waiting for a stop never see one early).
+    ``fault`` is the degraded reason, or "" when the phase is healthy:
+    startup phases fault only after their bounded windows expire, while a
+    stream that flowed and then stalls faults at the watchdog timeout,
+    exactly as before.
+    """
+    if not present and not pending:
+        state = "failed" if error else "stopped"
+        return {
+            "state": state,
+            "active": False,
+            "present": False,
+            "fault": error,
+            "detail": error if error else "standby",
+        }
+    if stopping:
+        return {
+            "state": "stopping",
+            "active": False,
+            "present": True,
+            "fault": error,
+            "detail": error if error else "policy stopping",
+        }
+    if pending or not ready:
+        fault = ""
+        if not pending and (started_at is None or now - started_at > ready_timeout):
+            fault = "policy not ready"
+        return {
+            "state": "starting",
+            "active": False,
+            "present": True,
+            "fault": fault,
+            "detail": fault if fault else "policy starting",
+        }
+    if action_at is None:
+        fault = ""
+        if ready_at is None or now - ready_at > first_action_timeout:
+            fault = "policy action stream unavailable"
+        return {
+            "state": "awaiting_action",
+            "active": False,
+            "present": True,
+            "fault": fault,
+            "detail": fault if fault else "policy awaiting first action",
+        }
+    if not 0 <= now - action_at <= timeout:
+        return {
+            "state": "awaiting_action",
+            "active": False,
+            "present": True,
+            "fault": "policy action stream unavailable",
+            "detail": "policy action stream unavailable",
+        }
+    return {
+        "state": "active",
+        "active": True,
+        "present": True,
+        "fault": "",
+        "detail": "policy running",
+    }
 
 
 def recording_auto_start_reason(

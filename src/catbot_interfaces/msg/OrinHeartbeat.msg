@@ -14,3 +14,7 @@ string bundle_id
 string load_error
 bool preflight_passed
 string preflight_reason
+# policy_active means verified ready with a live action stream. This is the
+# process-existence fact: true from spawn until the policy process has fully
+# stopped and been reaped (a pending restart counts), for stop waits.
+bool policy_present
