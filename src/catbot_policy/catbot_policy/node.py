@@ -208,7 +208,7 @@ class PolicyNode(Node):
         self.worker_cpu_previous = None
         self.worker_rss = None
         self.create_timer(self.dt, self.tick)
-        self.create_timer(0.002, self.poll)
+        self.create_timer(0.001, self.poll)
         self.create_timer(5.0, self.report_metrics)
         self._publish_ready(
             self.contract_ready,
@@ -263,6 +263,12 @@ class PolicyNode(Node):
                     },
                 )
             self.received = time.monotonic()
+            if self.pending is None:
+                # Run the step on this fresh sample instead of waiting
+                # for the next 20 ms timer boundary: the timer's phase is
+                # unrelated to feedback arrival, so it otherwise adds up
+                # to a full control period of feedback age to every step.
+                self.tick()
         except (KeyError, TypeError, ValueError) as error:
             self.feedback = None
             self.epoch += 1
