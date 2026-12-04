@@ -208,16 +208,15 @@ sorted after direction inversion. Raw-only ODrive configurations remain
 supported when no actuator references them. Runtime `speed` and `accel` commands affect
 only the selected actuator and do not mutate a shared profile.
 
-The four `k` actuators use the `knee_ballscrew` nonlinear profile. It evaluates
-the linkage equations directly with `L1=7.235 cm`, `L2=18.6452 cm`,
-`A=11.869 cm`, and `B=7.95 cm`; the `above_ground` variant is not used. The
-ballscrew advances 10 mm per motor revolution. `x_offset` defines the physical
-linkage displacement at motor position zero. With the checked-in value of 0 cm,
-the configured -55° to +55° range maps to approximately 12.3114 to 0.4583 motor
-turns. Changing it to 2.5 cm, for example, makes encoder position zero represent
-`x=2.5 cm` and subtracts 2.5 turns from every target at the 10 mm pitch. Raw
-endpoints are sorted before being installed as ODrive limits, and velocity
-conversion uses the linkage's local slope.
+The runtime hardware profile owns the knee linkage dimensions, screw pitch and
+joint limits. See [the shared description](../../catbot_description/README.md)
+for profile selection and per-knee `screw_zero_offset_cm` calibration. The
+`above_ground` variant is not used. `x_offset` defines linkage displacement at
+motor position zero; changing it shifts motor-turn targets by the displacement
+change divided by screw pitch. Raw endpoints are sorted before being installed
+as MC limits, and velocity conversion uses the linkage's local slope.
+
+The following is an explicit example, not the deployed configuration:
 
 ```json
 "knee_ballscrew": {

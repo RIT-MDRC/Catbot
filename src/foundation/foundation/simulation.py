@@ -1,14 +1,13 @@
 """Foundation simulation transport. Never imports or initializes hardware."""
 
-import json
 import math
-from pathlib import Path
 
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
 
+from catbot_description import resolve_mapping
 from catbot_interfaces.msg import ActuatorPositionCommand
 
 
@@ -16,9 +15,13 @@ class SimulationFoundation(Node):
     def __init__(self):
         super().__init__("foundation_node")
         path = str(self.declare_parameter("mapping_file", "").value)
-        if not path:
-            raise ValueError("Simulation foundation requires mapping_file")
-        self.mapping = json.loads(Path(path).expanduser().read_text())
+        self.mapping, _ = resolve_mapping(
+            path,
+            *[
+                str(self.declare_parameter(name, "").value)
+                for name in ("robot_profile", "robot_calibration", "robot_description")
+            ],
+        )
         names = self.mapping["actuator_names"]
         if (
             len(names) != 12

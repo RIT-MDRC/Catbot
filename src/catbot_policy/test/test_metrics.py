@@ -120,6 +120,27 @@ def test_journaled_metrics_turn_unavailable_values_into_null(adapter):
     assert payload["gate_p50_ms"] is None
     assert payload["inference_p95_ms"] is None
     json.dumps(payload, allow_nan=False)
+@pytest.mark.parametrize("received", [None, "different", "expected"])
+def test_provider_profile_must_match_before_policy_is_ready(adapter, received):
+    import json
+
+    report, node = adapter
+    callback = report.__globals__["PolicyNode"].contract_callback
+    node.requires_contract = True
+    node.robot_profile_sha256 = "expected"
+    node.metadata = {"model_sha256": "model", "policy_contract": {}, "settings": {}}
+    node.mapping = {"test": "mapping"}
+    node._publish_ready = Mock()
+    message = {"version": 1, **node.metadata, "mapping": node.mapping}
+    if received is not None:
+        message["robot_profile_sha256"] = received
+    if received == "expected":
+        callback(node, SimpleNamespace(data=json.dumps(message)))
+        assert node.contract_ready
+    else:
+        with pytest.raises(ValueError, match="mismatch"):
+            callback(node, SimpleNamespace(data=json.dumps(message)))
+        assert not node.contract_ready
 
 
 def test_empty_window_and_unavailable_worker_stats(adapter):

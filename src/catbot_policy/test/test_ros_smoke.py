@@ -20,6 +20,7 @@ def make_bundle(root):
     (root / "uv.lock").touch()
     fixture = json.loads((FIXTURES / "contract.json").read_text())
     (root / "policy.json").write_text(json.dumps(fixture["metadata"]))
+    (root / "mapping.json").write_text(json.dumps(fixture["mapping"]))
     return root
 
 
@@ -51,6 +52,8 @@ class RosSmokeTests(unittest.TestCase):
                     "--ros-args",
                     "-p",
                     f"policy_bundle:={bundle}",
+                    "-p",
+                    f"mapping_file:={bundle / 'mapping.json'}",
                     "-p",
                     f"policy_worker_project:={bundle}",
                     "-p",

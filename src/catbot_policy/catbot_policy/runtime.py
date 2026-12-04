@@ -48,9 +48,15 @@ def finite_tensor(
 class ActuatorMapping:
     """Map model angles to provisional, bounded hardware logical degrees."""
 
-    def __init__(self, path: Path | None = None, device="cpu"):
-        path = path or Path(__file__).with_name("default_mapping.json")
-        data = json.loads(path.read_text())
+    def __init__(self, path: Path | dict | None = None, device="cpu"):
+        if isinstance(path, dict):
+            data = path
+        elif path:
+            data = json.loads(path.read_text())
+        else:
+            from catbot_description import load_profile, to_mapping
+
+            data = to_mapping(load_profile())
         self.metadata = data
         self.names = data["actuator_names"]
         validate_mapping(data)
@@ -193,7 +199,7 @@ class PolicyRuntime:
     def __init__(
         self,
         bundle: Path,
-        mapping: Path | None = None,
+        mapping: Path | dict | None = None,
         feedback_timeout: float = 0.25,
         device: str = "cpu",
         torch_compatibility: str = "exact",

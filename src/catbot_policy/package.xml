@@ -5,6 +5,7 @@
   <description>Trained Catbot actor inference and actuator command publishing.</description>
   <maintainer email="hiroto125takeuchi@gmail.com">Catbot</maintainer>
   <license>MIT</license>
+  <exec_depend>catbot_description</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>std_msgs</exec_depend>
