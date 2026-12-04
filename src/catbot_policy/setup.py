@@ -13,7 +13,6 @@ setup(
     ],
     package_data={
         "catbot_policy": [
-            "default_mapping.json",
             "inference/*.toml",
             "inference/*.lock",
             "inference/*.py",

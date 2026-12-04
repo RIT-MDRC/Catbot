@@ -11,11 +11,19 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction, Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+from catbot_description import foundation_config, resolve_mapping
 
 
 def nodes(context):
-    mapping = Path(LaunchConfiguration("mapping_file").perform(context)).expanduser()
-    names = json.loads(mapping.read_text())["actuator_names"]
+    mapping, description = resolve_mapping(
+        LaunchConfiguration("mapping_file").perform(context),
+        LaunchConfiguration("robot_profile").perform(context),
+        LaunchConfiguration("robot_calibration").perform(context),
+        LaunchConfiguration("robot_description").perform(context),
+    )
+    names = mapping["actuator_names"]
     spec = find_spec("foundation")
     if spec is None or spec.origin is None:
         raise RuntimeError("Build and source Foundation before launching")
@@ -24,6 +32,8 @@ def nodes(context):
         or Path(spec.origin).parent / "pinconfig.json"
     ).expanduser()
     hardware = json.loads(hardware_path.read_text())
+    if description:
+        hardware = foundation_config(hardware, description)
     axis_ids = [hardware["odrive_motor"][name]["axisID"] for name in names]
     board_axes = [
         hardware["odrive_motor"][name].get("controller_reboot_axis", axis & ~1)
@@ -50,6 +60,9 @@ def nodes(context):
                         for name in FOUNDATION_DEFAULTS
                     },
                     "hardware_config_file": str(hardware_path),
+                    "robot_description": ParameterValue(
+                        json.dumps(description) if description else "", value_type=str
+                    ),
                 }
             ],
             on_exit=Shutdown(),
@@ -89,10 +102,12 @@ def generate_launch_description():
     spec = find_spec("catbot_policy")
     if spec is None or spec.origin is None:
         raise RuntimeError("Build and source catbot_policy before launching")
-    default_mapping = str(Path(spec.origin).parent / "default_mapping.json")
     return LaunchDescription(
         [
-            DeclareLaunchArgument("mapping_file", default_value=default_mapping),
+            DeclareLaunchArgument("mapping_file", default_value=""),
+            DeclareLaunchArgument("robot_profile", default_value=""),
+            DeclareLaunchArgument("robot_calibration", default_value=""),
+            DeclareLaunchArgument("robot_description", default_value=""),
             DeclareLaunchArgument("network_interface", default_value="eth0"),
             DeclareLaunchArgument("foundation_pid", default_value="0"),
             *[

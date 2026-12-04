@@ -7,6 +7,7 @@
   <maintainer email="hiroto125takeuchi@gmail.com">root</maintainer>
   <license>TODO: License declaration</license>
 
+  <exec_depend>catbot_description</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>rcl_interfaces</exec_depend>
   <exec_depend>std_msgs</exec_depend>

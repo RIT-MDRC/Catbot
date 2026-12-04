@@ -181,7 +181,12 @@ for missed time. The contract remains 90 observations and 12 actions.
 
 ## Provisional actuator mapping
 
-The bundled `catbot_policy/default_mapping.json` uses policy order:
+The hardware mapping is derived from the shared `catbot_description` robot
+profile supplied by Catbot-Orin in policy action order. Select `robot_profile` and optional
+`robot_calibration`, or select the deployed Orin profile with `CATBOT_ROBOT_PROFILE`. Catbot has no hardware defaults. An
+explicit legacy `mapping_file` remains supported but cannot be combined with a
+profile. See [the shared description](../catbot_description/README.md) for units,
+calibration overlays and Pi/Orin agreement checks.
 
 ```text
 fla flf flk  fra frf frk  bla blf blk  bra brf brk

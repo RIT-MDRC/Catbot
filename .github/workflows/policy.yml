@@ -53,6 +53,43 @@ jobs:
           source /opt/ros/humble/setup.bash
           source install/setup.bash
           python3 -m pytest -m ros src/catbot_policy/test/test_ros_smoke.py src/catbot_supervisor/test/test_ros_supervisor.py --junitxml=ros-tests.xml
+      - name: TEMP diagnostic - ros results to step summary
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PYEOF'
+          import os, xml.etree.ElementTree as ET
+          summary = os.environ.get("GITHUB_STEP_SUMMARY", "")
+          lines = ["## TEMP diagnostic: ros-tests.xml", ""]
+          try:
+              root = ET.parse("ros-tests.xml").getroot()
+              suites = [root] if root.tag == "testsuite" else list(root)
+              for suite in suites:
+                  lines.append(f"suite: tests={suite.get('tests')} failures={suite.get('failures')} errors={suite.get('errors')} skipped={suite.get('skipped')}")
+                  for tc in suite.iter("testcase"):
+                      for kind in ("failure", "error"):
+                          node = tc.find(kind)
+                          if node is not None:
+                              lines.append(f"- {kind.upper()}: {tc.get('classname')}::{tc.get('name')}")
+                              lines.append(f"  message: {node.get('message')}")
+                              text = (node.text or "").strip()
+                              if text:
+                                  lines.append("  ```")
+                                  lines.extend(text.splitlines()[-40:])
+                                  lines.append("  ```")
+              lines.append("")
+              lines.append("<details><summary>full ros-tests.xml</summary>")
+              lines.append("")
+              lines.append("```xml")
+              lines.append(open("ros-tests.xml").read())
+              lines.append("```")
+              lines.append("</details>")
+          except Exception as exc:
+              lines.append(f"could not read ros-tests.xml: {exc}")
+          with open(summary, "a") as fh:
+              fh.write("\n".join(lines) + "\n")
+          print("\n".join(lines[:80]))
+          PYEOF
       - uses: actions/upload-artifact@v4
         if: always()
         with:

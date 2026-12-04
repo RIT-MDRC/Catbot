@@ -22,8 +22,9 @@ def test_fresh_report_recovers_after_source_timeout():
     status = GroundStatus(enabled=True)
     status.receive(report(), 2.0)
     assert status.status(4.01)["state"] == "error"
-    status.receive(report(state="resetting", confidence_percent=22.0,
-                          correction_cm=0.8), 5.0)
+    status.receive(
+        report(state="resetting", confidence_percent=22.0, correction_cm=0.8), 5.0
+    )
     recovered = status.status(5.0)
     assert recovered["state"] == "resetting"
     assert recovered["confidence_percent"] == 22.0
@@ -37,6 +38,7 @@ def test_enabled_tracker_waits_for_first_source_report():
     assert waiting["state"] == "starting"
     assert waiting["confidence_percent"] == 0.0
     assert waiting["correction_cm"] is None
+    assert "Waiting" in waiting["error"]
 
 
 @pytest.mark.parametrize("confidence,state", [(0.0, "resetting"), (100.0, "active")])
@@ -48,8 +50,10 @@ def test_zero_and_full_confidence_are_valid_reports(confidence, state):
     assert result["confidence_percent"] == confidence
 
 
-@pytest.mark.parametrize("now,state", [(9.999, "error"), (10.0, "active"),
-                                       (12.0, "active"), (12.001, "error")])
+@pytest.mark.parametrize(
+    "now,state",
+    [(9.999, "error"), (10.0, "active"), (12.0, "active"), (12.001, "error")],
+)
 def test_only_current_source_status_is_presented_as_current(now, state):
     status = GroundStatus(enabled=True)
     status.receive(report(), 10.0)
@@ -62,7 +66,7 @@ def test_only_current_source_status_is_presented_as_current(now, state):
     else:
         assert result["confidence_percent"] == 0
         assert result["correction_cm"] is None
-        assert result["error"]
+        assert "stale" in result["error"]
 
 
 @pytest.mark.parametrize(
@@ -78,6 +82,8 @@ def test_only_current_source_status_is_presented_as_current(now, state):
         {"source_detail": {"unexpected": float("nan")}},
         {"operator_cmd_overridden": "false"},
         {"obstruction_seconds": -1},
+        {"obstruction_seconds": True},
+        {"obstruction_seconds": False},
     ],
 )
 def test_invalid_source_is_reported_as_error(changes):

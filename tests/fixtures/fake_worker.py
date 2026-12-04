@@ -9,7 +9,16 @@ import time
 from pathlib import Path
 
 if "--preflight" in sys.argv:
-    print(json.dumps({"type": "preflight", "available": True, "device": sys.argv[sys.argv.index("--device") + 1]}), flush=True)
+    print(
+        json.dumps(
+            {
+                "type": "preflight",
+                "available": True,
+                "device": sys.argv[sys.argv.index("--device") + 1],
+            }
+        ),
+        flush=True,
+    )
     sys.exit(0)
 
 mode = os.environ.get("FAKE_WORKER_MODE", "ready")
@@ -46,6 +55,44 @@ else:
             "device": "cpu",
         }
     )
+    if not rollout and "--mapping-json" in sys.argv:
+        ready["mapping"] = json.loads(sys.argv[sys.argv.index("--mapping-json") + 1])
+    if rollout and "--robot-description" in sys.argv:
+        # WorkerLaunchSpec removes ROS PYTHONPATH for isolated interpreters.
+        sys.path.insert(
+            0, str(Path(__file__).resolve().parents[2] / "src/catbot_description")
+        )
+        from catbot_description import profile_hash, resolve_profile, to_mapping
+
+        description = resolve_profile(
+            resolved=sys.argv[sys.argv.index("--robot-description") + 1]
+        )
+        ready["contract"].update(
+            mapping=to_mapping(description),
+            robot_profile_sha256=profile_hash(description),
+        )
+        if description.get("geometry"):
+            import hashlib
+
+            ready["contract"].update(
+                version=2,
+                source_model_sha256=fixture["metadata"]["model_sha256"],
+                model_sha256=hashlib.sha256(b"configured test geometry").hexdigest(),
+                geometry=description["geometry"],
+            )
+        if description.get("model"):
+            import hashlib
+
+            ready["contract"].update(
+                version=2,
+                source_model_sha256=fixture["metadata"]["model_sha256"],
+                model_sha256=hashlib.sha256(
+                    b"configured full model fixture"
+                ).hexdigest(),
+                model=description["model"],
+            )
+            if "world" in description:
+                ready["contract"]["world"] = description["world"]
     print(json.dumps(ready), flush=True)
     for line in sys.stdin:
         request = json.loads(line)

@@ -315,6 +315,15 @@ def device(cls):
 def open_json(file_name: str = "pinconfig.json"):
     with open(file_name, "r") as file:
         config = json.load(file, object_pairs_hook=OrderedDict)
+    if "robot_profile" in config:
+        from pathlib import Path
+
+        from catbot_description import foundation_config, load_profile
+
+        source = config["robot_profile"]
+        if source != "default":
+            source = Path(file_name).resolve().parent / source
+        config = foundation_config(config, load_profile(source))
     yield from config.items()
 
 
