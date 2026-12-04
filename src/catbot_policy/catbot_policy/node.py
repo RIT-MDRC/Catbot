@@ -378,6 +378,7 @@ class PolicyNode(Node):
                         self.action_sequence += 1
                         pending["gate_sequence"] = self.action_sequence
                         pending["gate_acknowledged"] = False
+                        pending["published_at"] = time.monotonic()
                         self.publisher.publish(
                             PolicyAction(
                                 stamp=pending["stamp"],
@@ -397,7 +398,7 @@ class PolicyNode(Node):
                     if not self.supervised:
                         pending["accepted"] = True
                         self.published += 1
-                        self.samples.append(sample)
+                        self.samples.append((*sample, math.nan))
                 else:
                     self.discarded += 1
                 if not (self.supervised and accepted):
@@ -412,6 +413,11 @@ class PolicyNode(Node):
                 self.worker_cpu = result.get("cpu_seconds", self.worker_cpu)
                 self.worker_rss = result.get("peak_rss_kib", self.worker_rss)
                 self.pending = None
+                # Start the next step now rather than at the next timer
+                # tick: with one step in flight at a time, waiting for the
+                # 20 ms boundary would add up to a full control period of
+                # dead time between steps.
+                self.tick()
             else:
                 raise RuntimeError("Unknown policy worker response")
 
@@ -433,7 +439,8 @@ class PolicyNode(Node):
         pending["accepted"] = message.forwarded
         if message.forwarded:
             self.published += 1
-            self.samples.append(pending["sample"])
+            gate_ms = (time.monotonic() - pending["published_at"]) * 1000
+            self.samples.append((*pending["sample"], gate_ms))
         else:
             self.discarded += 1
         self.worker.send(
@@ -471,7 +478,12 @@ class PolicyNode(Node):
             if self.worker_cpu is None or self.worker_cpu_previous is None
             else 100 * (self.worker_cpu - self.worker_cpu_previous) / elapsed,
         }
-        for prefix, index in (("inference", 0), ("round_trip", 1), ("feedback_age", 2)):
+        for prefix, index in (
+            ("inference", 0),
+            ("round_trip", 1),
+            ("feedback_age", 2),
+            ("gate", 3),
+        ):
             for percentile, value in percentiles(
                 [s[index] for s in self.samples]
             ).items():

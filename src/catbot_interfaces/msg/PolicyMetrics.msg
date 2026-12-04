@@ -16,6 +16,11 @@ float64 round_trip_p99_ms
 float64 feedback_age_p50_ms
 float64 feedback_age_p95_ms
 float64 feedback_age_p99_ms
+# Round trip from action publication to the Pi gate's acknowledgement:
+# the two network traversals plus the gate's own processing.
+float64 gate_p50_ms
+float64 gate_p95_ms
+float64 gate_p99_ms
 uint64 missed_timer_intervals
 uint64 busy_ticks
 uint64 discarded_results

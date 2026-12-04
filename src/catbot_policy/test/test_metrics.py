@@ -48,7 +48,7 @@ def adapter(monkeypatch):
         adapter_cpu_started=20.0,
         worker=SimpleNamespace(ready={"device": "cpu"}),
         dt=0.02,
-        samples=deque([(1.0, 3.0, 5.0), (2.0, 4.0, 6.0)]),
+        samples=deque([(1.0, 3.0, 5.0, 7.0), (2.0, 4.0, 6.0, 8.0)]),
         published=2,
         missed=3,
         busy_ticks=4,
@@ -76,6 +76,7 @@ def test_typed_metrics_window_and_reset(adapter):
     assert message.inference_p50_ms == 1.0
     assert message.round_trip_p95_ms == 3.0
     assert message.feedback_age_p99_ms == 5.0
+    assert message.gate_p50_ms == 7.0
     assert message.adapter_cpu_percent_one_core == 40.0
     assert message.worker_cpu_percent_one_core == 100.0
     assert message.worker_peak_rss_kib == 260000.0
@@ -105,7 +106,7 @@ def test_empty_window_and_unavailable_worker_stats(adapter):
     message = node.metrics.publish.call_args.args[0]
     assert message.sample_count == 0
     assert message.published_hz == 0.0
-    for prefix in ("inference", "round_trip", "feedback_age"):
+    for prefix in ("inference", "round_trip", "feedback_age", "gate"):
         for percentile in ("p50", "p95", "p99"):
             assert math.isnan(getattr(message, f"{prefix}_{percentile}_ms"))
     assert math.isnan(message.worker_cpu_percent_one_core)
@@ -133,6 +134,7 @@ def test_pi_acknowledgement_controls_worker_history(adapter, forwarded):
         "gate_acknowledged": False,
         "accepted": False,
         "sample": (1, 2, 3),
+        "published_at": 14.0,
     }
     ack = report.__globals__["PolicyNode"].action_ack
     before = (node.published, node.discarded, len(node.samples))
@@ -149,6 +151,10 @@ def test_pi_acknowledgement_controls_worker_history(adapter, forwarded):
     assert node.published == before[0] + int(forwarded)
     assert node.discarded == before[1] + int(not forwarded)
     assert len(node.samples) == before[2] + int(forwarded)
+    if forwarded:
+        # The gate sample is the publish-to-ack round trip: the module's
+        # clock is frozen at 15.0 and the action was published at 14.0.
+        assert node.samples[-1] == (1, 2, 3, 1000.0)
 
 
 @pytest.mark.parametrize("verified", [True, False])
