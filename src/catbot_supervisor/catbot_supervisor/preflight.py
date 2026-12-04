@@ -51,6 +51,43 @@ def policy_fault(*, running, error, ready, action_at, now, timeout):
     return ""
 
 
+def recording_auto_start_reason(
+    *,
+    enabled,
+    suppressed,
+    active,
+    policy_active,
+    lease_lost,
+    preflight_reason,
+    disk_ready,
+    attempt_age,
+    interval=10.0,
+):
+    """Why the MCAP backup recorder is not starting itself, or "" to start.
+
+    The recorder is a backup: it runs whenever the policy does, but an
+    operator stop latches it off for the supervisor's lifetime, and the
+    disk reserve that stops a running recording also blocks a restart.
+    """
+    if not enabled:
+        return "recording auto-start disabled"
+    if suppressed:
+        return "recording stopped by operator"
+    if active:
+        return "recording already active"
+    if not policy_active:
+        return "policy not running"
+    if lease_lost:
+        return "Pi lease lost"
+    if preflight_reason:
+        return preflight_reason
+    if not disk_ready:
+        return "recording disk reserve reached"
+    if attempt_age < interval:
+        return "recording auto-start backing off"
+    return ""
+
+
 def seconds(stamp):
     return stamp.sec + stamp.nanosec * 1e-9
 
