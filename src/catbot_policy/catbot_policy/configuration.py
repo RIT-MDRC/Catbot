@@ -19,6 +19,7 @@ POLICY_DEFAULTS = {
     "mapping_file": "",
     "simulation_mode": False,
     "feedback_timeout": 0.25,
+    "command_timeout": 0.5,
     "policy_python": "auto",
     "policy_worker_project": str(Path(__file__).with_name("inference")),
     "policy_uv_executable": "uv",
