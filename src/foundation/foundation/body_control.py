@@ -9,7 +9,9 @@ from component.motor import motor_actions
 from component.motor.odrive_enums import MotorState
 
 
-def validate_motor_command(names, configured, operation, state, value=0.0):
+def validate_motor_command(
+    names, configured, operation, state, value=0.0, accel_value=0.0
+):
     """Validate an immediate command batch before touching hardware."""
     if (
         not names
@@ -33,8 +35,14 @@ def validate_motor_command(names, configured, operation, state, value=0.0):
     if operation == "trajectory_cap":
         if not math.isfinite(value) or value <= 0:
             raise ValueError("trajectory_cap requires a finite positive speed cap")
+        if accel_value != 0.0 and (not math.isfinite(accel_value) or accel_value <= 0):
+            raise ValueError(
+                "trajectory_cap acceleration cap must be finite and positive"
+            )
     elif value != 0.0:
         raise ValueError("Motor command value is only used by trajectory_cap")
+    elif accel_value != 0.0:
+        raise ValueError("Motor command accel_value is only used by trajectory_cap")
     if operation == "state" and state not in {
         int(MotorState.IDLE),
         int(MotorState.CLOSED_LOOP_CONTROL),

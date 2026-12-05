@@ -19,6 +19,7 @@ class Step:
     timeout: float = 3.0
     positions: tuple[float, ...] = ()
     value: float = 0.0
+    accel_value: float = 0.0
 
 def maintenance(names, state=None):
     steps = [
@@ -87,11 +88,13 @@ def registry(settings: OperationalSettings | None = None):
             names,
             front_flexion_degrees=configured.front_flexion_clearance_degrees,
             speed_cap_motor_turns_s=configured.calibration_speed_cap_motor_turns_s,
+            accel_cap_motor_turns_s2=configured.calibration_accel_cap_motor_turns_s2,
         ),
         "full_calibrate": lambda names: calibrate_robot(
             names,
             front_flexion_degrees=configured.front_flexion_clearance_degrees,
             speed_cap_motor_turns_s=configured.calibration_speed_cap_motor_turns_s,
+            accel_cap_motor_turns_s2=configured.calibration_accel_cap_motor_turns_s2,
         ),
         "clear_errors": lambda names: maintenance(names),
         "sample_home": lambda names: prompted_maintenance(names, MotorState.HOMING),
@@ -154,12 +157,17 @@ def zero_position(names, selected):
 
 
 def calibrate_robot(
-    names, *, front_flexion_degrees=30.0, speed_cap_motor_turns_s=10.0
+    names,
+    *,
+    front_flexion_degrees=30.0,
+    speed_cap_motor_turns_s=10.0,
+    accel_cap_motor_turns_s2=20.0,
 ):
     """Calibrate, hold abduction, home in order, then settle every joint at zero.
 
     All calibration motion runs with the trajectory speed capped at
-    ``speed_cap_motor_turns_s``; the final step pushes each drive's profile
+    ``speed_cap_motor_turns_s`` and the trajectory acceleration capped at
+    ``accel_cap_motor_turns_s2``; the final step pushes each drive's profile
     default speed/acceleration back, so normal operation uses the defaults.
     """
     if (
@@ -169,6 +177,13 @@ def calibrate_robot(
         or speed_cap_motor_turns_s <= 0
     ):
         raise ValueError("Calibration speed cap must be finite and positive")
+    if (
+        isinstance(accel_cap_motor_turns_s2, bool)
+        or not isinstance(accel_cap_motor_turns_s2, (int, float))
+        or not math.isfinite(accel_cap_motor_turns_s2)
+        or accel_cap_motor_turns_s2 <= 0
+    ):
+        raise ValueError("Calibration acceleration cap must be finite and positive")
     groups = (
         ("flk", "frk", "blk", "brk", "flf", "frf", "blf", "brf"),
         ("bla", "bra"),
@@ -181,13 +196,14 @@ def calibrate_robot(
         )
     steps = [
         # Push Foundation's trajectory config to every drive first, with the
-        # speed capped: CANSimple cannot read the drives' saved trap_traj
-        # config back, so overwrite it before any motion.
+        # speed and acceleration capped: CANSimple cannot read the drives'
+        # saved trap_traj config back, so overwrite it before any motion.
         Step(
             "motor",
             "trajectory_cap",
             tuple(names),
             value=float(speed_cap_motor_turns_s),
+            accel_value=float(accel_cap_motor_turns_s2),
         ),
         Step("motor", "idle"),
         Step("wait_state", state=MotorState.IDLE),

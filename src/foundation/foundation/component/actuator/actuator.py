@@ -305,15 +305,29 @@ def _profile_trajectory_limits(actuator: Actuator) -> tuple[float, float]:
 
 
 @device_action(ctx)
-def configure_trajectory_capped(actuator: Actuator, cap_motor_turns: float) -> bool:
+def configure_trajectory_capped(
+    actuator: Actuator, cap_motor_turns: float, accel_cap_motor_turns_s2: float = 0.0
+) -> bool:
     """Push trajectory config with the speed capped at a positive motor-turns/s.
 
-    The cap never raises an axis above its profile default, and the retained
-    runtime speed is left unchanged, so a later default push restores it.
+    The caps never raise an axis above its profile default, and the retained
+    runtime speed/acceleration are left unchanged, so a later default push
+    restores them. A nonzero ``accel_cap_motor_turns_s2`` also caps the
+    trajectory acceleration the same way; 0 leaves the acceleration at the
+    retained runtime value, as before.
     """
     if not math.isfinite(cap_motor_turns) or cap_motor_turns <= 0:
         raise ValueError("trajectory speed cap must be finite and positive")
-    profile_velocity, _ = _profile_trajectory_limits(actuator)
+    if accel_cap_motor_turns_s2 != 0.0 and (
+        not math.isfinite(accel_cap_motor_turns_s2) or accel_cap_motor_turns_s2 <= 0
+    ):
+        raise ValueError("trajectory acceleration cap must be finite and positive")
+    profile_velocity, profile_acceleration = _profile_trajectory_limits(actuator)
+    acceleration = (
+        min(accel_cap_motor_turns_s2, profile_acceleration)
+        if accel_cap_motor_turns_s2
+        else actuator.trajectory_acceleration_motor_turns
+    )
     return (
         motor_actions.set_controller_mode(
             actuator.motor, ControlMode.POSITION_CONTROL, InputMode.TRAP_TRAJ
@@ -321,9 +335,7 @@ def configure_trajectory_capped(actuator: Actuator, cap_motor_turns: float) -> b
         and motor_actions.set_trajectory_velocity(
             actuator.motor, min(cap_motor_turns, profile_velocity)
         )
-        and motor_actions.set_trajectory_accel(
-            actuator.motor, actuator.trajectory_acceleration_motor_turns
-        )
+        and motor_actions.set_trajectory_accel(actuator.motor, acceleration)
     )
 
 

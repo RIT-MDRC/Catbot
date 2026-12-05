@@ -182,3 +182,16 @@ def test_trajectory_cap_requires_a_positive_finite_value():
             validate_motor_command(["flk"], {"flk"}, "trajectory_cap", 0, value)
     with pytest.raises(ValueError):
         validate_motor_command(["flk"], {"flk"}, "trajectory", 0, 10.0)
+
+
+def test_trajectory_cap_accel_value_must_be_finite_positive_when_present():
+    # 0 means no acceleration cap (speed-only cap, as before).
+    validate_motor_command(["flk"], {"flk"}, "trajectory_cap", 0, 10.0, 0.0)
+    validate_motor_command(["flk"], {"flk"}, "trajectory_cap", 0, 10.0, 20.0)
+    for accel_value in (-1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            validate_motor_command(
+                ["flk"], {"flk"}, "trajectory_cap", 0, 10.0, accel_value
+            )
+    with pytest.raises(ValueError):
+        validate_motor_command(["flk"], {"flk"}, "trajectory", 0, 0.0, 20.0)
