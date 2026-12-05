@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.4
+
+- Remove the Global gain slider: Foundation rejects `policy_gain_scale`
+  changes until per-axis gain baselines are configured, and nothing
+  configures them, so the slider could never take effect.
+- Add an acceleration slider paired with each group's speed slider,
+  setting `<group>.accel_motor_turns_s2` over 0.1–60 motor turns/second²
+  (the configured profile defaults are 40 for the standard transmissions
+  and 60 for the knee). Acceleration rows fetch, display, and request
+  values exactly like the speed rows, including mixed-value labeling.
+
 ## 0.1.3
 
 - Fetch the current speed and gain values from Foundation's
