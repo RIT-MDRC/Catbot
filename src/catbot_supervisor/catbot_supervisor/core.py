@@ -72,8 +72,17 @@ def status_bool(value):
 
 
 class ActionGate:
-    def __init__(self, limits=None):
+    def __init__(self, limits=None, blend_steps=0):
+        if (
+            isinstance(blend_steps, bool)
+            or not isinstance(blend_steps, int)
+            or blend_steps < 0
+        ):
+            raise ValueError("Blend steps must be a non-negative integer")
         self.limits = limits or Limits()
+        self.blend_steps = blend_steps
+        self.blend_origin = None
+        self.blend_step = 0
         self.mode = Mode.BOOT
         self.reason = "boot"
         self.last_rejection = ""
@@ -101,6 +110,7 @@ class ActionGate:
 
     def trip(self, reason):
         self.last_rejection = reason
+        self.blend_origin = None
         if self.mode not in (Mode.EMERGENCY, Mode.SHUTDOWN, Mode.HOLDING):
             self.reason = reason
         if self.mode in (Mode.READY, Mode.RUNNING):
@@ -211,15 +221,55 @@ class ActionGate:
                 raise ValueError("Cannot start policy motion: " + self.last_rejection)
             raise ValueError(self.reason)
         self.mode = Mode.RUNNING
+        # Every enable edge arms a fresh blend; the node captures the origin
+        # with begin_blend before the first action is forwarded.
+        self.blend_origin = None
+        self.blend_step = 0
+
+    def begin_blend(self, origin):
+        """Capture the measured pose the next forwarded actions ramp from."""
+        if not origin or any(
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not math.isfinite(value)
+            for value in origin.values()
+        ):
+            raise ValueError("Blend origin requires finite measured positions")
+        self.blend_origin = dict(origin)
+        self.blend_step = 0
+
+    def blend_positions(self, names, positions):
+        """Cosine-ramp an accepted action from the captured origin.
+
+        Mirrors PolicyRuntime's startup blend: the k-th forwarded action
+        uses weight 0.5 - 0.5*cos(pi*k/blend_steps), so the first forwarded
+        action reproduces the measured pose exactly and the ramp completes
+        at k == blend_steps. The caller must only blend actions the gate
+        accepted; the ramp advances once per call.
+        """
+        if self.blend_origin is None or self.blend_step >= self.blend_steps:
+            return positions
+        weight = 0.5 - 0.5 * math.cos(math.pi * self.blend_step / self.blend_steps)
+        blended = [
+            self.blend_origin[name] + weight * (value - self.blend_origin[name])
+            if name in self.blend_origin
+            else value
+            for name, value in zip(names, positions)
+        ]
+        self.blend_step += 1
+        if self.blend_step >= self.blend_steps:
+            self.blend_origin = None
+        return blended
 
     def emergency(self, reason):
+        self.blend_origin = None
         self.mode, self.reason = Mode.EMERGENCY, reason
 
     def recover(self):
         if self.mode != Mode.EMERGENCY:
             raise ValueError("Recovery requires emergency mode")
         probe_sequence = self.probe_sequence
-        self.__init__(self.limits)
+        self.__init__(self.limits, self.blend_steps)
         self.probe_sequence = probe_sequence
         self.mode = Mode.IDLE
         self.reason = "recovered; explicit startup required"

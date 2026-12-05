@@ -36,6 +36,7 @@ class OperationalSettings:
     job_restart_timeout_seconds: float = 8.0
     front_flexion_clearance_degrees: float = 30.0
     calibration_speed_cap_motor_turns_s: float = 10.0
+    policy_enable_blend_seconds: float = 0.5
     calibration_accel_cap_motor_turns_s2: float = 20.0
     manual_move_timeout_seconds: float = 15.0
     manual_limits_timeout_seconds: float = 3.0

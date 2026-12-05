@@ -48,6 +48,12 @@ def test_invalid_operational_setting_rejected(value):
         replace(OperationalSettings(), recovery_timeout_seconds=value)
 
 
+@pytest.mark.parametrize("value", [0, -1, float("nan"), float("inf"), True])
+def test_invalid_enable_blend_rejected(value):
+    with pytest.raises(ValueError, match="policy_enable_blend_seconds"):
+        replace(OperationalSettings(), policy_enable_blend_seconds=value)
+
+
 def test_configurable_settle_tolerances():
     body = {
         "a": SimpleNamespace(
