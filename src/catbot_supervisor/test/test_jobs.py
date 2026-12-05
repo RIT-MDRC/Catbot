@@ -58,13 +58,39 @@ def test_stop_escalates_and_cleans_descendants_after_leader_exit(monkeypatch):
     assert not jobs.children
 
 
+def test_stopping_child_that_already_exited_is_reaped_without_escalation_wait(
+    monkeypatch,
+):
+    child = Mock(pid=123)
+    child.poll.return_value = None
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=child))
+    signals = []
+    monkeypatch.setattr("os.killpg", lambda pid, sig: signals.append((pid, sig)))
+    jobs = Jobs({"policy": ["policy"]})
+    jobs.start("policy")
+    jobs.stop("policy", 1)
+    signals.clear()  # drop the SIGINT sent by stop() itself
+    child.poll.return_value = 0
+    child.returncode = 0
+    # Still inside the SIGTERM grace window: the reap must not wait for it.
+    jobs.tick(2)
+    assert not jobs.children and not jobs.stopping
+    assert jobs.is_stopped("policy")
+    # The group still gets one SIGKILL so descendants cannot outlive it.
+    assert signals == [(123, signal.SIGKILL)]
+
+
 def test_wait_stopped_returns_once_a_real_job_is_reaped():
     jobs = Jobs({"worker": [sys.executable, "-c", "import time; time.sleep(30)"]})
     try:
         jobs.start("worker")
         assert not jobs.is_stopped("worker")
-        jobs.stop("worker", time.monotonic())
+        started = time.monotonic()
+        jobs.stop("worker", started)
         assert jobs.wait_stopped("worker", timeout=8.0)
+        # The worker dies on SIGINT; the reap must follow promptly, not
+        # after the full 3 s + 2 s escalation grace for live processes.
+        assert time.monotonic() - started < 3.0
         assert jobs.is_stopped("worker")
         assert not jobs.children and not jobs.stopping
     finally:
