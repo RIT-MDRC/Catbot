@@ -1,10 +1,17 @@
 import { ExtensionContext, PanelExtensionContext } from "@foxglove/extension";
 import { initPositions } from "./positions";
 
-const controls = [
-  { label: "Global gain", name: "/foundation_node.policy_gain_scale", min: 0.1, max: 1, step: 0.01, speed: false },
-  ...["abduction", "flexion", "knee"].map((group) => ({ label: `${group[0]!.toUpperCase()}${group.slice(1)} speed`, name: `/foundation_node.${group}.speed_motor_turns_s`, min: 0.1, max: 20, step: 0.1, speed: true })),
-];
+// Each joint group gets a speed/acceleration pair. Both are group-aggregate
+// Foundation parameters, so a reported -1 means the per-axis values differ
+// ("mixed"). The acceleration range covers the configured profile defaults:
+// 40 turns/s² for the standard transmissions, 60 for the knee ballscrew.
+const controls = ["abduction", "flexion", "knee"].flatMap((group) => {
+  const title = `${group[0]!.toUpperCase()}${group.slice(1)}`;
+  return [
+    { label: `${title} speed`, name: `/foundation_node.${group}.speed_motor_turns_s`, min: 0.1, max: 20, step: 0.1, unit: "turns/s" },
+    { label: `${title} acceleration`, name: `/foundation_node.${group}.accel_motor_turns_s2`, min: 0.1, max: 60, step: 0.1, unit: "turns/s²" },
+  ];
+});
 
 function initPanel(context: PanelExtensionContext): () => void {
   const root = context.panelElement;
@@ -22,7 +29,7 @@ function initPanel(context: PanelExtensionContext): () => void {
     const inputs = document.createElement("div"); inputs.style.cssText = "display:flex;gap:8px;align-items:center;margin-top:6px";
     const slider = document.createElement("input"); slider.type = "range"; slider.min = String(control.min); slider.max = String(control.max); slider.step = String(control.step); slider.style.cssText = "flex:1;min-width:40px"; slider.setAttribute("aria-label", control.label); slider.disabled = true;
     const number = document.createElement("input"); number.type = "number"; number.min = slider.min; number.max = slider.max; number.step = "any"; number.style.cssText = "width:65px;color:inherit;background:transparent"; number.setAttribute("aria-label", `${control.label} value`); number.disabled = true;
-    const unit = document.createElement("span"); unit.textContent = control.speed ? "turns/s" : "×";
+    const unit = document.createElement("span"); unit.textContent = control.unit;
     inputs.append(slider, number, unit);
     const status = document.createElement("div"); status.style.cssText = "color:#e8b74b;min-height:1em;font-size:12px";
     const dismiss = document.createElement("button"); dismiss.textContent = "Dismiss"; dismiss.hidden = true;
@@ -32,7 +39,7 @@ function initPanel(context: PanelExtensionContext): () => void {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let editing = false;
     let warning = "";
-    const mixed = () => control.speed && current === -1;
+    const mixed = () => current === -1;
     const setStatus = () => {
       status.textContent = warning || (pending != undefined ? "Requested — awaiting ROS report" : mixed() ? "Different configured values" : current != undefined && (current < control.min || current > control.max) ? "Reported value outside slider range" : "");
       dismiss.hidden = !warning;
@@ -75,7 +82,7 @@ function initPanel(context: PanelExtensionContext): () => void {
     updates.push(update);
   }
   // RenderState.parameters only carries values the data source has pushed,
-  // so speed and gain already set on Foundation before this panel opened
+  // so speeds and accelerations already set on Foundation before this panel opened
   // can stay "Unavailable" until something changes them. Fetch the current
   // values directly from Foundation at startup instead, retrying while
   // Foundation is still coming up; live reports override the fetched ones.
