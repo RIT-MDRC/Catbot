@@ -136,16 +136,25 @@ class Jobs:
                 stopping = self.stopping.get(name)
                 if stopping is None:
                     continue
+                if child.poll() is not None:
+                    # The leader is already out, so waiting out the
+                    # escalation deadlines would only delay the reap by
+                    # seconds (a blocking wait_stopped caller stalls for
+                    # the full SIGTERM + SIGKILL grace even when the job
+                    # died on SIGINT). SIGKILL the process group once so
+                    # descendants that ignored the earlier signals cannot
+                    # outlive the job, then reap immediately.
+                    self._signal(child, signal.SIGKILL)
+                    self.exits[name] = child.returncode
+                    del self.children[name]
+                    del self.stopping[name]
+                    continue
                 deadline, stage = stopping
                 if now < deadline:
                     continue
                 self._signal(child, signal.SIGTERM if stage == 0 else signal.SIGKILL)
                 if stage == 0:
                     self.stopping[name] = (now + SIGKILL_AFTER, 1)
-                elif child.poll() is not None:
-                    self.exits[name] = child.returncode
-                    del self.children[name]
-                    del self.stopping[name]
             for name in list(self.pending):
                 if name not in self.children:
                     try:
