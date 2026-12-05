@@ -156,6 +156,7 @@ class RpiSupervisor(Node):
         self.script_link_required = False
         self.orin_action_sequence = 0
         self.orin_policy_active = False
+        self.orin_policy_present = False
         self.orin_preflight_passed = False
         self.orin_policy_ready = False
         self.orin_policy_verified = False
@@ -549,11 +550,15 @@ class RpiSupervisor(Node):
             )
 
         if step.kind == "wait_policy_stopped":
+            # policy_active now means ready with a live action stream, so
+            # it drops long before the process is gone. The stop wait must
+            # use policy_present: only a fully stopped, reaped policy (and
+            # no pending restart) clears it.
             return (
                 self.gate.heartbeat_at is not None
                 and time.monotonic() - self.gate.heartbeat_at
                 <= self.gate.limits.heartbeat_age
-                and not self.orin_policy_active
+                and not self.orin_policy_present
             )
         if step.kind == "wait_health":
             return self.health_sample is not None and not health_reason(
@@ -622,6 +627,7 @@ class RpiSupervisor(Node):
             self.enter_emergency("Orin session changed during script")
         self.orin_action_sequence = status_sequence(message.action_sequence)
         self.orin_policy_active = message.policy_active
+        self.orin_policy_present = message.policy_present
         now = time.monotonic()
         self.gate.heartbeat(
             message.session,

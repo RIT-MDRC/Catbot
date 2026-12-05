@@ -79,31 +79,97 @@ def test_preflight_rejects_temperature_disk_and_unknown():
     assert "disk" in verdict(resources, clock, compute, 10.01, 80, 10)
 
 
-@pytest.mark.parametrize(
-    "running,error,ready,action_at,reason",
-    [
-        (False, "", False, None, ""),
-        (False, "job exited (1)", False, None, "job exited"),
-        (True, "", False, None, "not ready"),
-        (True, "", True, None, "stream unavailable"),
-        (True, "", True, 9.0, "stream unavailable"),
-        (True, "", True, 10.0, ""),
-    ],
-)
-def test_policy_standby_is_healthy_but_failures_are_not(
-    running, error, ready, action_at, reason
-):
-    from catbot_supervisor.preflight import policy_fault
+def _lifecycle(**overrides):
+    from catbot_supervisor.preflight import policy_lifecycle
 
-    result = policy_fault(
-        running=running,
-        error=error,
-        ready=ready,
-        action_at=action_at,
-        now=10.1,
-        timeout=0.25,
-    )
-    assert (reason in result) if reason else result == ""
+    state = {
+        "present": True,
+        "stopping": False,
+        "pending": False,
+        "error": "",
+        "ready": False,
+        "action_at": None,
+        "started_at": 0.0,
+        "ready_at": None,
+        "now": 10.0,
+        "timeout": 0.25,
+    }
+    state.update(overrides)
+    return policy_lifecycle(**state)
+
+
+def test_policy_stopped_is_standby_and_failed_surfaces_the_error():
+    stopped = _lifecycle(present=False, started_at=None)
+    assert stopped["state"] == "stopped"
+    assert not stopped["active"] and not stopped["present"]
+    assert stopped["fault"] == ""
+
+    failed = _lifecycle(present=False, error="job exited (1)", started_at=None)
+    assert failed["state"] == "failed"
+    assert not failed["active"] and not failed["present"]
+    assert "job exited" in failed["fault"]
+
+
+def test_policy_starting_is_not_active_and_not_degraded_within_grace():
+    starting = _lifecycle(now=29.9)
+    assert starting["state"] == "starting"
+    assert starting["present"] and not starting["active"]
+    assert starting["fault"] == ""
+
+
+def test_policy_starting_past_ready_grace_is_degraded_not_ready():
+    starting = _lifecycle(now=30.1)
+    assert starting["state"] == "starting"
+    assert not starting["active"]
+    assert "not ready" in starting["fault"]
+
+
+def test_policy_awaiting_first_action_within_grace_is_not_degraded():
+    awaiting = _lifecycle(ready=True, ready_at=9.0, now=13.9)
+    assert awaiting["state"] == "awaiting_action"
+    assert awaiting["present"] and not awaiting["active"]
+    assert awaiting["fault"] == ""
+
+
+def test_policy_awaiting_first_action_past_grace_reports_stream_unavailable():
+    awaiting = _lifecycle(ready=True, ready_at=9.0, now=14.1)
+    assert awaiting["state"] == "awaiting_action"
+    assert not awaiting["active"]
+    assert "stream unavailable" in awaiting["fault"]
+
+
+def test_policy_active_requires_ready_and_a_fresh_action_stream():
+    active = _lifecycle(ready=True, ready_at=9.0, action_at=10.0, now=10.1)
+    assert active["state"] == "active"
+    assert active["active"] and active["present"]
+    assert active["fault"] == ""
+
+
+def test_policy_established_stream_going_stale_is_degraded_as_before():
+    stale = _lifecycle(ready=True, ready_at=9.0, action_at=9.0, now=10.1)
+    assert not stale["active"]
+    assert "stream unavailable" in stale["fault"]
+
+
+def test_policy_stopping_is_neither_active_nor_degraded():
+    stopping = _lifecycle(stopping=True, ready=True, action_at=10.0, now=10.1)
+    assert stopping["state"] == "stopping"
+    assert stopping["present"] and not stopping["active"]
+    assert stopping["fault"] == ""
+
+
+def test_policy_stopping_after_a_crash_keeps_the_error_visible():
+    stopping = _lifecycle(stopping=True, error="job exited (1)")
+    assert stopping["state"] == "stopping"
+    assert not stopping["active"]
+    assert "job exited" in stopping["fault"]
+
+
+def test_policy_pending_restart_counts_as_present_but_not_active():
+    restarting = _lifecycle(present=False, pending=True, started_at=None)
+    assert restarting["state"] == "starting"
+    assert restarting["present"] and not restarting["active"]
+    assert restarting["fault"] == ""
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,7 @@
 import signal
 import subprocess
 import sys
+import time
 from unittest.mock import Mock
 
 import pytest
@@ -55,6 +56,55 @@ def test_stop_escalates_and_cleans_descendants_after_leader_exit(monkeypatch):
         (123, signal.SIGKILL),
     ]
     assert not jobs.children
+
+
+def test_wait_stopped_returns_once_a_real_job_is_reaped():
+    jobs = Jobs({"worker": [sys.executable, "-c", "import time; time.sleep(30)"]})
+    try:
+        jobs.start("worker")
+        assert not jobs.is_stopped("worker")
+        jobs.stop("worker", time.monotonic())
+        assert jobs.wait_stopped("worker", timeout=8.0)
+        assert jobs.is_stopped("worker")
+        assert not jobs.children and not jobs.stopping
+    finally:
+        jobs.close()
+
+
+def test_wait_stopped_times_out_while_the_job_is_still_stopping(monkeypatch):
+    child = Mock(pid=123)
+    child.poll.return_value = None
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=child))
+    monkeypatch.setattr("os.killpg", Mock())
+    jobs = Jobs({"policy": ["policy"]})
+    jobs.start("policy")
+    jobs.stop("policy", time.monotonic())
+    assert not jobs.wait_stopped("policy", timeout=0.3)
+    assert not jobs.is_stopped("policy")
+    assert jobs.status("policy")["policy"]["state"] == "stopping"
+
+
+def test_wait_stopped_drives_the_escalation_to_sigkill(monkeypatch):
+    child = Mock(pid=123)
+    child.poll.return_value = None
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=child))
+    signals = []
+    monkeypatch.setattr("os.killpg", lambda pid, sig: signals.append(sig))
+    jobs = Jobs({"policy": ["policy"]})
+    jobs.start("policy")
+    jobs.stop("policy", 0.0)
+    signals.clear()  # drop the SIGINT sent by stop() itself
+
+    def kill_on_sigkill(pid, sig):
+        signals.append(sig)
+        if sig == signal.SIGKILL:
+            child.poll.return_value = -signal.SIGKILL
+
+    monkeypatch.setattr("os.killpg", kill_on_sigkill)
+    assert jobs.wait_stopped("policy", timeout=30.0)
+    assert signals[0] == signal.SIGTERM
+    assert signal.SIGKILL in signals
+    assert jobs.is_stopped("policy")
 
 
 def test_actual_local_job_is_reaped_on_close():
