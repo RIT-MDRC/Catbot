@@ -4,7 +4,7 @@ const { JSDOM } = require("jsdom");
 
 const groups = ["abduction", "flexion", "knee"];
 const kinds = [
-  { suffix: "speed", parameter: "speed_motor_turns_s", max: 20 },
+  { suffix: "speed", parameter: "speed_motor_turns_s", max: 50 },
   { suffix: "acceleration", parameter: "accel_motor_turns_s2", max: 60 },
 ];
 const parameter = (group, kind) => `/foundation_node.${group}.${kind.parameter}`;
@@ -172,7 +172,7 @@ test("validation, mixed reports, and out-of-range values remain visible", () => 
     p.report({
       [parameter("abduction", kinds[0])]: -1,
       [parameter("abduction", kinds[1])]: -1,
-      [parameter("flexion", kinds[0])]: 25,
+      [parameter("flexion", kinds[0])]: 55,
       [parameter("flexion", kinds[1])]: 70,
     });
     const mixedSpeed = p.row("Abduction speed");
@@ -181,16 +181,20 @@ test("validation, mixed reports, and out-of-range values remain visible", () => 
     const mixedAccel = p.row("Abduction acceleration");
     assert.match(mixedAccel.section.textContent, /Mixed.*Different configured values/);
     assert.doesNotMatch(mixedAccel.section.textContent, /outside slider range/);
-    assert.match(p.row("Flexion speed").section.textContent, /25 \(ROS\).*outside slider range/);
+    assert.match(p.row("Flexion speed").section.textContent, /55 \(ROS\).*outside slider range/);
     assert.match(p.row("Flexion acceleration").section.textContent, /70 \(ROS\).*outside slider range/);
-    for (const value of [0, -1, 20.1]) {
+    for (const value of [0, -1, 50.1]) {
       p.change(mixedSpeed.number, value);
-      assert.match(mixedSpeed.section.textContent, /Enter a value from 0.1 to 20/);
+      assert.match(mixedSpeed.section.textContent, /Enter a value from 0.1 to 50/);
     }
     for (const value of [0, -1, 60.1]) {
       p.change(mixedAccel.number, value);
       assert.match(mixedAccel.section.textContent, /Enter a value from 0.1 to 60/);
     }
+    // 25 turns/s was outside the old 0.1–20 speed range; it is in range now.
+    p.report({ [parameter("flexion", kinds[0])]: 25 });
+    assert.match(p.row("Flexion speed").section.textContent, /25 \(ROS\)/);
+    assert.doesNotMatch(p.row("Flexion speed").section.textContent, /outside slider range/);
     assert.equal(p.row("Knee speed").slider.disabled, true);
     assert.equal(p.row("Knee acceleration").slider.disabled, true);
     assert.deepEqual(p.calls, []);

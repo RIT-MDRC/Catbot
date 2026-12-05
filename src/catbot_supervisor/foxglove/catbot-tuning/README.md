@@ -12,7 +12,7 @@ values.
 Each joint group (abduction, flexion, knee) has a paired speed and
 acceleration control. The speed controls set
 `abduction.speed_motor_turns_s`, `flexion.speed_motor_turns_s`, and
-`knee.speed_motor_turns_s` (0.1–20 motor turns/second, including Foundation's
+`knee.speed_motor_turns_s` (0.1–50 motor turns/second, including Foundation's
 configured default of 1 turn/second). The acceleration controls set
 `abduction.accel_motor_turns_s2`, `flexion.accel_motor_turns_s2`, and
 `knee.accel_motor_turns_s2` (0.1–60 motor turns/second², covering the
