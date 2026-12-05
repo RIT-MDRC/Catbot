@@ -8,7 +8,7 @@ import { initPositions } from "./positions";
 const controls = ["abduction", "flexion", "knee"].flatMap((group) => {
   const title = `${group[0]!.toUpperCase()}${group.slice(1)}`;
   return [
-    { label: `${title} speed`, name: `/foundation_node.${group}.speed_motor_turns_s`, min: 0.1, max: 20, step: 0.1, unit: "turns/s" },
+    { label: `${title} speed`, name: `/foundation_node.${group}.speed_motor_turns_s`, min: 0.1, max: 50, step: 0.1, unit: "turns/s" },
     { label: `${title} acceleration`, name: `/foundation_node.${group}.accel_motor_turns_s2`, min: 0.1, max: 60, step: 0.1, unit: "turns/s²" },
   ];
 });

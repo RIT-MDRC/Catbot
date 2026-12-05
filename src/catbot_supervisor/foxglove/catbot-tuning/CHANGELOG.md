@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5
+
+- Raise the speed sliders' maximum from 20 to 50 motor turns/second
+  (minimum 0.1 and step 0.1 unchanged). The cap was panel-only —
+  Foundation accepts any positive speed — so no backend change was
+  needed. Acceleration sliders are unchanged (0.1–60).
+
 ## 0.1.4
 
 - Remove the Global gain slider: Foundation rejects `policy_gain_scale`
