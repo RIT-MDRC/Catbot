@@ -125,11 +125,17 @@ class PolicyNode(Node):
                 f"Missing policy bundle: {bundle}\n{available_models(param('policy_artifacts_directory'))}"
             )
         self.feedback_timeout = float(param("feedback_timeout"))
+        self.command_timeout = float(param("command_timeout"))
         self.worker_timeout = float(param("policy_worker_timeout"))
         startup_timeout = float(param("policy_startup_timeout"))
         if not all(
             math.isfinite(v) and v > 0
-            for v in (self.feedback_timeout, self.worker_timeout, startup_timeout)
+            for v in (
+                self.feedback_timeout,
+                self.command_timeout,
+                self.worker_timeout,
+                startup_timeout,
+            )
         ):
             raise ValueError("Policy timeouts must be positive and finite")
         self.worker = WorkerClient(
@@ -179,6 +185,7 @@ class PolicyNode(Node):
         self.received = float("-inf")
         self.epoch = 0
         self.command = [0.0, 0.0, 0.0]
+        self.command_received = float("-inf")
         self.pending = None
         self.sequence = 0
         self.contract_ready = not self.requires_contract
@@ -295,6 +302,7 @@ class PolicyNode(Node):
             self.command = finite_values(
                 [message.linear.x, message.linear.y, message.angular.z], 3, "command"
             )
+            self.command_received = time.monotonic()
         except ValueError as error:
             self.get_logger().error(str(error))
 
@@ -322,13 +330,21 @@ class PolicyNode(Node):
             "action_seen": False,
             "stamp": self.get_clock().now().to_msg(),
         }
+        # A command whose operator stream has gone quiet must not drive
+        # the policy forever: past the command timeout the step runs on a
+        # zero command until a fresh message arrives.
+        command = (
+            self.command
+            if now - self.command_received <= self.command_timeout
+            else [0.0, 0.0, 0.0]
+        )
         self.worker.send(
             {
                 "type": "step",
                 "id": self.sequence,
                 "feedback": self.feedback,
                 "feedback_received": self.received,
-                "command": self.command,
+                "command": command,
             }
         )
 
