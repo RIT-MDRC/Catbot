@@ -302,6 +302,20 @@ def home_robot(names, *, front_flexion_degrees=30.0):
     return steps
 
 
+def enable_policy_steps(*, policy_present):
+    """One-press RUN sequence: start the policy if needed, wait for readiness.
+
+    Opening the gate is deliberately not a step: the Pi node's completion
+    handling for the "enable_policy" script opens it (with the enable
+    blend) only after this sequence finishes, re-checking local health,
+    link state and measured positions at that moment. A policy that is
+    already present (starting or running) is never started again; the
+    wait simply observes it become ready.
+    """
+    steps = [] if policy_present else [Step("job_start", "policy")]
+    return steps + [Step("wait_policy_ready")]
+
+
 def prompted_maintenance(names, state):
     """Example: confirm the setup, then approve each axis before it can move.
 

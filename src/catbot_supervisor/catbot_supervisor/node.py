@@ -65,7 +65,12 @@ from catbot_supervisor.rpi_configuration import (
     OperationalSettings,
 )
 from catbot_supervisor.script_errors import clear_timeout_reason
-from catbot_supervisor.scripts import ScriptRunner, Step, registry
+from catbot_supervisor.scripts import (
+    ScriptRunner,
+    Step,
+    enable_policy_steps,
+    registry,
+)
 
 
 class RpiSupervisor(Node):
@@ -1011,7 +1016,11 @@ class RpiSupervisor(Node):
             self.runner.start(self.emergency_steps())
         self.runner.tick(now)
         if self.runner.error:
-            if self.gate.mode != Mode.EMERGENCY:
+            if self.script_name == "enable_policy":
+                # A failed enable fails closed (gate stays shut, policy
+                # untouched); it is not a robot fault, so no emergency.
+                self.fail_enable(self.runner.error)
+            elif self.gate.mode != Mode.EMERGENCY:
                 if not self.system_reason() and fault_reason(self.body, self.names):
                     self.enter_local_emergency(self.runner.error)
                 else:
@@ -1023,6 +1032,19 @@ class RpiSupervisor(Node):
             name, self.script_name = self.script_name, ""
             if name == "boot":
                 self.gate.mode = Mode.IDLE
+            elif name == "enable_policy":
+                self.script_link_required = False
+                # The readiness wait finished. Reaching here means the
+                # enable is still intended (a cancel replaces or clears
+                # this script), and open_gate re-checks health, measured
+                # positions and — via gate.start — link and action-stream
+                # freshness at the moment of opening.
+                self.gate.mode = Mode.HOLDING
+                try:
+                    self.open_gate()
+                except ValueError as error:
+                    self.gate.reason = f"policy enable failed: {error}"
+                    self.get_logger().error(f"Policy enable failed: {error}")
             elif name == "shutdown":
                 self.gate.mode = Mode.SHUTDOWN
                 self.gate.reason = "shutdown complete"
@@ -1211,6 +1233,67 @@ class RpiSupervisor(Node):
             response.success, response.message = False, str(error)
         return response
 
+    def policy_ready(self):
+        """The wait_policy_ready verdict, shared by run's fast path."""
+        return self.satisfied(Step("wait_policy_ready"))
+
+    def policy_present(self):
+        """True when a fresh Orin heartbeat reports the policy exists.
+
+        policy_present is the lifecycle's process-existence fact (spawn to
+        fully reaped), so a starting or stopping policy counts as present
+        and is never started a second time.
+        """
+        return (
+            self.gate.heartbeat_at is not None
+            and time.monotonic() - self.gate.heartbeat_at
+            <= self.gate.limits.heartbeat_age
+            and self.orin_policy_present
+        )
+
+    def open_gate(self):
+        """Open the gate with the enable blend, re-checking everything now."""
+        reason = self.local_reason()
+        if reason:
+            raise ValueError(reason)
+        # Capture the held pose before the enable edge so the gate can
+        # ramp the first forwarded actions away from it.
+        origin = self.measured_positions()
+        self.gate.start(time.monotonic())
+        self.gate.begin_blend(origin)
+
+    def cancel_enable(self, source):
+        """Cancel a pending one-press enable; the gate must never open after.
+
+        Clearing the script removes the completion path that opens the
+        gate, and idle/stop/emergency re-checks happen against this state,
+        so a readiness signal arriving later cannot resurrect the enable.
+        """
+        self.runner.start([])
+        self.script_name = ""
+        self.script_link_required = False
+        self.gate.mode = Mode.HOLDING
+        self.gate.reason = f"policy enable cancelled by {source}"
+        self.get_logger().warning(f"Policy enable cancelled by {source}")
+
+    def fail_enable(self, error):
+        """Fail a pending one-press enable closed: no motion, no emergency.
+
+        The policy is left exactly as it was — running-but-unenabled when
+        this request started it, as after the old two-step start button —
+        and the failure is reported in the gate reason and the log instead
+        of escalating to an emergency stop.
+        """
+        self.runner.start([])
+        self.script_name = ""
+        self.script_link_required = False
+        note = (
+            "; policy left running, motion disabled" if self.policy_present() else ""
+        )
+        self.gate.mode = Mode.HOLDING
+        self.gate.reason = f"policy enable failed: {error}{note}"
+        self.get_logger().error(f"Policy enable failed: {error}{note}")
+
     def run(self, request, response):
         try:
             if self.manual.active():
@@ -1218,17 +1301,59 @@ class RpiSupervisor(Node):
             reason = self.local_reason()
             if reason:
                 raise ValueError(reason)
-            # Capture the held pose before the enable edge so the gate can
-            # ramp the first forwarded actions away from it.
-            origin = self.measured_positions()
-            self.gate.start(time.monotonic())
-            self.gate.begin_blend(origin)
-            response.success, response.message = True, "running"
+            if self.script_name == "enable_policy" and self.runner.active:
+                raise ValueError("Policy enable already in progress")
+            if self.runner.active:
+                raise ValueError(
+                    "Supervisor sequence in progress: "
+                    + (self.script_name or "boot")
+                )
+            if self.gate.mode in (Mode.READY, Mode.HOLDING) and self.policy_ready():
+                # Policy already ready: open now, as run always has.
+                self.open_gate()
+                response.success, response.message = True, "running"
+                return response
+            if self.gate.mode not in (Mode.IDLE, Mode.READY, Mode.HOLDING):
+                raise ValueError(
+                    "Cannot enable policy motion from "
+                    f"{self.gate.mode.value} mode"
+                )
+            # One press: start the policy if it is not running, wait for
+            # readiness on the script runner, and let the completion path
+            # in tick() open the gate. Running the wait as a script keeps
+            # this service nonblocking, so idle, policy_stop and emergency
+            # stay responsive and can cancel the pending enable.
+            steps = [
+                self.settings.step(step)
+                for step in enable_policy_steps(
+                    policy_present=self.policy_present()
+                )
+            ]
+            if any(step.kind == "job_start" for step in steps) and (
+                not self.jobs.service_is_ready()
+            ):
+                # No Orin to ask: fail now, as run did when the gate
+                # could not open, instead of accepting a doomed wait.
+                raise ValueError("Orin job service unavailable")
+            self.gate.mode = Mode.BOOT
+            self.gate.reason = "policy enable in progress"
+            self.runner.start(steps)
+            self.script_link_required = False
+            self.script_name = "enable_policy"
+            response.success, response.message = (
+                True,
+                "policy enable requested; motion starts when the policy is ready",
+            )
         except ValueError as error:
             response.success, response.message = False, str(error)
         return response
 
     def policy_stop(self, request, response):
+        # A stop during a pending one-press enable cancels the enable
+        # first, so the gate cannot open when readiness later arrives.
+        cancelled = self.script_name == "enable_policy" and self.runner.active
+        if cancelled:
+            self.cancel_enable("policy stop")
         # Close forwarding before the asynchronous stop request. Keep local hold.
         if self.gate.mode in (Mode.READY, Mode.RUNNING):
             self.gate.mode = Mode.HOLDING
@@ -1242,11 +1367,22 @@ class RpiSupervisor(Node):
             self.stop_policy()
             response.success, response.message = (
                 True,
-                "policy stop requested; inspect Orin status",
+                "policy stop requested"
+                + ("; pending enable cancelled" if cancelled else "")
+                + "; inspect Orin status",
             )
         return response
 
     def idle(self, request, response):
+        if self.script_name == "enable_policy" and self.runner.active:
+            # Idle during a pending one-press enable cancels the enable;
+            # the gate stays shut instead of opening when ready arrives.
+            self.cancel_enable("idle")
+            response.success, response.message = (
+                True,
+                "pending policy enable cancelled; holding",
+            )
+            return response
         if self.gate.mode != Mode.RUNNING:
             response.success, response.message = (
                 False,

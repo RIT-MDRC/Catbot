@@ -7,6 +7,7 @@ from catbot_supervisor.scripts import (
     ScriptRunner,
     Step,
     arm_steps,
+    enable_policy_steps,
     maintenance,
     registry,
     zero_position,
@@ -273,6 +274,89 @@ def test_buffer_waits_full_duration_without_dispatch_and_can_be_preempted():
     runner.start([Step("motor", "idle")])
     runner.tick(30.01)
     assert dispatch.call_args == call(Step("motor", "idle"))
+
+
+def test_enable_policy_steps_start_a_stopped_policy_then_wait():
+    assert enable_policy_steps(policy_present=False) == [
+        Step("job_start", "policy"),
+        Step("wait_policy_ready"),
+    ]
+
+
+def test_enable_policy_steps_never_restart_a_present_policy():
+    # Present covers starting and running: the wait observes readiness.
+    assert enable_policy_steps(policy_present=True) == [Step("wait_policy_ready")]
+
+
+def _enable_runner(policy_present, ready, dispatched):
+    from catbot_supervisor.rpi_configuration import OperationalSettings
+
+    def dispatch(step):
+        dispatched.append(step)
+        future = Future()
+        future.set_result(SimpleNamespace(success=True))
+        return future
+
+    def satisfied(step):
+        assert step.kind == "wait_policy_ready"
+        return ready["value"]
+
+    settings = OperationalSettings(policy_startup_timeout_seconds=10.0)
+    runner = ScriptRunner(dispatch, satisfied)
+    runner.start(
+        [settings.step(step) for step in enable_policy_steps(policy_present=policy_present)]
+    )
+    return runner
+
+
+def test_enable_sequence_waits_for_readiness_then_completes():
+    ready, dispatched = {"value": False}, []
+    runner = _enable_runner(False, ready, dispatched)
+    runner.tick(0.0)
+    assert [(step.kind, step.operation) for step in dispatched] == [
+        ("job_start", "policy")
+    ]
+    runner.tick(0.02)
+    runner.tick(5.0)
+    assert runner.active and not runner.error
+    ready["value"] = True
+    runner.tick(5.02)
+    assert not runner.active and not runner.error
+
+
+def test_enable_sequence_for_present_policy_dispatches_no_start():
+    ready, dispatched = {"value": False}, []
+    runner = _enable_runner(True, ready, dispatched)
+    runner.tick(0.0)
+    runner.tick(1.0)
+    assert dispatched == []
+    assert runner.active and not runner.error
+    ready["value"] = True
+    runner.tick(1.02)
+    assert not runner.active and not runner.error
+
+
+def test_enable_sequence_readiness_timeout_is_an_error_not_a_completion():
+    ready, dispatched = {"value": False}, []
+    runner = _enable_runner(False, ready, dispatched)
+    runner.tick(0.0)
+    runner.tick(0.02)
+    runner.tick(10.03)
+    assert not runner.active
+    assert "wait_policy_ready" in runner.error
+
+
+def test_enable_sequence_job_start_failure_stops_the_sequence():
+    def dispatch(step):
+        future = Future()
+        future.set_result(SimpleNamespace(success=False, message="Preflight failed"))
+        return future
+
+    runner = ScriptRunner(dispatch, lambda step: True)
+    runner.start(enable_policy_steps(policy_present=False))
+    runner.tick(0.0)
+    assert not runner.active
+    assert runner.error == "Preflight failed"
 
 
 def test_zero_scripts_target_selected_motor_and_wait_for_settled_feedback():
