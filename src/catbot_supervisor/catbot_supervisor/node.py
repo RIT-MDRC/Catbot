@@ -499,6 +499,7 @@ class RpiSupervisor(Node):
                     operation=step.operation,
                     state=step.state,
                     value=step.value,
+                    accel_value=step.accel_value,
                 )
             )
         if step.kind in ("job_start", "job_stop", "job_restart"):

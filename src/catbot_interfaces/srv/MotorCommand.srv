@@ -12,6 +12,11 @@ uint8 state
 # value (never above the profile default); trajectory_default pushes the
 # profile default speed/acceleration from the hardware config.
 float64 value
+# Acceleration cap in motor turns/s^2; only trajectory_cap uses it, 0 for all
+# others. When nonzero, trajectory_cap also caps the acceleration at this
+# value (never above the profile default); 0 leaves the trajectory
+# acceleration at the retained runtime value, as before.
+float64 accel_value
 ---
 bool success
 string message

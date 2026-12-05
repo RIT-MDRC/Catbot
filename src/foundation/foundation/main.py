@@ -413,6 +413,7 @@ class BodyControlNode(Node):
                 request.operation,
                 request.state,
                 getattr(request, "value", 0.0),
+                getattr(request, "accel_value", 0.0),
             )
             if request.operation in ("emergency", "fault_stop", "recover") and set(
                 names
@@ -517,7 +518,9 @@ class BodyControlNode(Node):
                     sent = actuator_actions.configure_trajectory(name)
                 elif request.operation == "trajectory_cap":
                     sent = actuator_actions.configure_trajectory_capped(
-                        name, request.value
+                        name,
+                        request.value,
+                        getattr(request, "accel_value", 0.0),
                     )
                 elif request.operation == "trajectory_default":
                     sent = actuator_actions.configure_trajectory_default(name)

@@ -256,12 +256,16 @@ def test_position_publisher_keeps_roster_and_logs_conversion_failure_once(
     )
 
 
-def command(body_io, operation, names=(), state=0, value=0.0):
+def command(body_io, operation, names=(), state=0, value=0.0, accel_value=0.0):
     module, node, _ = body_io
     return module.BodyControlNode._motor_command(
         node,
         SimpleNamespace(
-            operation=operation, actuator_names=names, state=state, value=value
+            operation=operation,
+            actuator_names=names,
+            state=state,
+            value=value,
+            accel_value=accel_value,
         ),
         SimpleNamespace(),
     )
@@ -335,12 +339,19 @@ def test_trajectory_cap_and_default_route_to_requested_actuator(body_io, monkeyp
         module.actuator_actions, "configure_trajectory_default", default
     )
     assert command(body_io, "trajectory_cap", ["b"], value=10.0).success
-    capped.assert_called_once_with("b", 10.0)
+    capped.assert_called_once_with("b", 10.0, 0.0)
     default.assert_not_called()
+    assert command(
+        body_io, "trajectory_cap", ["b"], value=10.0, accel_value=20.0
+    ).success
+    capped.assert_called_with("b", 10.0, 20.0)
     assert command(body_io, "trajectory_default", ["b"]).success
     default.assert_called_once_with("b")
     assert not command(body_io, "trajectory_cap", ["b"], value=0.0).success
-    capped.assert_called_once()
+    assert not command(
+        body_io, "trajectory_cap", ["b"], value=10.0, accel_value=-1.0
+    ).success
+    assert capped.call_count == 2
 
 
 def test_idle_attempts_complete_roster_even_when_unresponsive_or_faulted(body_io):

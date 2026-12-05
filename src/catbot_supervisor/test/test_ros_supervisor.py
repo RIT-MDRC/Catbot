@@ -445,8 +445,10 @@ def test_local_homing_without_orin_or_policy():
             ), "Arming must preserve controller configuration and target"
             if request.operation == "trajectory_cap":
                 assert request.value > 0
+                assert request.accel_value > 0
             else:
                 assert request.value == 0
+                assert request.accel_value == 0
             operations.append(
                 (request.operation, request.state, list(request.actuator_names))
             )

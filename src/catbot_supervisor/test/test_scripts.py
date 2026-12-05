@@ -72,6 +72,27 @@ def test_calibration_speed_cap_comes_from_operational_settings():
         registry(OperationalSettings(calibration_speed_cap_motor_turns_s=0))
 
 
+def test_calibration_accel_cap_comes_from_operational_settings():
+    from catbot_supervisor.rpi_configuration import OperationalSettings
+
+    names = tuple(
+        f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
+    )
+    # Defaults: speed capped at 10 turns/s, acceleration at 20 turns/s^2.
+    for script in ("calibrate", "full_calibrate"):
+        steps = registry()[script](names)
+        assert steps[0].operation == "trajectory_cap"
+        assert steps[0].value == 10.0
+        assert steps[0].accel_value == 20.0
+    settings = OperationalSettings(calibration_accel_cap_motor_turns_s2=12.5)
+    for script in ("calibrate", "full_calibrate"):
+        steps = registry(settings)[script](names)
+        assert steps[0].operation == "trajectory_cap"
+        assert steps[0].accel_value == 12.5
+    with pytest.raises(ValueError):
+        registry(OperationalSettings(calibration_accel_cap_motor_turns_s2=0))
+
+
 def test_runner_waits_for_service_and_confirmation_then_advances():
     future = Future()
     finished = Future()
