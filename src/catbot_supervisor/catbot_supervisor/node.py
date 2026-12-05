@@ -91,7 +91,13 @@ class RpiSupervisor(Node):
                     name: float(param(name, value))
                     for name, value in vars(Limits()).items()
                 }
-            )
+            ),
+            # Actions arrive at the same 50 Hz cadence as the supervisor
+            # tick, so the blend window is a count of forwarded actions.
+            blend_steps=round(
+                self.settings.policy_enable_blend_seconds
+                / self.settings.tick_period_seconds
+            ),
         )
         self.gate.probe_sequence = time.monotonic_ns()
         self.body_timeout = float(param("body_timeout", 0.5))
@@ -383,6 +389,21 @@ class RpiSupervisor(Node):
             return
         self.positions = {a.actuator_name: a for a in message.actuators}
         self.positions_at = time.monotonic()
+
+    def measured_positions(self):
+        """Freshest measured joint positions, or raise if unusable."""
+        if (
+            not self.positions
+            or time.monotonic() - self.positions_at > self.body_timeout
+            or any(
+                name not in self.positions
+                or not self.positions[name].valid
+                or not math.isfinite(self.positions[name].position_degrees)
+                for name in self.names
+            )
+        ):
+            raise ValueError("Measured positions unavailable for enable blend")
+        return {name: self.positions[name].position_degrees for name in self.names}
 
     def homing_fault(self):
         if self.health_sample is None:
@@ -681,7 +702,18 @@ class RpiSupervisor(Node):
             if reason:
                 self.enter_local_emergency(reason)
             else:
-                self.output.publish(command)
+                positions = self.gate.blend_positions(
+                    list(command.actuator_names), list(command.positions_degrees)
+                )
+                if positions == list(command.positions_degrees):
+                    self.output.publish(command)
+                else:
+                    self.output.publish(
+                        ActuatorPositionCommand(
+                            actuator_names=list(command.actuator_names),
+                            positions_degrees=positions,
+                        )
+                    )
                 return True
         return False
 
@@ -1186,7 +1218,11 @@ class RpiSupervisor(Node):
             reason = self.local_reason()
             if reason:
                 raise ValueError(reason)
+            # Capture the held pose before the enable edge so the gate can
+            # ramp the first forwarded actions away from it.
+            origin = self.measured_positions()
             self.gate.start(time.monotonic())
+            self.gate.begin_blend(origin)
             response.success, response.message = True, "running"
         except ValueError as error:
             response.success, response.message = False, str(error)

@@ -76,7 +76,7 @@ def test_status_bool_normalizes_values(value, expected):
     assert result is expected
 
 
-def healthy(mode=Mode.READY):
+def healthy(mode=Mode.READY, blend_steps=0):
     gate = ActionGate(
         Limits(
             action_age=0.25,
@@ -84,7 +84,8 @@ def healthy(mode=Mode.READY):
             max_rtt=0.15,
             max_jitter=0.05,
             future_tolerance=0.02,
-        )
+        ),
+        blend_steps=blend_steps,
     )
     probe = gate.probe(10.0)
     assert gate.heartbeat("session", 1, False, probe, 10.01)
@@ -365,3 +366,93 @@ def test_degraded_heartbeat_reports_orin_reason():
     assert (
         gate.reason == "Orin reported degraded: Pi clock skew bound exceeds tolerance"
     )
+
+
+def running_blend(blend_steps=4, origin=10.0):
+    gate = healthy(blend_steps=blend_steps)
+    assert not action(gate)
+    gate.start(10.03)
+    gate.begin_blend({"flk": origin})
+    return gate
+
+
+def forward(gate, sequence, positions):
+    """Drive one accepted action and return what the node would publish."""
+    assert action(
+        gate,
+        sequence=sequence,
+        stamp=100.0 + 0.01 * sequence,
+        wall_now=100.01 + 0.01 * sequence,
+        now=10.02 + 0.01 * sequence,
+        positions=positions,
+    )
+    return gate.blend_positions(["flk"], list(positions))
+
+
+def test_enable_blend_ramps_from_measured_pose_with_cosine_weights():
+    gate = running_blend()
+    # k=0: weight 0, the first forwarded action is the measured pose itself.
+    assert forward(gate, 2, [30.0]) == [10.0]
+    # k=1..3: weights 0.5 - 0.5*cos(pi*k/4).
+    assert forward(gate, 3, [30.0]) == pytest.approx([12.928932188134524])
+    assert forward(gate, 4, [30.0]) == pytest.approx([20.0])
+    assert forward(gate, 5, [30.0]) == pytest.approx([27.071067811865476])
+    # The ramp is complete: later actions pass through unchanged.
+    assert gate.blend_origin is None
+    assert forward(gate, 6, [30.0]) == [30.0]
+    assert forward(gate, 7, [-2.5]) == [-2.5]
+
+
+def test_enable_blend_restarts_fresh_after_mid_blend_close():
+    gate = running_blend()
+    assert forward(gate, 2, [30.0]) == [10.0]
+    assert forward(gate, 3, [30.0]) == pytest.approx([12.928932188134524])
+    gate.emergency("operator emergency")
+    assert gate.blend_origin is None
+    gate.recover()
+    assert gate.mode == Mode.IDLE
+    assert gate.blend_steps == 4
+    probe = gate.probe(11.0)
+    assert gate.heartbeat("new", 1, False, probe, 11.01)
+    gate.mode = Mode.READY
+    assert not action(
+        gate, session="new", sequence=1, stamp=200.0, wall_now=200.01, now=11.02
+    )
+    gate.start(11.03)
+    gate.begin_blend({"flk": -5.0})
+    # A fresh blend from the new origin, not a resumption of the old one.
+    assert action(
+        gate, session="new", sequence=2, stamp=200.02, wall_now=200.03, now=11.04
+    )
+    assert gate.blend_positions(["flk"], [30.0]) == [-5.0]
+
+
+def test_rejected_action_during_blend_stays_rejected_and_clears_blend():
+    gate = running_blend()
+    assert forward(gate, 2, [30.0]) == [10.0]
+    # A duplicate sequence is rejected exactly as without a blend, the gate
+    # degrades, and the abandoned blend cannot affect later output.
+    assert not action(gate, sequence=2, stamp=100.03, wall_now=100.04, now=10.05)
+    assert gate.mode == Mode.DEGRADED
+    assert gate.blend_origin is None
+    assert gate.blend_positions(["flk"], [30.0]) == [30.0]
+
+
+def test_blend_without_origin_or_steps_passes_actions_through():
+    gate = healthy(Mode.RUNNING)
+    assert gate.blend_positions(["flk"], [3.25]) == [3.25]
+    gate = running_blend(blend_steps=0)
+    assert gate.blend_positions(["flk"], [3.25]) == [3.25]
+
+
+@pytest.mark.parametrize("origin", [{}, {"flk": math.nan}, {"flk": math.inf}])
+def test_blend_origin_must_be_finite_measured_positions(origin):
+    gate = healthy()
+    with pytest.raises(ValueError, match="Blend origin"):
+        gate.begin_blend(origin)
+
+
+@pytest.mark.parametrize("blend_steps", [-1, 1.5, True, "25"])
+def test_invalid_blend_steps_fail_closed(blend_steps):
+    with pytest.raises(ValueError, match="Blend steps"):
+        ActionGate(blend_steps=blend_steps)
