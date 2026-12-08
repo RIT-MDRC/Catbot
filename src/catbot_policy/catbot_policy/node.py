@@ -113,12 +113,21 @@ class PolicyNode(Node):
         self.startup_hold = self.hardware_startup
         self.startup_sequences = set()
         self.startup_description = None
+        self.startup_activation_rate = None
         if self.hardware_startup:
             self.startup_description = resolve_profile(
                 str(param("robot_profile")),
                 str(param("robot_calibration")),
                 str(param("robot_description")),
             )
+            self.startup_activation_rate = float(
+                param("startup_activation_rate_degrees_per_second")
+            )
+            if not (
+                math.isfinite(self.startup_activation_rate)
+                and self.startup_activation_rate > 0
+            ):
+                raise ValueError("Startup activation rate must be positive and finite")
         self.feedback_timeout = float(param("feedback_timeout"))
         self.command_timeout = float(param("command_timeout"))
         self.worker_timeout = float(param("policy_worker_timeout"))
@@ -153,7 +162,7 @@ class PolicyNode(Node):
         try:
             if (
                 self.hardware_startup
-                and self.worker.ready.get("hardware_startup_version") != 1
+                and self.worker.ready.get("hardware_startup_version") != 2
             ):
                 raise ValueError("Policy worker lacks measured-pose activation support")
             self.initialize()
@@ -352,7 +361,7 @@ class PolicyNode(Node):
                 "feedback": self.feedback,
                 "feedback_received": self.received,
                 "command": command,
-                "startup_description": self.startup_description,
+                "startup_activation_rate": self.startup_activation_rate,
                 "startup_hold": self.startup_hold,
             }
         )

@@ -256,7 +256,7 @@ class PolicyRuntime:
         self.startup_blend_steps = self.settings.get("startup_blend_steps", 0)
         self.startup_action = torch.zeros(12, device=self.device)
         self.startup_step: int | None = None
-        self.hardware_startup = None
+        self.startup_limiter = None
         self.startup_hold = False
         self.startup_targets = None
         self.startup_published_at = None
@@ -327,10 +327,10 @@ class PolicyRuntime:
         self.previous_action_delta = torch.zeros(12, device=self.device)
         self.startup_step = 0
 
-    def prepare_hardware_startup(self, description):
-        from catbot_policy.startup import StartupMotion
+    def prepare_activation(self, rate_degrees_per_second):
+        from catbot_policy.startup import ActivationLimiter
 
-        self.hardware_startup = StartupMotion(description, self.mapping.names)
+        self.startup_limiter = ActivationLimiter(rate_degrees_per_second)
         self.startup_hold = True
 
     def measured_startup(self):
@@ -368,12 +368,12 @@ class PolicyRuntime:
         ):
             return False
         if (
-            self.hardware_startup is None
+            self.startup_limiter is None
             and self.startup_blend_steps > 0
             and self.startup_step is None
         ):
             self._seed_startup()
-        if self.hardware_startup is not None and self.startup_hold:
+        if self.startup_limiter is not None and self.startup_hold:
             action, targets = self.measured_startup()
             self.last_inference_seconds = 0.0
             publish(list(self.mapping.names), targets)
@@ -397,7 +397,7 @@ class PolicyRuntime:
             ].clamp(-1, 1)
             action = action * (self.half_range > 0)
             if (
-                self.hardware_startup is None
+                self.startup_limiter is None
                 and self.startup_step is not None
                 and self.startup_step < self.startup_blend_steps
             ):
@@ -407,11 +407,19 @@ class PolicyRuntime:
                 action = torch.lerp(self.startup_action, action, weight)
             targets = self.mapping.convert(self.center + action * self.half_range)
         startup_clipped = False
-        if self.hardware_startup is not None and self.hardware_startup.active:
-            targets, startup_clipped = self.hardware_startup.limit(
-                self.startup_targets,
+        if self.startup_limiter is not None and self.startup_limiter.active:
+            if self.startup_targets is None:
+                # No published target to limit against yet (activation was
+                # prepared but the hold never engaged): establish the
+                # reference from this step instead of failing.
+                elapsed, previous = self.dt, targets
+            else:
+                elapsed = min(self.dt, max(0.0, now - self.startup_published_at))
+                previous = self.startup_targets
+            targets, startup_clipped = self.startup_limiter.limit(
+                previous,
                 targets,
-                min(self.dt, max(0.0, now - self.startup_published_at)),
+                elapsed,
             )
             radians = (
                 (
@@ -426,10 +434,10 @@ class PolicyRuntime:
             )
             action = ((radians - self.center) / span) * (self.half_range > 0)
         publish(list(self.mapping.names), targets)
-        if self.hardware_startup is not None:
+        if self.startup_limiter is not None:
             self.startup_targets = targets
             self.startup_published_at = now
-            self.hardware_startup.active = startup_clipped
+            self.startup_limiter.active = startup_clipped
         self.previous_action_delta = action - self.previous_action
         self.previous_action = action
         if (

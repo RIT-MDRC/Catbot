@@ -46,7 +46,7 @@ else:
         else {
             "version": 1,
             "type": "ready",
-            "hardware_startup_version": 1,
+            "hardware_startup_version": 2,
             "verified": True,
             "bundle_id": fixture["metadata"]["policy_sha256"],
             "metadata": fixture["metadata"],
@@ -70,7 +70,7 @@ else:
                 "positions_degrees": fixture["degrees"],
                 "inference_seconds": 0.001,
             }
-            if request.get("startup_description") is not None:
+            if request.get("startup_activation_rate") is not None:
                 import math
 
                 mapping = ready["mapping"]

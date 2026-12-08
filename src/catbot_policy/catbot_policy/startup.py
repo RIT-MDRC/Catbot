@@ -1,68 +1,39 @@
-"""Measured-pose startup with finite motor-travel limits; no hardware imports."""
+"""Measured-pose startup with joint-space activation limits; no hardware imports.
+
+The policy commands joint angles only. Motor-space conversion lives at
+the drive side (see AGENTS.md, "Angle and actuation boundary"), so the
+activation limiter bounds joint travel in degrees and never touches
+transmission data.
+"""
 
 import math
 
 
-class StartupMotion:
-    def __init__(self, description, names):
-        joints = {j["actuator_name"]: j for j in description["joints"].values()}
-        if set(joints) != set(names):
-            raise ValueError("Startup robot actuator roster mismatch")
-        self.axes = []
-        for name in names:
-            joint = joints[name]
-            transmission = description["transmissions"][joint["transmission"]]
-            speed = transmission["trajectory_velocity"]["value"]
-            if (
-                transmission["trajectory_velocity"]["unit"] != "motor_turns_per_second"
-                or isinstance(speed, bool)
-                or not math.isfinite(speed)
-                or speed <= 0
-            ):
-                raise ValueError(f"Invalid startup speed for {name}")
-            self.axes.append((joint, transmission, 0.5 * speed))
+class ActivationLimiter:
+    """Bound per-step joint travel, in degrees, while activation is live."""
+
+    def __init__(self, rate_degrees_per_second):
+        if (
+            isinstance(rate_degrees_per_second, bool)
+            or not isinstance(rate_degrees_per_second, (int, float))
+            or not math.isfinite(rate_degrees_per_second)
+            or rate_degrees_per_second <= 0
+        ):
+            raise ValueError("Invalid startup activation rate")
+        self.rate = float(rate_degrees_per_second)
         self.active = True
 
-    @staticmethod
-    def motor_position(angle, joint, transmission):
-        link = transmission.get("ballscrew_linkage")
-        if link is None:
-            return angle / 360 * transmission["motor_turns_per_actuator_turn"]
-        radians = math.radians(angle)
-        vertical = link["B"] - link["L1"] * math.cos(radians)
-        x = (
-            -link["A"]
-            - link["L1"] * math.sin(radians)
-            + math.sqrt(link["L2"] ** 2 - vertical**2)
-        )
-        offset = joint.get("screw_zero_offset_cm")
-        if offset is None:
-            offset = link["x_offset"]["value"]
-        return (x - offset) / (link["ballscrew_travel_per_motor_turn"]["value"] / 10)
-
     def limit(self, previous, desired, dt):
-        """Bound motor travel exactly, including the nonlinear knee assembly."""
+        """Move each joint at most rate * dt degrees toward its target."""
+        budget = self.rate * max(0.0, dt)
         targets, clipped = [], False
-        for old, new, (joint, transmission, speed) in zip(previous, desired, self.axes):
-            origin = self.motor_position(old, joint, transmission)
-            travel = abs(self.motor_position(new, joint, transmission) - origin)
-            if travel <= speed * dt:
+        for old, new in zip(previous, desired, strict=True):
+            delta = new - old
+            if abs(delta) <= budget:
                 targets.append(new)
-                continue
-            clipped = True
-            # The validated profile selects a monotone, invertible assembly.
-            lo, hi = 0.0, 1.0
-            for _ in range(40):
-                fraction = (lo + hi) / 2
-                angle = old + fraction * (new - old)
-                if (
-                    abs(self.motor_position(angle, joint, transmission) - origin)
-                    <= speed * dt
-                ):
-                    lo = fraction
-                else:
-                    hi = fraction
-            targets.append(old + lo * (new - old))
+            else:
+                clipped = True
+                targets.append(old + math.copysign(budget, delta))
         return targets, clipped
 
 
