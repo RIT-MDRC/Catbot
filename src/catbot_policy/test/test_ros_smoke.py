@@ -20,6 +20,7 @@ def make_bundle(root):
     (root / "uv.lock").touch()
     fixture = json.loads((FIXTURES / "contract.json").read_text())
     (root / "policy.json").write_text(json.dumps(fixture["metadata"]))
+    (root / "mapping.json").write_text(json.dumps(fixture["mapping"]))
     return root
 
 
@@ -44,13 +45,19 @@ from catbot_interfaces.msg import (
 class RosSmokeTests(unittest.TestCase):
     def test_feedback_to_remapped_actuator_commands(self):
         with tempfile.TemporaryDirectory() as temporary:
+            from mapping_fixture import profile_values
+
             bundle = make_bundle(Path(temporary))
+            mapping = json.loads((bundle / "mapping.json").read_text())
+            description = profile_values(mapping)
             prefix = f"/policy_smoke_{os.getpid()}"
             rclpy.init(
                 args=[
                     "--ros-args",
                     "-p",
                     f"policy_bundle:={bundle}",
+                    "-p",
+                    "robot_description:=" + json.dumps(json.dumps(description)),
                     "-p",
                     f"policy_worker_project:={bundle}",
                     "-p",
@@ -120,6 +127,10 @@ class RosSmokeTests(unittest.TestCase):
                     if name in ("previous_contact", "has_stance"):
                         value = [bool(item) for item in value]
                     setattr(feedback, name, value)
+                feedback.joint_positions = [
+                    0.1 if i % 3 != 2 else -0.01 for i in range(12)
+                ]
+                # Negative-sign knees must also lie within their logical limits.
                 velocity = Twist()
                 velocity.linear.x = 0.8
                 deadline = time.monotonic() + 5

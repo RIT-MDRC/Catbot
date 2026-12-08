@@ -55,6 +55,7 @@ JOINT_GROUPS = {
     "knee": ("flk", "frk", "blk", "brk"),
 }
 
+
 class BodyControlNode(Node):
     """Validate and perform immediate body I/O; the Pi owns all sequencing."""
 
@@ -68,6 +69,7 @@ class BodyControlNode(Node):
     gain_update_period_seconds: float
     gain_scale_step: float
     limits_publish_period_seconds: float
+
     def __init__(self):
         super().__init__("foundation_node")
         config_path = self.declare_parameter(
@@ -642,6 +644,7 @@ class BodyControlNode(Node):
                 self.get_logger().warning(
                     "Heartbeat diagnostic log unavailable: " + diagnostics.error
                 )
+
     def _move_position_callback(self, message: ActuatorPositionCommand) -> None:
         self._position_callback(message, auto_arm=True)
 

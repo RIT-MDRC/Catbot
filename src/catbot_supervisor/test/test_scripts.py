@@ -47,7 +47,8 @@ def test_builtin_arming_never_reconfigures_or_overwrites_motor_targets(name):
         s
         for s in steps
         if s.kind == "motor"
-        and s.operation in ("trajectory", "trajectory_cap", "trajectory_default", "hold")
+        and s.operation
+        in ("trajectory", "trajectory_cap", "trajectory_default", "hold")
     ]
     if name in ("calibrate", "full_calibrate"):
         # Calibration deliberately pushes Foundation's trajectory config as
@@ -304,7 +305,10 @@ def _enable_runner(policy_present, ready, dispatched):
     settings = OperationalSettings(policy_startup_timeout_seconds=10.0)
     runner = ScriptRunner(dispatch, satisfied)
     runner.start(
-        [settings.step(step) for step in enable_policy_steps(policy_present=policy_present)]
+        [
+            settings.step(step)
+            for step in enable_policy_steps(policy_present=policy_present)
+        ]
     )
     return runner
 
@@ -381,3 +385,27 @@ def test_zero_scripts_target_selected_motor_and_wait_for_settled_feedback():
         scripts["zero_flk"](("fra",))
     with pytest.raises(ValueError):
         zero_position(("flk",), ("flk", "flk"))
+
+
+@pytest.mark.parametrize(
+    "name,job", [("startup", "job_start"), ("restart_policy", "job_restart")]
+)
+def test_policy_process_starts_only_after_every_axis_is_armed(name, job):
+    names = ("axis1", "axis2", "axis3")
+    steps = registry()[name](names)
+    start = next(i for i, step in enumerate(steps) if step.kind == job)
+    armed = {
+        axis
+        for step in steps[:start]
+        if step.kind == "wait_ready"
+        for axis in step.names
+    }
+    assert armed == set(names)
+    assert not any(step.kind == "motor" for step in steps[start + 1 :])
+
+
+def test_clear_errors_clears_policy_latch_after_stopping_and_hardware_maintenance():
+    steps = registry()["clear_errors"](("axis",))
+    assert steps[0].kind == "job_stop"
+    assert steps[-1].kind == "job_clear_errors"
+    assert all(step.kind != "job_start" for step in steps)

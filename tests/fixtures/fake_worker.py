@@ -9,7 +9,16 @@ import time
 from pathlib import Path
 
 if "--preflight" in sys.argv:
-    print(json.dumps({"type": "preflight", "available": True, "device": sys.argv[sys.argv.index("--device") + 1]}), flush=True)
+    print(
+        json.dumps(
+            {
+                "type": "preflight",
+                "available": True,
+                "device": sys.argv[sys.argv.index("--device") + 1],
+            }
+        ),
+        flush=True,
+    )
     sys.exit(0)
 
 mode = os.environ.get("FAKE_WORKER_MODE", "ready")
@@ -37,6 +46,7 @@ else:
         else {
             "version": 1,
             "type": "ready",
+            "hardware_startup_version": 1,
             "verified": True,
             "bundle_id": fixture["metadata"]["policy_sha256"],
             "metadata": fixture["metadata"],
@@ -60,6 +70,39 @@ else:
                 "positions_degrees": fixture["degrees"],
                 "inference_seconds": 0.001,
             }
+            if request.get("startup_description") is not None:
+                import math
+
+                mapping = ready["mapping"]
+                response["positions_degrees"] = [
+                    min(
+                        hi,
+                        max(
+                            lo,
+                            math.degrees((bounds[0] + bounds[1]) / 2) * sign + offset,
+                        ),
+                    )
+                    for bounds, sign, offset, lo, hi in zip(
+                        ready["metadata"]["policy_contract"]["control_ranges"],
+                        mapping["signs"],
+                        mapping["offsets_degrees"],
+                        mapping["minimum_degrees"],
+                        mapping["maximum_degrees"],
+                    )
+                ]
+            if request.get("startup_hold"):
+                import math
+
+                mapping = ready["mapping"]
+                response["actuator_names"] = mapping["actuator_names"]
+                response["positions_degrees"] = [
+                    math.degrees(value) * sign + offset
+                    for value, sign, offset in zip(
+                        request["feedback"]["joint_positions"],
+                        mapping["signs"],
+                        mapping["offsets_degrees"],
+                    )
+                ]
         elif request.get("type") == "ack":
             response = {
                 "version": 1,

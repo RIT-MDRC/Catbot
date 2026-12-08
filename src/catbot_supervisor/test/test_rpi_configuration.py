@@ -80,3 +80,10 @@ def test_protocol_override_resolves_dbc_relative_to_selected_file(tmp_path):
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="duplicate"):
         load_protocol(path)
+
+
+def test_stop_service_has_the_full_policy_cleanup_budget():
+    from catbot_supervisor.scripts import Step
+
+    settings = OperationalSettings(policy_stop_timeout_seconds=11)
+    assert settings.step(Step("job_stop", "policy")).timeout == 11

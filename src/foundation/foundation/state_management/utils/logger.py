@@ -1,7 +1,7 @@
 import logging
+import re
 from datetime import datetime as d
 from pathlib import Path
-import re
 
 import __main__
 

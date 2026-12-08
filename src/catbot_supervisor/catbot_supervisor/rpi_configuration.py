@@ -57,6 +57,7 @@ class OperationalSettings:
             "wait_policy_stopped": "policy_stop_timeout_seconds",
             "wait_health": "health_wait_timeout_seconds",
             "job_restart": "job_restart_timeout_seconds",
+            "job_stop": "policy_stop_timeout_seconds",
         }.get(step.kind)
         if step.kind == "wait_cycle":
             key = (

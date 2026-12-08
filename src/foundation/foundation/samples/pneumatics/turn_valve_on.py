@@ -9,9 +9,9 @@ configure_device("src/raspi/pinconfig.json")
 sleep(1)
 
 while True:
-    logging.info("flexing muscle(valve on)")
+    logging.getLogger(__name__).info("flexing muscle(valve on)")
     muscle_actions.contract("left_muscle")
     sleep(1)
-    logging.info("relaxing muscle(valve off)")
+    logging.getLogger(__name__).info("relaxing muscle(valve off)")
     muscle_actions.relax("left_muscle")
     sleep(1)

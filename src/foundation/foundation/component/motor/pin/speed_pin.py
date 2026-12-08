@@ -7,7 +7,6 @@ This module is used to control the step pin and direction pin of a motor used by
 import logging
 
 from gpiozero import PWMOutputDevice
-
 from state_management import create_masked_context, device_action, pwm_output_device_ctx
 
 ctx = create_masked_context(pwm_output_device_ctx, "speedPin")
@@ -33,7 +32,7 @@ def set(speedPin: PWMOutputDevice, speed: int) -> float:
         speedPin (PWMOutputDevice): the device to set the speed of
         speed (int): the speed value to set. The code will take an absolute value of the speed
     """
-    logging.info("Setting speed device to %s", speed)
+    logging.getLogger(__name__).info("Setting speed device to %s", speed)
     speedPin.value = abs(speed)
     return get(speedPin)
 

@@ -212,9 +212,7 @@ def velocity_to_motor_turns(
         value = quantity.value * ratio / 360.0
     elif quantity.unit == "actuator_turns_per_second":
         if ratio is None:
-            raise ValueError(
-                "actuator velocity is unsupported for nonlinear profiles"
-            )
+            raise ValueError("actuator velocity is unsupported for nonlinear profiles")
         value = quantity.value * ratio
     elif quantity.unit == "motor_turns_per_second":
         value = quantity.value

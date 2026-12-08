@@ -1,3 +1,4 @@
+# ruff: noqa: N999 - legacy public import path
 import logging
 from functools import wraps
 
@@ -20,9 +21,13 @@ def value_change(func: callable) -> callable:
         """
         Decorated function.
         """
-        logging.debug(f"{func.__qualname__} called: {args[0].pin} {args[0].value}")
+        logging.getLogger(__name__).debug(
+            f"{func.__qualname__} called: {args[0].pin} {args[0].value}"
+        )
         func(*args, **kwargs)
-        logging.debug(f"{func.__qualname__} finished: {args[0].pin} {args[0].value}")
+        logging.getLogger(__name__).debug(
+            f"{func.__qualname__} finished: {args[0].pin} {args[0].value}"
+        )
 
     return wrapper
 
@@ -46,9 +51,6 @@ class FakeDigitalOutputDevice:
     @value_change
     def toggle(self):
         self.value = 1 - self.value
-
-    def __repr__(self) -> str:
-        return f"FakeDigitalOutputDevice(pin={self.pin}, value={self.value})"
 
     def __repr__(self) -> str:
         return f"FakeDigitalOutputDevice(pin={self.pin}, value={self.value})"
@@ -78,16 +80,21 @@ class FakeDigitalInputDevice:
         self.value = 1 - self.value
         self.is_active = self.value == 1
         if self.value == 1 and self.when_activated is not None:
-            logging.debug("FakeDigitalInputDevice.toggle: Calling when_deactivated")
+            logging.getLogger(__name__).debug(
+                "FakeDigitalInputDevice.toggle: Calling when_deactivated"
+            )
             self.when_activated()
-            logging.debug("FakeDigitalInputDevice.toggle: Called when_deactivated")
+            logging.getLogger(__name__).debug(
+                "FakeDigitalInputDevice.toggle: Called when_deactivated"
+            )
         elif self.value == 0 and self.when_deactivated is not None:
-            logging.debug("FakeDigitalInputDevice.toggle: Calling when_deactivated")
+            logging.getLogger(__name__).debug(
+                "FakeDigitalInputDevice.toggle: Calling when_deactivated"
+            )
             self.when_deactivated()
-            logging.debug("FakeDigitalInputDevice.toggle: Called when_deactivated")
-
-    def __repr__(self) -> str:
-        return f"FakeDigitalInputDevice(pin={self.pin}, value={self.value}, is_active={self.is_active})"
+            logging.getLogger(__name__).debug(
+                "FakeDigitalInputDevice.toggle: Called when_deactivated"
+            )
 
     def __repr__(self) -> str:
         return f"FakeDigitalInputDevice(pin={self.pin}, value={self.value}, is_active={self.is_active})"
@@ -97,21 +104,15 @@ class FakePWMOutputDevice:
     pin: int
     value: float
     frequency: int
-    frequency: int
 
     def __init__(self, pin: int, initial_value=0.0, frequency=1000):
         self.pin = pin
         self.value = initial_value
         self.frequency = frequency
-        self.frequency = frequency
 
     @value_change
     def is_active(self):
         return self.value > 0
-
-    @value_change
-    def toggle(self):
-        self.value = 1 - self.value
 
     @value_change
     def on(self):
@@ -147,7 +148,7 @@ class FakePWMOutputDevice:
 
 class FakeSMBus:
     def __init__(self, bus: int):
-        logging.info("Mocking smbus2 device for bus %s", bus)
+        logging.getLogger(__name__).info("Mocking smbus2 device for bus %s", bus)
         self.bus = bus
 
     def write_quick(self, i2c_addr, force=None):
@@ -158,7 +159,6 @@ class FakeSMBus:
         :param force:
         :type force: Boolean
         """
-        pass
 
     def read_byte(self, i2c_addr, force=None):
         """
@@ -171,7 +171,6 @@ class FakeSMBus:
         :type force: Boolean
         :return: Read byte value
         """
-        pass
 
     def write_byte(self, i2c_addr, value, force=None):
         """
@@ -184,7 +183,6 @@ class FakeSMBus:
         :param force:
         :type force: Boolean
         """
-        pass
 
     def read_byte_data(self, i2c_addr, register, force=None):
         """
@@ -199,7 +197,6 @@ class FakeSMBus:
         :return: Read byte value
         :rtype: int
         """
-        pass
 
     def write_byte_data(self, i2c_addr, register, value, force=None):
         """
@@ -215,7 +212,6 @@ class FakeSMBus:
         :type force: Boolean
         :rtype: None
         """
-        pass
 
     def read_word_data(self, i2c_addr, register, force=None):
         """
@@ -230,7 +226,6 @@ class FakeSMBus:
         :return: 2-byte word
         :rtype: int
         """
-        pass
 
     def write_word_data(self, i2c_addr, register, value, force=None):
         """
@@ -246,7 +241,6 @@ class FakeSMBus:
         :type force: Boolean
         :rtype: None
         """
-        pass
 
     def process_call(self, i2c_addr, register, value, force=None):
         """
@@ -262,7 +256,6 @@ class FakeSMBus:
         :type force: Boolean
         :rtype: int
         """
-        pass
 
     def read_block_data(self, i2c_addr, register, force=None):
         """
@@ -277,7 +270,6 @@ class FakeSMBus:
         :return: List of bytes
         :rtype: list
         """
-        pass
 
     def write_block_data(self, i2c_addr, register, data, force=None):
         """
@@ -293,7 +285,6 @@ class FakeSMBus:
         :type force: Boolean
         :rtype: None
         """
-        pass
 
     def block_process_call(self, i2c_addr, register, data, force=None):
         """
@@ -311,7 +302,6 @@ class FakeSMBus:
         :return: List of bytes
         :rtype: list
         """
-        pass
 
     def read_i2c_block_data(self, i2c_addr, register, length, force=None):
         """
@@ -358,4 +348,3 @@ class FakeSMBus:
         :type i2c_msgs: i2c_msg
         :rtype: None
         """
-        pass

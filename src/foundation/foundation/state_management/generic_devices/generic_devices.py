@@ -1,10 +1,10 @@
-from dataclasses import dataclass
 import logging
+from dataclasses import dataclass
 
 from gpiozero import DigitalInputDevice, DigitalOutputDevice, PWMOutputDevice
 
-from .._device import device
 from .. import create_generic_context, device_parser
+from .._device import device
 from ..utils import (
     FakeDigitalInputDevice,
     FakeDigitalOutputDevice,
@@ -13,11 +13,11 @@ from ..utils import (
 )
 
 __all__ = [
+    "AnalogInputDevice",
+    "analog_input_device_ctx",
     "input_device_ctx",
     "output_device_ctx",
     "pwm_output_device_ctx",
-    "analog_input_device_ctx",
-    "AnalogInputDevice",
 ]
 
 input_device_ctx = create_generic_context(
@@ -44,7 +44,7 @@ def parse_input_device(config):
     """
     if isinstance(config, int):
         if is_dev():
-            logging.info(
+            logging.getLogger(__name__).info(
                 "dev environment detected. Mocking digital input device for pin %s",
                 config,
             )
@@ -53,7 +53,7 @@ def parse_input_device(config):
             return DigitalInputDevice(config)
     config.pop("_identifier")
     if is_dev():
-        logging.info(
+        logging.getLogger(__name__).info(
             "dev environment detected. Mocking digital input device for pin %s", config
         )
         return FakeDigitalInputDevice(**config)
@@ -83,9 +83,9 @@ def parse_output_device(config):
         (DigitalOutputDevice) the new output device
     """
     if not isinstance(config, int):
-        raise ValueError("Must be a pin number. Got " + str(config))
+        raise ValueError("Must be a pin number. Got " + str(config))  # noqa: TRY004 - retain configuration ValueError contract
     if is_dev():
-        logging.info(
+        logging.getLogger(__name__).info(
             "dev environment detected. Mocking digital output device for pin %s", config
         )
         return FakeDigitalOutputDevice(config)
@@ -112,7 +112,7 @@ def parse_pwm_output_device(config):
     input = {"pin": config} if isinstance(config, int) else config
     input = {k: v for k, v in input.items() if k != "_identifier"}
     if is_dev():
-        logging.info(
+        logging.getLogger(__name__).info(
             "dev environment detected. Mocking PWM output device for pin %s", config
         )
         return FakePWMOutputDevice(**input)

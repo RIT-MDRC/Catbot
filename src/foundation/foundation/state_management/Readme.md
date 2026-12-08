@@ -50,6 +50,7 @@ create_output_device_component, _output_device_parser = create_generic_device_st
     "output_device", (DigitalOutputDevice, FakeDigitalOutputDevice)
 )
 
+
 @_output_device_parser
 def parse_output_device(config):
     """
@@ -138,8 +139,9 @@ Decorator returned by the [`create_generic_device_store`](#create_generic_device
 
 ```py
 valve_action, valve_parser = create_output_device_component("valve")
-# 'create_output_device_component' is the variable to this function call first 
+# 'create_output_device_component' is the variable to this function call first
 # initialized by the generic device store.
+
 
 @valve_parser
 def parse_valve(arribute: int):
@@ -149,6 +151,7 @@ def parse_valve(arribute: int):
         return FakeDigitalOutputDevice(arribute)
     else:
         return DigitalOutputDevice(arribute)
+
 
 @valve_action
 def turn_valve_on(valve: DigitalOutputDevice) -> None:
@@ -175,6 +178,7 @@ Decorator returned by the [`create_device`](#create_masked_device) method and [`
 
 ```py
 device_action = create_device("device_name")
+
 
 @device_action
 def set_state(state: stateClass, new_state: Any) -> stateClass:
@@ -223,20 +227,24 @@ This is the main method for creating a store for any device. This method under t
 <summary>Example</summary>
 
 ```py
-    device_action, device_parser = create_device_store("valve", [DigitalOutputDevice, FakeDigitalOutputDevice])
+device_action, device_parser = create_device_store(
+    "valve", [DigitalOutputDevice, FakeDigitalOutputDevice]
+)
 
-    @device_parser
-    def parse_valve(config):
-        if not isinstance(config, int):
-            raise ValueError("Must be a pin number. Got " + str(config))
-        if is_dev():
-            return FakeDigitalOutputDevice(config)
-        else:
-            return DigitalOutputDevice(config)
 
-    @device_action
-    def turn_valve_on(valve: DigitalOutputDevice) -> None:
-        valve.on()
+@device_parser
+def parse_valve(config):
+    if not isinstance(config, int):
+        raise ValueError("Must be a pin number. Got " + str(config))
+    if is_dev():
+        return FakeDigitalOutputDevice(config)
+    else:
+        return DigitalOutputDevice(config)
+
+
+@device_action
+def turn_valve_on(valve: DigitalOutputDevice) -> None:
+    valve.on()
 ```
 </details>
 

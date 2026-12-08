@@ -1,9 +1,9 @@
 import asyncio
 from time import sleep
 
+from component.latch import latch_actions
 from component.motor import raw_motor_action
 from state_management import configure_device
-from component.latch import latch_actions
 
 latch_actions.USE = True
 

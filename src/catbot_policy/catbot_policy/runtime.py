@@ -49,8 +49,11 @@ class ActuatorMapping:
     """Map model angles to provisional, bounded hardware logical degrees."""
 
     def __init__(self, path: Path | None = None, device="cpu"):
-        path = path or Path(__file__).with_name("default_mapping.json")
-        data = json.loads(path.read_text())
+        if isinstance(path, dict):
+            data = path
+        else:
+            path = path or Path(__file__).with_name("default_mapping.json")
+            data = json.loads(path.read_text())
         self.metadata = data
         self.names = data["actuator_names"]
         validate_mapping(data)
@@ -253,6 +256,10 @@ class PolicyRuntime:
         self.startup_blend_steps = self.settings.get("startup_blend_steps", 0)
         self.startup_action = torch.zeros(12, device=self.device)
         self.startup_step: int | None = None
+        self.hardware_startup = None
+        self.startup_hold = False
+        self.startup_targets = None
+        self.startup_published_at = None
         self.gait_phase = 0.0
         self.gait_blend = 0.0
         self.feedback = None
@@ -320,6 +327,37 @@ class PolicyRuntime:
         self.previous_action_delta = torch.zeros(12, device=self.device)
         self.startup_step = 0
 
+    def prepare_hardware_startup(self, description):
+        from catbot_policy.startup import StartupMotion
+
+        self.hardware_startup = StartupMotion(description, self.mapping.names)
+        self.startup_hold = True
+
+    def measured_startup(self):
+        positions = self.feedback["joint_positions"]
+        lower, upper = self.center - self.half_range, self.center + self.half_range
+        for i, value in enumerate(positions.tolist()):
+            if value < lower[i].item() - 1e-6 or value > upper[i].item() + 1e-6:
+                raise ValueError(
+                    f"Startup angle outside policy range: {self.mapping.names[i]}"
+                )
+        targets = (
+            torch.rad2deg(positions) * self.mapping.signs + self.mapping.offsets
+        ).tolist()
+        for name, value, lo, hi in zip(
+            self.mapping.names,
+            targets,
+            self.mapping.minimum.tolist(),
+            self.mapping.maximum.tolist(),
+        ):
+            if not lo - 1e-5 <= value <= hi + 1e-5:
+                raise ValueError(f"Startup angle outside actuator range: {name}")
+        span = torch.where(
+            self.half_range > 0, self.half_range, torch.ones_like(self.half_range)
+        )
+        action = ((positions - self.center) / span) * (self.half_range > 0)
+        return action, targets
+
     def step(self, now: float, publish) -> bool:
         """Publish if feedback is fresh; commit history only after successful send."""
         if (
@@ -327,8 +365,22 @@ class PolicyRuntime:
             or not 0 <= now - self.feedback_received <= self.feedback_timeout
         ):
             return False
-        if self.startup_blend_steps > 0 and self.startup_step is None:
+        if (
+            self.hardware_startup is None
+            and self.startup_blend_steps > 0
+            and self.startup_step is None
+        ):
             self._seed_startup()
+        if self.hardware_startup is not None and self.startup_hold:
+            action, targets = self.measured_startup()
+            self.last_inference_seconds = 0.0
+            publish(list(self.mapping.names), targets)
+            self.previous_action = action
+            self.previous_action_delta.zero_()
+            self.gait_phase = self.gait_blend = 0.0
+            self.startup_targets = targets
+            self.startup_published_at = now
+            return True
         with torch.inference_mode():
             observation = self.observation()
             inference_started = time.perf_counter()
@@ -343,7 +395,8 @@ class PolicyRuntime:
             ].clamp(-1, 1)
             action = action * (self.half_range > 0)
             if (
-                self.startup_step is not None
+                self.hardware_startup is None
+                and self.startup_step is not None
                 and self.startup_step < self.startup_blend_steps
             ):
                 weight = 0.5 - 0.5 * math.cos(
@@ -351,7 +404,30 @@ class PolicyRuntime:
                 )
                 action = torch.lerp(self.startup_action, action, weight)
             targets = self.mapping.convert(self.center + action * self.half_range)
+        startup_clipped = False
+        if self.hardware_startup is not None and self.hardware_startup.active:
+            targets, startup_clipped = self.hardware_startup.limit(
+                self.startup_targets,
+                targets,
+                min(self.dt, max(0.0, now - self.startup_published_at)),
+            )
+            radians = (
+                (
+                    finite_tensor(targets, 12, "startup targets", device=self.device)
+                    - self.mapping.offsets
+                )
+                * self.mapping.signs
+                * (math.pi / 180)
+            )
+            span = torch.where(
+                self.half_range > 0, self.half_range, torch.ones_like(self.half_range)
+            )
+            action = ((radians - self.center) / span) * (self.half_range > 0)
         publish(list(self.mapping.names), targets)
+        if self.hardware_startup is not None:
+            self.startup_targets = targets
+            self.startup_published_at = now
+            self.hardware_startup.active = startup_clipped
         self.previous_action_delta = action - self.previous_action
         self.previous_action = action
         if (

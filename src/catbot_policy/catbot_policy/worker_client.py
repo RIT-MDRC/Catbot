@@ -28,6 +28,7 @@ class WorkerClient:
         environment="auto",
         sync="auto",
         torch_compatibility="auto",
+        mapping_json="",
     ):
         project = Path(project).expanduser().resolve()
         runner = project / "run_worker.py"
@@ -48,6 +49,8 @@ class WorkerClient:
         ]
         if mapping:
             arguments += ["--mapping", mapping]
+        if mapping_json:
+            arguments += ["--mapping-json", mapping_json]
         environment, sync = WorkerLaunchSpec.resolve(device, project, environment, sync)
         if str(device).startswith("cuda"):
             if sync:

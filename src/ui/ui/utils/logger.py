@@ -1,14 +1,15 @@
 import logging
+import re
 from datetime import datetime as d
 from pathlib import Path
-import re
-from watchdog.events import FileSystemEventHandler, FileSystemEvent
-from textual.widgets import RichLog
-import __main__
-import os
-from rich.text import Text
+
 from rich.style import Style
+from rich.text import Text
+from textual.widgets import RichLog
+from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import ObserverType
+
+import __main__
 
 LOG_LEVEL = {
     "Debug": logging.DEBUG,

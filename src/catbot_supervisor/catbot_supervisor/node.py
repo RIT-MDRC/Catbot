@@ -68,7 +68,6 @@ from catbot_supervisor.script_errors import clear_timeout_reason
 from catbot_supervisor.scripts import (
     ScriptRunner,
     Step,
-    enable_policy_steps,
     registry,
 )
 
@@ -171,7 +170,10 @@ class RpiSupervisor(Node):
         self.orin_preflight_passed = False
         self.orin_policy_ready = False
         self.orin_policy_verified = False
+        self.orin_load_error = ""
         self.orin_bundle_id = ""
+        self.policy_startup_error = ""
+        self.policy_enable = None
         self.remote_stop_at = float("-inf")
         self.emergency_attempt = float("-inf")
         self.hold_healthy = False
@@ -257,7 +259,12 @@ class RpiSupervisor(Node):
             ("recover", self.recover),
             ("policy_stop", self.policy_stop),
         ):
-            self.create_service(Trigger, "/rpi/supervisor/" + name, callback)
+            self.create_service(
+                Trigger,
+                "/rpi/supervisor/" + name,
+                callback,
+                callback_group=ReentrantCallbackGroup() if name == "run" else None,
+            )
         self.create_timer(self.settings.tick_period_seconds, self.tick)
         self.probe_timer = self.create_timer(
             self.settings.probe_period_seconds, self.probe
@@ -375,6 +382,7 @@ class RpiSupervisor(Node):
         except (ValueError, TypeError, KeyError) as error:
             response.success, response.message = False, str(error)
         return response
+
     def body_state(self, message):
         names = [a.actuator_name for a in message.actuators]
         if len(names) != len(set(names)) or set(names) != set(self.names):
@@ -384,6 +392,7 @@ class RpiSupervisor(Node):
         self.body_at = time.monotonic()
         if self.state_cycle is not None:
             self.state_cycle.observe(self.body)
+
     def body_fresh(self):
         return bool(self.body) and time.monotonic() - self.body_at <= self.body_timeout
 
@@ -528,7 +537,7 @@ class RpiSupervisor(Node):
                     accel_value=step.accel_value,
                 )
             )
-        if step.kind in ("job_start", "job_stop", "job_restart"):
+        if step.kind in ("job_start", "job_stop", "job_restart", "job_clear_errors"):
             if not self.jobs.service_is_ready():
                 return None
             return self.jobs.call_async(
@@ -593,7 +602,7 @@ class RpiSupervisor(Node):
                 self.health_sample, self.min_headroom, self.max_temperature
             )
         if step.kind == "wait_link":
-            healthy = self.gate.check(time.monotonic(), require_action=False)
+            healthy = self.gate.check(time.monotonic(), require_action=True)
             self.script_link_required = healthy
             return healthy
         if not self.body_fresh():
@@ -670,6 +679,7 @@ class RpiSupervisor(Node):
             self.orin_policy_ready = message.policy_ready
             self.orin_policy_verified = message.policy_verified
             self.orin_bundle_id = message.bundle_id
+            self.orin_load_error = message.load_error
         if self.gate.mode == Mode.DEGRADED:
             self.enter_emergency(self.gate.reason)
 
@@ -686,6 +696,16 @@ class RpiSupervisor(Node):
     def forward_action(self, message):
         now = time.monotonic()
         command = message.command
+        enabling = self.policy_enable
+        activate = bool(
+            enabling is not None
+            and enabling["accepted"]
+            and message.session != enabling["previous_session"]
+            and message.session == self.gate.session
+            and message.startup_hold
+            and self.orin_policy_ready
+            and self.orin_policy_verified
+        )
         if set(command.actuator_names) != set(self.names):
             if self.gate.mode in (Mode.READY, Mode.RUNNING):
                 self.enter_emergency("Policy actuator roster mismatch")
@@ -701,23 +721,41 @@ class RpiSupervisor(Node):
         )
         if self.gate.mode == Mode.DEGRADED:
             self.enter_emergency(self.gate.reason)
-        elif accepted:
+        elif accepted or activate:
             # Check local health/body again at the final publication boundary.
             reason = self.local_reason()
             if reason:
                 self.enter_local_emergency(reason)
             else:
-                positions = self.gate.blend_positions(
-                    list(command.actuator_names), list(command.positions_degrees)
-                )
-                if positions == list(command.positions_degrees):
-                    self.output.publish(command)
-                else:
-                    self.output.publish(
-                        ActuatorPositionCommand(
-                            actuator_names=list(command.actuator_names),
-                            positions_degrees=positions,
-                        )
+                if activate:
+                    for name, target in zip(
+                        command.actuator_names, command.positions_degrees
+                    ):
+                        if (
+                            abs(target - self.positions[name].position_degrees)
+                            > self.settings.position_tolerance_degrees
+                        ):
+                            self.fail_policy_enable(
+                                f"Startup hold differs from measured angle: {name}"
+                            )
+                            return False
+                    # action() validated the held target while forwarding was closed.
+                    # Only a fresh, accepted action can open this new session.
+                    if (
+                        self.gate.action_sequence != message.sequence
+                        or self.gate.action_at != now
+                    ):
+                        return False
+                    self.gate.mode = Mode.READY
+                    try:
+                        self.gate.start(now)
+                    except ValueError as error:
+                        self.fail_policy_enable(str(error))
+                        return False
+                self.output.publish(command)
+                if activate:
+                    self.finish_policy_enable(
+                        True, "running from measured hardware pose"
                     )
                 return True
         return False
@@ -741,7 +779,20 @@ class RpiSupervisor(Node):
         reason = fault_reason(self.body, self.names)
         if reason:
             return reason
-        return readiness_reason(self.body)
+        reason = readiness_reason(self.body)
+        if reason:
+            return reason
+        if time.monotonic() - self.positions_at > self.body_timeout:
+            return "Measured actuator angle stream stale"
+        for name in self.names:
+            position = self.positions.get(name)
+            if (
+                position is None
+                or not position.valid
+                or not math.isfinite(position.position_degrees)
+            ):
+                return f"Invalid measured actuator angle: {name}"
+        return ""
 
     def enter_local_emergency(self, reason):
         self.enter_emergency(reason, hold_healthy=not self.system_reason())
@@ -807,6 +858,8 @@ class RpiSupervisor(Node):
         self.last_compute_warning = warning
 
     def enter_emergency(self, reason, *, hold_healthy=False):
+        if self.policy_enable is not None:
+            self.finish_policy_enable(False, reason)
         self.manual.targets.clear()
         self.recovery_generation += 1
         self.recovery_deadline = None
@@ -945,6 +998,7 @@ class RpiSupervisor(Node):
         }
         for name in self.manual.tick(now, manual_feedback):
             self.get_logger().warning(f"Manual move timed out: {name}")
+        self.update_policy_enable(now)
         self.update_reboot(now)
         self._advance_recovery()
         if self.recovery_deadline is not None and now >= self.recovery_deadline:
@@ -1016,11 +1070,7 @@ class RpiSupervisor(Node):
             self.runner.start(self.emergency_steps())
         self.runner.tick(now)
         if self.runner.error:
-            if self.script_name == "enable_policy":
-                # A failed enable fails closed (gate stays shut, policy
-                # untouched); it is not a robot fault, so no emergency.
-                self.fail_enable(self.runner.error)
-            elif self.gate.mode != Mode.EMERGENCY:
+            if self.gate.mode != Mode.EMERGENCY:
                 if not self.system_reason() and fault_reason(self.body, self.names):
                     self.enter_local_emergency(self.runner.error)
                 else:
@@ -1030,21 +1080,10 @@ class RpiSupervisor(Node):
                 self.runner.start(self.emergency_steps())
         elif not self.runner.active and self.script_name:
             name, self.script_name = self.script_name, ""
+            if name == "clear_errors":
+                self.policy_startup_error = ""
             if name == "boot":
                 self.gate.mode = Mode.IDLE
-            elif name == "enable_policy":
-                self.script_link_required = False
-                # The readiness wait finished. Reaching here means the
-                # enable is still intended (a cancel replaces or clears
-                # this script), and open_gate re-checks health, measured
-                # positions and — via gate.start — link and action-stream
-                # freshness at the moment of opening.
-                self.gate.mode = Mode.HOLDING
-                try:
-                    self.open_gate()
-                except ValueError as error:
-                    self.gate.reason = f"policy enable failed: {error}"
-                    self.get_logger().error(f"Policy enable failed: {error}")
             elif name == "shutdown":
                 self.gate.mode = Mode.SHUTDOWN
                 self.gate.reason = "shutdown complete"
@@ -1130,6 +1169,7 @@ class RpiSupervisor(Node):
                 for error in (health.get("errors", []) if health is not None else [])
             ],
         )
+        hardware_reason = self.local_reason()
         self.status.publish(
             SupervisorStatus(
                 stamp=self.get_clock().now().to_msg(),
@@ -1141,6 +1181,10 @@ class RpiSupervisor(Node):
                 script=status_string(self.script_name),
                 script_step=status_uint32(self.runner.index),
                 script_error=status_string(self.runner.error),
+                actuator_positions=list(self.positions.values()),
+                hardware_ready=not bool(hardware_reason),
+                hardware_readiness_reason=hardware_reason,
+                policy_startup_error=self.policy_startup_error,
                 operator_prompt=SupervisorOperatorPrompt(
                     id=status_string("" if prompt is None else prompt.get("id", "")),
                     text=status_string(
@@ -1182,6 +1226,13 @@ class RpiSupervisor(Node):
 
     def run_script(self, request, response):
         try:
+            if self.policy_enable is not None:
+                raise ValueError("Policy enable is in progress")
+            if (
+                request.name in ("startup", "restart_policy")
+                and self.policy_startup_error
+            ):
+                raise ValueError(self.policy_startup_error + "; run clear_errors first")
             if self.manual.active() and request.name != "shutdown":
                 raise ValueError("Manual movement active; wait until settled")
             if request.name not in self.scripts or request.name == "emergency":
@@ -1233,127 +1284,105 @@ class RpiSupervisor(Node):
             response.success, response.message = False, str(error)
         return response
 
-    def policy_ready(self):
-        """The wait_policy_ready verdict, shared by run's fast path."""
-        return self.satisfied(Step("wait_policy_ready"))
+    def finish_policy_enable(self, success, reason):
+        pending, self.policy_enable = self.policy_enable, None
+        if not success:
+            self.policy_startup_error = reason
+            if self.gate.mode not in (Mode.EMERGENCY, Mode.SHUTDOWN):
+                self.gate.mode = Mode.HOLDING
+                self.gate.reason = reason
+        if pending is not None:
+            pending["result"] = (success, reason)
+            pending["done"].set_result(None)
 
-    def policy_present(self):
-        """True when a fresh Orin heartbeat reports the policy exists.
+    def fail_policy_enable(self, reason):
+        self.finish_policy_enable(False, reason)
+        self.stop_policy()
 
-        policy_present is the lifecycle's process-existence fact (spawn to
-        fully reaped), so a starting or stopping policy counts as present
-        and is never started a second time.
-        """
-        return (
-            self.gate.heartbeat_at is not None
-            and time.monotonic() - self.gate.heartbeat_at
-            <= self.gate.limits.heartbeat_age
-            and self.orin_policy_present
-        )
-
-    def open_gate(self):
-        """Open the gate with the enable blend, re-checking everything now."""
+    def update_policy_enable(self, now):
+        pending = self.policy_enable
+        if pending is None:
+            return
         reason = self.local_reason()
         if reason:
-            raise ValueError(reason)
-        # Capture the held pose before the enable edge so the gate can
-        # ramp the first forwarded actions away from it.
-        origin = self.measured_positions()
-        self.gate.start(time.monotonic())
-        self.gate.begin_blend(origin)
+            self.fail_policy_enable(reason)
+        elif (
+            self.gate.session != pending["previous_session"]
+            and not self.orin_policy_ready
+            and self.orin_load_error
+            and self.orin_load_error not in ("loading", "waiting for provider contract")
+        ):
+            self.fail_policy_enable(self.orin_load_error)
+        elif now >= pending["deadline"]:
+            self.fail_policy_enable(
+                "Policy enable timed out waiting for fresh measured-pose action: "
+                + self.gate.last_rejection
+            )
+        elif pending["job"].done() and not pending["accepted"]:
+            try:
+                result = pending["job"].result()
+                if result is None or not result.success:
+                    raise ValueError(
+                        getattr(result, "message", "Orin policy start failed")
+                    )
+                pending["accepted"] = True
+            except (ValueError, RuntimeError, OSError) as error:
+                self.fail_policy_enable(str(error))
 
-    def cancel_enable(self, source):
-        """Cancel a pending one-press enable; the gate must never open after.
-
-        Clearing the script removes the completion path that opens the
-        gate, and idle/stop/emergency re-checks happen against this state,
-        so a readiness signal arriving later cannot resurrect the enable.
-        """
-        self.runner.start([])
-        self.script_name = ""
-        self.script_link_required = False
-        self.gate.mode = Mode.HOLDING
-        self.gate.reason = f"policy enable cancelled by {source}"
-        self.get_logger().warning(f"Policy enable cancelled by {source}")
-
-    def fail_enable(self, error):
-        """Fail a pending one-press enable closed: no motion, no emergency.
-
-        The policy is left exactly as it was — running-but-unenabled when
-        this request started it, as after the old two-step start button —
-        and the failure is reported in the gate reason and the log instead
-        of escalating to an emergency stop.
-        """
-        self.runner.start([])
-        self.script_name = ""
-        self.script_link_required = False
-        note = (
-            "; policy left running, motion disabled" if self.policy_present() else ""
-        )
-        self.gate.mode = Mode.HOLDING
-        self.gate.reason = f"policy enable failed: {error}{note}"
-        self.get_logger().error(f"Policy enable failed: {error}{note}")
-
-    def run(self, request, response):
+    async def run(self, request, response):
+        if self.policy_enable is not None:
+            response.success, response.message = (
+                False,
+                "Policy enable is already in progress",
+            )
+            return response
+        if self.policy_startup_error:
+            response.success, response.message = (
+                False,
+                self.policy_startup_error + "; run clear_errors first",
+            )
+            return response
+        preparing = False
         try:
-            if self.manual.active():
-                raise ValueError("Manual movement active; wait until settled")
+            if self.manual.active() or self.runner.active:
+                raise ValueError(
+                    "Manual movement or script active; wait until complete"
+                )
+            if self.gate.mode not in (Mode.IDLE, Mode.READY, Mode.HOLDING):
+                raise ValueError("Policy enable requires idle, ready or holding mode")
             reason = self.local_reason()
             if reason:
                 raise ValueError(reason)
-            if self.script_name == "enable_policy" and self.runner.active:
-                raise ValueError("Policy enable already in progress")
-            if self.runner.active:
-                raise ValueError(
-                    "Supervisor sequence in progress: "
-                    + (self.script_name or "boot")
-                )
-            if self.gate.mode in (Mode.READY, Mode.HOLDING) and self.policy_ready():
-                # Policy already ready: open now, as run always has.
-                self.open_gate()
-                response.success, response.message = True, "running"
-                return response
-            if self.gate.mode not in (Mode.IDLE, Mode.READY, Mode.HOLDING):
-                raise ValueError(
-                    "Cannot enable policy motion from "
-                    f"{self.gate.mode.value} mode"
-                )
-            # One press: start the policy if it is not running, wait for
-            # readiness on the script runner, and let the completion path
-            # in tick() open the gate. Running the wait as a script keeps
-            # this service nonblocking, so idle, policy_stop and emergency
-            # stay responsive and can cancel the pending enable.
-            steps = [
-                self.settings.step(step)
-                for step in enable_policy_steps(
-                    policy_present=self.policy_present()
-                )
-            ]
-            if any(step.kind == "job_start" for step in steps) and (
-                not self.jobs.service_is_ready()
-            ):
-                # No Orin to ask: fail now, as run did when the gate
-                # could not open, instead of accepting a doomed wait.
+            if not self.jobs.service_is_ready():
                 raise ValueError("Orin job service unavailable")
+            now = time.monotonic()
+            pending = {
+                "previous_session": self.gate.session,
+                "deadline": now + self.settings.policy_startup_timeout_seconds,
+                "done": RosFuture(),
+                "accepted": False,
+            }
+            # BOOT is a closed gate which explicitly permits session replacement.
             self.gate.mode = Mode.BOOT
-            self.gate.reason = "policy enable in progress"
-            self.runner.start(steps)
+            preparing = True
             self.script_link_required = False
-            self.script_name = "enable_policy"
-            response.success, response.message = (
-                True,
-                "policy enable requested; motion starts when the policy is ready",
+            self.gate.reason = "preparing policy enable; forwarding disabled"
+            pending["job"] = self.jobs.call_async(
+                SupervisorJob.Request(name="policy", operation="restart")
             )
-        except ValueError as error:
+            self.policy_enable = pending
+            await pending["done"]
+            response.success, response.message = pending["result"]
+        except (ValueError, RuntimeError, OSError) as error:
+            self.policy_startup_error = str(error)
+            if preparing and self.policy_enable is None:
+                self.gate.mode, self.gate.reason = Mode.HOLDING, str(error)
             response.success, response.message = False, str(error)
         return response
 
     def policy_stop(self, request, response):
-        # A stop during a pending one-press enable cancels the enable
-        # first, so the gate cannot open when readiness later arrives.
-        cancelled = self.script_name == "enable_policy" and self.runner.active
-        if cancelled:
-            self.cancel_enable("policy stop")
+        if self.policy_enable is not None:
+            self.finish_policy_enable(False, "Policy enable cancelled by operator stop")
         # Close forwarding before the asynchronous stop request. Keep local hold.
         if self.gate.mode in (Mode.READY, Mode.RUNNING):
             self.gate.mode = Mode.HOLDING
@@ -1367,17 +1396,13 @@ class RpiSupervisor(Node):
             self.stop_policy()
             response.success, response.message = (
                 True,
-                "policy stop requested"
-                + ("; pending enable cancelled" if cancelled else "")
-                + "; inspect Orin status",
+                "policy stop requested; inspect Orin status",
             )
         return response
 
     def idle(self, request, response):
-        if self.script_name == "enable_policy" and self.runner.active:
-            # Idle during a pending one-press enable cancels the enable;
-            # the gate stays shut instead of opening when ready arrives.
-            self.cancel_enable("idle")
+        if self.policy_enable is not None:
+            self.fail_policy_enable("Policy enable cancelled by operator idle")
             response.success, response.message = (
                 True,
                 "pending policy enable cancelled; holding",

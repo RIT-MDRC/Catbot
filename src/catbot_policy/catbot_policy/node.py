@@ -16,6 +16,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
+from catbot_description import resolve_profile, to_mapping
 from catbot_interfaces.msg import (
     ActuatorPositionCommand,
     PolicyAction,
@@ -108,6 +109,16 @@ class PolicyNode(Node):
             raise ValueError(
                 f"Missing policy bundle: {bundle}\n{available_models(param('policy_artifacts_directory'))}"
             )
+        self.hardware_startup = self.supervised and not bool(param("simulation_mode"))
+        self.startup_hold = self.hardware_startup
+        self.startup_sequences = set()
+        self.startup_description = None
+        if self.hardware_startup:
+            self.startup_description = resolve_profile(
+                str(param("robot_profile")),
+                str(param("robot_calibration")),
+                str(param("robot_description")),
+            )
         self.feedback_timeout = float(param("feedback_timeout"))
         self.command_timeout = float(param("command_timeout"))
         self.worker_timeout = float(param("policy_worker_timeout"))
@@ -135,8 +146,16 @@ class PolicyNode(Node):
             environment=str(param("policy_worker_environment")),
             sync=str(param("policy_worker_sync")),
             torch_compatibility=str(param("policy_torch_compatibility")),
+            mapping_json=json.dumps(to_mapping(self.startup_description))
+            if self.startup_description and not mapping
+            else "",
         )
         try:
+            if (
+                self.hardware_startup
+                and self.worker.ready.get("hardware_startup_version") != 1
+            ):
+                raise ValueError("Policy worker lacks measured-pose activation support")
             self.initialize()
         except BaseException:
             self.worker.close()
@@ -172,7 +191,7 @@ class PolicyNode(Node):
         self.pending = None
         # Gate sequences published to the Pi whose acknowledgement is still
         # outstanding, mapped to (metrics sample, publish time). Acks feed
-        # counting and metrics only; they no longer gate the worker.
+        # counting and metrics; the first forwarded hold also releases startup.
         self.gate_pending = {}
         self.sequence = 0
         self.contract_ready = not self.requires_contract
@@ -208,6 +227,7 @@ class PolicyNode(Node):
         self.discarded = 0
         self.busy_ticks = 0
         self.last_tick = None
+        self.last_step_started = float("-inf")
         self.missed = 0
         self.metrics_started = time.monotonic()
         self.adapter_cpu_started = time.process_time()
@@ -304,6 +324,9 @@ class PolicyNode(Node):
             or not 0 <= now - self.received <= self.feedback_timeout
         ):
             return
+        if now - self.last_step_started < self.dt:
+            return
+        self.last_step_started = now
         self.sequence += 1
         self.pending = {
             "id": self.sequence,
@@ -329,6 +352,8 @@ class PolicyNode(Node):
                 "feedback": self.feedback,
                 "feedback_received": self.received,
                 "command": command,
+                "startup_description": self.startup_description,
+                "startup_hold": self.startup_hold,
             }
         )
 
@@ -347,6 +372,7 @@ class PolicyNode(Node):
         for sequence, (_, published_at) in list(self.gate_pending.items()):
             if now - published_at > self.worker_timeout:
                 del self.gate_pending[sequence]
+                self.startup_sequences.discard(sequence)
                 self.discarded += 1
                 self.get_logger().warning(
                     f"Gate acknowledgement for action {sequence} timed out; "
@@ -358,6 +384,7 @@ class PolicyNode(Node):
             except queue.Empty:
                 return
             if result.get("type") == "error":
+                self._publish_ready(False, result["error"])
                 raise RuntimeError(result["error"])
             pending = self.pending
             if pending is None or result.get("id") != pending["id"]:
@@ -423,9 +450,12 @@ class PolicyNode(Node):
                                 stamp=pending["stamp"],
                                 session=self.action_session,
                                 sequence=self.action_sequence,
+                                startup_hold=self.startup_hold,
                                 command=message,
                             )
                         )
+                        if self.startup_hold:
+                            self.startup_sequences.add(self.action_sequence)
                         self.gate_pending[self.action_sequence] = (
                             sample,
                             time.monotonic(),
@@ -464,13 +494,15 @@ class PolicyNode(Node):
                 raise RuntimeError("Unknown policy worker response")
 
     def action_ack(self, message):
-        # The gate's verdict is bookkeeping: it drives the published /
-        # discarded counts and the gate round-trip metric, and nothing
-        # else. The worker's history was already released when the action
-        # was published locally (see poll), so acks match purely by gate
-        # sequence and may arrive after later steps have started.
+        # Ordinary acknowledgements update metrics without serializing inference.
+        # The first forwarded measured-pose target also releases the startup hold;
+        # episode timing stays at zero until that one-time activation barrier.
         if message.session != self.action_session:
             return
+        if message.sequence in self.startup_sequences:
+            self.startup_sequences.discard(message.sequence)
+            if message.forwarded:
+                self.startup_hold = False
         entry = self.gate_pending.pop(message.sequence, None)
         if entry is None:
             return

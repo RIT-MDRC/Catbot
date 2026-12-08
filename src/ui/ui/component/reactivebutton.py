@@ -1,10 +1,12 @@
 import logging
+from collections.abc import Callable
+from typing import Literal
 
 from rich.text import TextType
-from ..utils.interval import set_timeout
 from textual.message import Message
 from textual.widgets import Button
-from typing_extensions import Literal
+
+from ..utils.interval import set_timeout
 
 ButtonVariant = Literal["default", "primary", "success", "warning", "error"]
 
@@ -14,7 +16,7 @@ class ReactiveButton(Button):
         self,
         label: TextType | None = None,
         seconds_to_disable_on_mount: int | None = 1,
-        on_blur: callable = None,
+        on_blur: Callable | None = None,
         *,
         name: str | None = None,
         id: str | None = None,
@@ -33,7 +35,7 @@ class ReactiveButton(Button):
 
         def enable():
             self.disabled = False
-            logging.info(self)
+            logging.getLogger(__name__).info(self)
 
         set_timeout(enable, seconds_to_disable_on_mount)
 

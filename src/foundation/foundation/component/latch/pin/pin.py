@@ -1,7 +1,6 @@
 import logging
 
 from gpiozero import DigitalOutputDevice
-
 from state_management import create_masked_context, device_action, output_device_ctx
 
 enab_pin_ctx = create_masked_context(output_device_ctx, "enab_pin")
@@ -58,7 +57,7 @@ def set_data(dev: DigitalOutputDevice, state: int) -> None:
         dev (DigitalOutputDevice): the data pin
         state (int): 1 to turn the pin on, 0 to turn it off
     """
-    logging.debug("Setting data pin to %s", state)
+    logging.getLogger(__name__).debug("Setting data pin to %s", state)
     dev.on() if state > 0 else dev.off()
 
 
@@ -73,7 +72,7 @@ def get_data(dev: DigitalOutputDevice) -> int:
     Returns:
         int: 1 if the pin is on, 0 if the pin is off
     """
-    logging.debug("Getting data pin value")
+    logging.getLogger(__name__).debug("Getting data pin value")
     return dev.value
 
 
@@ -88,7 +87,7 @@ def toggle_data(dev: DigitalOutputDevice) -> int:
     Returns:
         int: 1 if the pin is on, 0 if the pin is off
     """
-    logging.debug("Toggling data pin")
+    logging.getLogger(__name__).debug("Toggling data pin")
     return dev.toggle()
 
 

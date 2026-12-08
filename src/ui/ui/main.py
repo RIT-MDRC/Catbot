@@ -60,9 +60,7 @@ class PublishInput(Node):
         self.declare_parameter(
             "command_acceleration_mps2", DEFAULT_COMMAND_ACCELERATION_MPS2
         )
-        self.declare_parameter(
-            "fast_speed_multiplier", DEFAULT_FAST_SPEED_MULTIPLIER
-        )
+        self.declare_parameter("fast_speed_multiplier", DEFAULT_FAST_SPEED_MULTIPLIER)
         self.command_publisher = self.create_publisher(Twist, COMMAND_TOPIC, 10)
         self.last_velocity = (0.0, 0.0)
         self.last_velocity_time = monotonic()
@@ -82,9 +80,7 @@ class PublishInput(Node):
     ) -> None:
         """Publish normalized directions using the current velocity parameters."""
         gain = self._positive_parameter("speed_gain")
-        multiplier = (
-            self._positive_parameter("fast_speed_multiplier") if fast else 1.0
-        )
+        multiplier = self._positive_parameter("fast_speed_multiplier") if fast else 1.0
         target = (
             forward_direction
             * self._positive_parameter("forward_speed_mps")
@@ -100,8 +96,7 @@ class PublishInput(Node):
             now - self.last_velocity_time, 0.0
         )
         delta = tuple(
-            desired - current
-            for current, desired in zip(self.last_velocity, target)
+            desired - current for current, desired in zip(self.last_velocity, target)
         )
         delta_magnitude = math.hypot(*delta)
         scale = min(1.0, max_change / delta_magnitude) if delta_magnitude else 1.0
@@ -167,9 +162,7 @@ class DirectionController:
         if pub_node is None:
             raise RuntimeError("UI ROS publisher is not initialized")
         try:
-            pub_node.publish_command(
-                forward_direction, left_direction, fast=fast
-            )
+            pub_node.publish_command(forward_direction, left_direction, fast=fast)
         except ValueError as error:
             logger.error("Rejected UI speed configuration: %s", error)
 
@@ -230,7 +223,6 @@ class DirectionController:
 
 
 class Main_UI(App):
-
     file_observer: ObserverType
 
     CSS_PATH = "index.tcss"

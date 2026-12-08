@@ -1,9 +1,8 @@
 import logging
 from dataclasses import dataclass
 
-from smbus2 import i2c_msg
-
 from component.smbus import smbus_actions
+from smbus2 import i2c_msg
 from state_management import (
     create_context,
     device,
@@ -12,7 +11,6 @@ from state_management import (
     register_device,
 )
 from state_management.generic_devices import analog_input_device_ctx
-from state_management.generic_devices.generic_devices import AnalogInputDevice
 
 USE = False
 
@@ -44,7 +42,7 @@ class ADC:
     input_devices: dict
     power_down: int
     _identifier: str
-    i2c: smbus_actions.SMBus = identifier(smbus_actions.ctx)
+    i2c: smbus_actions.SMBus = identifier(smbus_actions.ctx)  # noqa: RUF009 - framework parser identifier
 
     def read_data(self, register: list) -> int:
         """
@@ -85,7 +83,7 @@ def parse_adc(config: dict):
     if config["power_down"] not in [0, 1, 2, 3]:
         raise ValueError(
             "Power down must be 00, 01, 10, or 11. Got "
-            + "{0:02b}".format(config["power_down"])
+            + "{:02b}".format(config["power_down"])
         )
     config["address"] = int(config["address"], 16)
     adc = ADC(**config)
@@ -107,8 +105,8 @@ def parse_adc(config: dict):
         register_device(
             analog_input_device_ctx, f"{adc._identifier}.{name}", analogDevice
         )
-        logging.info(
-            f"Created analog input device {name} with address {'{0:08b}'.format(register)}: {analogDevice}"
+        logging.getLogger(__name__).info(
+            f"Created analog input device {name} with address {f'{register:08b}'}: {analogDevice}"
         )
     return adc
 

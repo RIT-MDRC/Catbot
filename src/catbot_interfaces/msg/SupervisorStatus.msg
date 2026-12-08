@@ -21,3 +21,9 @@ float64 rtt_ms
 float64 jitter_ms
 SupervisorHealth health
 uint8[] missing_controller_heartbeat_axes
+
+# Complete Pi hardware readiness, independent of policy process state.
+bool hardware_ready
+string hardware_readiness_reason
+string policy_startup_error
+catbot_interfaces/ActuatorKinematicState[] actuator_positions

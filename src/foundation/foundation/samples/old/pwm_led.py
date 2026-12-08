@@ -1,8 +1,9 @@
 # Code for testing the Raspberry Pi's PWM signal capabilities.
 # Code from https://randomnerdtutorials.com/raspberry-pi-pwm-python/#:~:text=Python%20Script%20%E2%80%93%20PWM%20on%20Raspberry%20Pi%20GPIOs
 
-from gpiozero import PWMLED
 from time import sleep
+
+from gpiozero import PWMLED
 
 # GPIO pins on raspi
 PINLIST = [14, 15, 18, 23, 4, 17, 27, 22]
@@ -41,4 +42,3 @@ except KeyboardInterrupt:
     print("Stop the program and turning off the LED")
     for pwm in pwms:
         pwm.value = 0
-    pass

@@ -3,7 +3,6 @@ from dataclasses import dataclass, field
 from time import sleep
 
 from gpiozero import DigitalOutputDevice
-
 from state_management import (
     create_generic_context,
     device,
@@ -52,7 +51,7 @@ class VirtualDigitalOutputDevice:
         self.value = new_val
 
     def set_value(self, value):
-        logging.info("setting VirtualDigitalOutputDevice value")
+        logging.getLogger(__name__).info("setting VirtualDigitalOutputDevice value")
         if self._value == value:
             return
         self.latch.set(self.addr, value)
@@ -79,11 +78,11 @@ class Latch:
     pins: dict[str, int]
     queue: list[tuple[str, int]] = field(default_factory=list)
     lock: bool = False
-    data: DigitalOutputDevice = identifier(latch_pin_actions.data_pin_ctx)
-    enab: DigitalOutputDevice = identifier(latch_pin_actions.enab_pin_ctx)
-    addr_1: DigitalOutputDevice = identifier(latch_pin_actions.addr_pin_ctx)
-    addr_2: DigitalOutputDevice = identifier(latch_pin_actions.addr_pin_ctx)
-    addr_3: DigitalOutputDevice = identifier(latch_pin_actions.addr_pin_ctx)
+    data: DigitalOutputDevice = identifier(latch_pin_actions.data_pin_ctx)  # noqa: RUF009 - framework parser identifier
+    enab: DigitalOutputDevice = identifier(latch_pin_actions.enab_pin_ctx)  # noqa: RUF009 - framework parser identifier
+    addr_1: DigitalOutputDevice = identifier(latch_pin_actions.addr_pin_ctx)  # noqa: RUF009 - framework parser identifier
+    addr_2: DigitalOutputDevice = identifier(latch_pin_actions.addr_pin_ctx)  # noqa: RUF009 - framework parser identifier
+    addr_3: DigitalOutputDevice = identifier(latch_pin_actions.addr_pin_ctx)  # noqa: RUF009 - framework parser identifier
     _identifier: str = field(default="latch")
 
     def set(self, addr: str, state: int) -> None:
@@ -92,7 +91,7 @@ class Latch:
             self.process_queue()
 
     def process_queue(self):
-        logging.info("Processing Queue on the latch")
+        logging.getLogger(__name__).info("Processing Queue on the latch")
         self.lock = True
         while len(self.queue) > 0:
             addr, newState = self.queue.pop(0)
@@ -136,8 +135,8 @@ def parse_latch(data: dict) -> Latch:
             VirtualDigitalOutputDevice,
             *output_device_ctx.allowed_classes,
         )
-    for identifier, addr in latch.pins.items():
-        dev_identifier = f"{latch._identifier}.{identifier}"
+    for pin_identifier, addr in latch.pins.items():
+        dev_identifier = f"{latch._identifier}.{pin_identifier}"
         virtualDevice = VirtualDigitalOutputDevice(latch, addr)
         register_device(output_device_ctx, dev_identifier, virtualDevice)
 

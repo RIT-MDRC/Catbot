@@ -18,6 +18,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String, UInt64
 from std_srvs.srv import Trigger
+
 from catbot_interfaces.msg import (
     ClockProbe,
     ClockReply,
@@ -147,6 +148,11 @@ class OrinSupervisor(Node):
                 for name, argv in offline_commands.items()
             }
         )
+        self.policy_startup_error = ""
+        self.pi_hardware_at = None
+        self.pi_hardware_reason = "Pi hardware readiness unavailable"
+        self.pi_positions = {}
+        self.pi_startup_error = ""
         self.pi_idle_at = None
         self.pi_status_at = None
         self.pi_mode = self.pi_reason = self.pi_script = ""
@@ -231,9 +237,7 @@ class OrinSupervisor(Node):
             self.job,
             callback_group=self.job_callback_group,
         )
-        self.create_service(
-            Trigger, "/orin/supervisor/restart_ros", self.restart_ros
-        )
+        self.create_service(Trigger, "/orin/supervisor/restart_ros", self.restart_ros)
         self.create_service(
             Trigger, "/orin/supervisor/reboot_system", self.reboot_system
         )
@@ -281,9 +285,65 @@ class OrinSupervisor(Node):
             self.min_disk,
         )
 
+    def policy_start_reason(self):
+        if self.simulation_mode:
+            return ""
+        if self.policy_startup_error or self.pi_startup_error:
+            return (
+                self.policy_startup_error or self.pi_startup_error
+            ) + "; run clear_errors first"
+        if (
+            self.pi_hardware_at is None
+            or time.monotonic() - self.pi_hardware_at > self.lease_timeout
+        ):
+            return "Pi hardware readiness stale"
+        if self.pi_hardware_reason:
+            return self.pi_hardware_reason
+        try:
+            from catbot_policy.artifacts import resolve_downloaded
+            from catbot_policy.startup import startup_pose_reason
+
+            from catbot_description import resolve_mapping
+
+            parameters = self.policy_parameters
+            bundle = parameters["policy_bundle"]
+            if parameters["run_id"] or parameters["checkpoint"] or not bundle:
+                bundle = (
+                    resolve_downloaded(
+                        parameters["policy_artifacts_directory"],
+                        parameters["run_id"],
+                        parameters["checkpoint"],
+                        entity=parameters["policy_entity"],
+                        project=parameters["policy_project"],
+                    )
+                    / "bundle"
+                )
+            metadata = json.loads(
+                (Path(bundle).expanduser() / "policy.json").read_text()
+            )
+            mapping, _ = resolve_mapping(
+                parameters["mapping_file"],
+                parameters["robot_profile"],
+                parameters["robot_calibration"],
+                parameters["robot_description"],
+            )
+            return startup_pose_reason(
+                metadata["policy_contract"], mapping, self.pi_positions
+            )
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+            return "Cannot validate policy startup pose: " + str(error)
+
+    def require_policy_start(self):
+        reason = self.policy_start_reason()
+        if reason:
+            if not self.policy_startup_error:
+                self.policy_startup_error = reason
+            raise ValueError(reason)
+
     def before_start(self, name):
         now = time.monotonic()
         if name == "policy":
+            self.require_policy_start()
             self.offline.tick(now, idle=False)
             if self.offline.jobs.children:
                 raise ValueError("Offline processes are stopping; retry after cleanup")
@@ -341,6 +401,18 @@ class OrinSupervisor(Node):
         )
 
     def pi_status(self, message):
+        self.pi_hardware_at = time.monotonic()
+        self.pi_hardware_reason = (
+            ""
+            if message.hardware_ready
+            else message.hardware_readiness_reason or "Pi hardware not ready"
+        )
+        self.pi_startup_error = message.policy_startup_error
+        self.pi_positions = {
+            p.actuator_name: p.position_degrees
+            for p in message.actuator_positions
+            if p.valid
+        }
         self.pi_status_at = time.monotonic()
         self.pi_mode = message.mode
         self.pi_reason = message.reason
@@ -357,9 +429,7 @@ class OrinSupervisor(Node):
             )
             return response
         age = (
-            None
-            if self.pi_status_at is None
-            else time.monotonic() - self.pi_status_at
+            None if self.pi_status_at is None else time.monotonic() - self.pi_status_at
         )
         refusal = system_action_refusal(
             self.pi_mode,
@@ -420,6 +490,11 @@ class OrinSupervisor(Node):
         self.load_error = (
             "" if self.policy_ready else message.detail or "policy bundle not verified"
         )
+        if not self.policy_ready and self.load_error not in (
+            "loading",
+            "waiting for provider contract",
+        ):
+            self.policy_startup_error = self.load_error
 
     def current_policy_lifecycle(self, now):
         """The single lifecycle derivation behind heartbeat and get_status."""
@@ -443,6 +518,15 @@ class OrinSupervisor(Node):
     def job(self, request, response):
         try:
             operation = request.operation or ("start" if request.start else "stop")
+            if request.name == "policy" and operation == "clear_errors":
+                self.policy_startup_error = ""
+                self.pi_startup_error = ""
+                self.jobs.errors.pop("policy", None)
+                response.success, response.message = (
+                    True,
+                    "Policy startup error cleared; explicit start required",
+                )
+                return response
             if operation not in ("start", "stop", "restart"):
                 raise ValueError("Operation must be start, stop, or restart")
             if request.name in self.offline.jobs.commands:
@@ -456,6 +540,8 @@ class OrinSupervisor(Node):
                 return response
             self.jobs.validate_name(request.name)
             if operation != "stop":
+                if request.name == "policy":
+                    self.require_policy_start()
                 reason = self.preflight_reason()
                 if reason:
                     raise ValueError("Preflight failed: " + reason)
@@ -514,6 +600,12 @@ class OrinSupervisor(Node):
                 "accepted; query get_status for completion",
             )
         except (ValueError, OSError) as error:
+            if (
+                request.name == "policy"
+                and operation in ("start", "restart")
+                and not self.policy_startup_error
+            ):
+                self.policy_startup_error = str(error)
             response.success, response.message = False, str(error)
         return response
 
@@ -538,6 +630,8 @@ class OrinSupervisor(Node):
                     "verified": self.policy_verified,
                     "bundle_id": self.bundle_id,
                     "load_error": self.load_error,
+                    "startup_error": self.policy_startup_error or self.pi_startup_error,
+                    "hardware_readiness_reason": self.pi_hardware_reason,
                 },
                 "preflight": {
                     "passed": not self.preflight_reason(),
@@ -619,10 +713,16 @@ class OrinSupervisor(Node):
     def tick(self):
         now = time.monotonic()
         clock_status = self.clock.status(now)
-        if clock_status["warning"] and now - getattr(self, "clock_warning_at", float("-inf")) >= 30.0:
+        if (
+            clock_status["warning"]
+            and now - getattr(self, "clock_warning_at", float("-inf")) >= 30.0
+        ):
             self.get_logger().warning(
-                "Pi clock offset %.3f ms, uncertainty %.3f ms, bound %.3f ms"
-                % (clock_status["offset_seconds"] * 1000, clock_status["uncertainty_seconds"] * 1000, clock_status["bound_seconds"] * 1000)
+                "Pi clock offset {:.3f} ms, uncertainty {:.3f} ms, bound {:.3f} ms".format(
+                    clock_status["offset_seconds"] * 1000,
+                    clock_status["uncertainty_seconds"] * 1000,
+                    clock_status["bound_seconds"] * 1000,
+                )
             )
             self.clock_warning_at = now
         self.compute.tick(now)
@@ -696,7 +796,9 @@ class OrinSupervisor(Node):
                 policy_ready=self.policy_ready,
                 policy_verified=self.policy_verified,
                 bundle_id=self.bundle_id,
-                load_error=self.load_error,
+                load_error=self.policy_startup_error
+                or self.pi_startup_error
+                or self.load_error,
                 preflight_passed=not bool(preflight),
                 preflight_reason=preflight,
                 policy_present=lifecycle["present"],

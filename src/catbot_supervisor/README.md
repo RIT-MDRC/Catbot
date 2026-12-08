@@ -691,3 +691,27 @@ listing missing axes after the service returns, including after a timeout.
 The Pi supervisor parameter `controller_reconnect_timeout` defaults to 10.0
 seconds and applies to the next request. Set it in the node's ROS parameter
 file for a persistent override.
+
+
+### Policy hardware-motion activation
+
+`/rpi/supervisor/run` starts a fresh Policy worker session automatically, including
+when a worker is already running after idle. The service waits up to
+`policy_startup_timeout_seconds` for verified readiness and a fresh measured-pose
+Policy action before opening forwarding and returning success. It rejects missing,
+stale, invalid or disarmed actuators immediately. Orin also checks the measured
+pose against the selected policy's command ranges before starting its process.
+
+The first forwarded target holds the measured hardware pose. Until Pi acknowledges
+that target, the worker keeps refreshing the held pose and does not advance its
+episode history or gait timing. Startup then limits motor travel to half the speed
+in the selected robot description, including the nonlinear knee transmission.
+The limit ends when all targets catch the current Policy action. Ordinary action
+history and gate freshness/session/sequence checks continue to apply.
+
+A failed enable leaves forwarding closed and latches the specific reason in Pi's
+`policy_startup_error` and Orin's policy status (`startup_error` and heartbeat
+`load_error`). Run the existing `clear_errors` script to stop the worker, perform
+hardware error clearing/arming, and clear the policy startup latch. Clearing does
+not enable motion; the operator must make a separate start request. Both machines
+must rebuild the coordinated message changes before using this flow.

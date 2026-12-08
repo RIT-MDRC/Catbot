@@ -22,8 +22,9 @@ def test_fresh_report_recovers_after_source_timeout():
     status = GroundStatus(enabled=True)
     status.receive(report(), 2.0)
     assert status.status(4.01)["state"] == "error"
-    status.receive(report(state="resetting", confidence_percent=22.0,
-                          correction_cm=0.8), 5.0)
+    status.receive(
+        report(state="resetting", confidence_percent=22.0, correction_cm=0.8), 5.0
+    )
     recovered = status.status(5.0)
     assert recovered["state"] == "resetting"
     assert recovered["confidence_percent"] == 22.0
@@ -48,8 +49,10 @@ def test_zero_and_full_confidence_are_valid_reports(confidence, state):
     assert result["confidence_percent"] == confidence
 
 
-@pytest.mark.parametrize("now,state", [(9.999, "error"), (10.0, "active"),
-                                       (12.0, "active"), (12.001, "error")])
+@pytest.mark.parametrize(
+    "now,state",
+    [(9.999, "error"), (10.0, "active"), (12.0, "active"), (12.001, "error")],
+)
 def test_only_current_source_status_is_presented_as_current(now, state):
     status = GroundStatus(enabled=True)
     status.receive(report(), 10.0)

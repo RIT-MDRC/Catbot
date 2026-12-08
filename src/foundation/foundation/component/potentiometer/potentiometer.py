@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 from component.adc import adc_actions
-from .pin import analog_pin_actions
 from state_management import (
     create_context,
     device,
@@ -10,13 +9,13 @@ from state_management import (
     identifier,
 )
 
+from .pin import analog_pin_actions
+
 
 @device
 @dataclass
 class Potentiometer:
-    input_device: adc_actions.ADCAnalogInputDevice = identifier(
-        analog_pin_actions.ctx
-    )
+    input_device: adc_actions.ADCAnalogInputDevice = identifier(analog_pin_actions.ctx)  # noqa: RUF009 - framework parser identifier
     # constants used for mapping data to degree can be changed from the config including the cached_data
     max_degree: int = 285
     min_degree: int = 0
@@ -84,6 +83,7 @@ def get_degree(potentiometer: Potentiometer):
     )
     data = get_data(potentiometer)
     return (data - min_data) * cached_data + min_degree
+
 
 def get_psi(raw: int, slope: float = 0.0514, y_intercept: float = -26.2) -> float:
     """gets psi based on wacky values"""
