@@ -87,6 +87,7 @@ def main():
         send(
             {
                 "type": "ready",
+                "hardware_startup_version": 1,
                 "verified": True,
                 "bundle_id": runtime.metadata["policy_sha256"],
                 "dt": runtime.dt,
@@ -113,6 +114,12 @@ def main():
                 send({"type": "done", "id": identity, "published": False})
                 continue
             runtime.update_feedback(validate_feedback(request["feedback"]), received)
+            if (
+                request.get("startup_description") is not None
+                and runtime.hardware_startup is None
+            ):
+                runtime.prepare_hardware_startup(request["startup_description"])
+            runtime.startup_hold = request.get("startup_hold", False)
             runtime.set_command(request["command"])
             started = time.monotonic()
 
@@ -144,6 +151,9 @@ def main():
                 published = runtime.step(time.monotonic(), propose)
             except Discarded:
                 published = False
+            except (ValueError, RuntimeError) as error:
+                send({"type": "error", "error": str(error)})
+                return
             send(
                 {
                     "type": "done",

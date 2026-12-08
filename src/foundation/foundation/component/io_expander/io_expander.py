@@ -6,7 +6,6 @@ import busio
 from adafruit_mcp230xx.mcp23017 import MCP23017, DigitalInOut
 from digitalio import Direction, Pull
 from gpiozero import DigitalInputDevice
-
 from state_management import (
     create_context,
     device,
@@ -57,7 +56,7 @@ class IOExpander:
     config schema:
     {
         address: str = i2c address of the device i.e. "0x20",
-        interrupt_pin: DigitalInputDevice = identifier(input_device_ctx),
+        interrupt_pin: DigitalInputDevice = identifier(input_device_ctx),  # noqa: RUF009 - framework parser identifier
         input_channels = {
             [name: str]: int = pin identifier and pin number
         }
@@ -71,7 +70,7 @@ class IOExpander:
 
     address: int  # hex address type is string in pinconfig.json
     input_channels: dict[str, int]  # {name: pin number}
-    interrupt_pin: DigitalInputDevice = identifier(interrupt_pin_action.ctx)
+    interrupt_pin: DigitalInputDevice = identifier(interrupt_pin_action.ctx)  # noqa: RUF009 - framework parser identifier
     input_devices: list[IOExpanderInputDevice] = field(default_factory=list)
 
     # max amount of channels allowed on each ioexpander
@@ -117,9 +116,9 @@ def parse_io_expander(config: dict) -> IOExpander:
         register_device(input_device_ctx, f"{expander._identifier}.{name}", device)
 
     def on_interrupt():
-        logging.info("Interrupt triggered")
+        logging.getLogger(__name__).info("Interrupt triggered")
         for pin_flag in expander.mcp.int_flag:
-            logging.info(f"pin_flag: {pin_flag}")
+            logging.getLogger(__name__).info(f"pin_flag: {pin_flag}")
             if (
                 (device := expander.input_devices[pin_flag])
                 and device.value

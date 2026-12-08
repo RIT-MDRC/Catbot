@@ -4,6 +4,7 @@ class MotorCommand:
         operation: str
         state: int
         def __init__(self, **kwargs: object) -> None: ...
+
     class Response:
         success: bool
         message: str
@@ -13,6 +14,7 @@ class RunScript:
     class Request:
         name: str
         def __init__(self, **kwargs: object) -> None: ...
+
     class Response:
         success: bool
         message: str
@@ -24,6 +26,7 @@ class SupervisorJob:
         start: bool
         operation: str
         def __init__(self, **kwargs: object) -> None: ...
+
     class Response:
         success: bool
         message: str
@@ -33,6 +36,7 @@ class GetSupervisorStatus:
     class Request:
         name: str
         def __init__(self, **kwargs: object) -> None: ...
+
     class Response:
         success: bool
         message: str
@@ -44,6 +48,7 @@ class RebootControllers:
         actuator_names: list[str]
         all_controllers: bool
         def __init__(self, **kwargs: object) -> None: ...
+
     class Response:
         success: bool
         message: str

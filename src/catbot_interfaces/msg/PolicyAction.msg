@@ -4,3 +4,6 @@ builtin_interfaces/Time stamp
 string session
 uint64 sequence
 catbot_interfaces/ActuatorPositionCommand command
+
+# True only while holding fresh measured pose before motion activation.
+bool startup_hold

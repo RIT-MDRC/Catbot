@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from collections.abc import Callable
 
 from dotenv import load_dotenv
 from gpiozero import DigitalInputDevice, DigitalOutputDevice, PWMOutputDevice
@@ -25,7 +26,7 @@ def is_dev() -> bool:
     return config_data.get("ENV") == "dev"
 
 
-def create_input_device(pin: int, onDev: callable = None):
+def create_input_device(pin: int, onDev: Callable | None = None):
     """
     Create a new input device.
 
@@ -33,15 +34,15 @@ def create_input_device(pin: int, onDev: callable = None):
     :return: the device object
     """
     if is_dev():
-        logging.info("dev environment detected")
-        logging.info("mocking input device for pin %s", pin)
+        logging.getLogger(__name__).info("dev environment detected")
+        logging.getLogger(__name__).info("mocking input device for pin %s", pin)
         obj = FakeDigitalInputDevice(pin)
     else:
         obj = DigitalInputDevice(pin)
     return obj
 
 
-def create_output_device(pin: int, onDev: callable = None):
+def create_output_device(pin: int, onDev: Callable | None = None):
     """
     Create a new output device.
 
@@ -49,8 +50,8 @@ def create_output_device(pin: int, onDev: callable = None):
     :return: the device class
     """
     if is_dev():
-        logging.info("dev environment detected")
-        logging.info("mocking output device for pin %s", pin)
+        logging.getLogger(__name__).info("dev environment detected")
+        logging.getLogger(__name__).info("mocking output device for pin %s", pin)
         obj = FakeDigitalOutputDevice(pin)
         if onDev is not None:
             onDev(obj)
@@ -60,13 +61,13 @@ def create_output_device(pin: int, onDev: callable = None):
 
 
 def create_dataclass(dataclass: object, data: dict) -> object:
-    for key in data.keys():
+    for key in data:
         k = key.split("_")[-1]
         dataclass[k] = key
     return dataclass
 
 
-def create_pwm_device(pin: int, onDev: callable = None):
+def create_pwm_device(pin: int, onDev: Callable | None = None):
     """
     Create a new output device.
 
@@ -74,8 +75,8 @@ def create_pwm_device(pin: int, onDev: callable = None):
     :return: the device class
     """
     if is_dev():
-        logging.info("dev environment detected")
-        logging.info("mocking output device for pin %s", pin)
+        logging.getLogger(__name__).info("dev environment detected")
+        logging.getLogger(__name__).info("mocking output device for pin %s", pin)
         obj = FakePWMOutputDevice(pin)
         if onDev is not None:
             onDev(obj)

@@ -17,7 +17,7 @@ def policy_directory():
 
 def run_path(run_id, entity=DEFAULT_ENTITY, project=DEFAULT_PROJECT):
     if not isinstance(run_id, str):
-        raise ValueError("Run must be a string")
+        raise ValueError("Run must be a string")  # noqa: TRY004 - retain configuration ValueError contract
     parts = run_id.split("/") if "/" in run_id else [entity, project, run_id]
     if len(parts) != 3 or any(
         not isinstance(p, str) or not NAME_PATTERN.fullmatch(p) for p in parts

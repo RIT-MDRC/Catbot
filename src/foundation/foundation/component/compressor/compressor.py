@@ -1,15 +1,14 @@
 from gpiozero import DigitalOutputDevice
-
 from state_management import create_masked_context, device_action, output_device_ctx
 
 compressor_ctx = create_masked_context(output_device_ctx, "compressor")
 __all__ = [
-    "compressor_attr",
-    "turn_compressor_on",
+    "compressor_ctx",
+    "get_valve_state",
+    "toggle_valve",
     "turn_compressor_off",
+    "turn_compressor_on",
     "turn_valve",
-    "toggle_compressor",
-    "get_compressor_state",
 ]
 
 

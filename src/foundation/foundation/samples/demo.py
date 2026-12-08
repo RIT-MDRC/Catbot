@@ -1,7 +1,7 @@
+import math
 import os
 import sys
 import time
-import math
 
 # Add project root to sys.path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -260,14 +260,13 @@ def gait_cycle(leg: Leg, degrees: float, current_step: int, compressor: Compress
     )
     if leg.side * math.sin(leg_pos_in_radians) < 0:
         muscle_actions.relax(leg.muscle)
-    if leg.side * math.sin(leg_pos_in_radians) > 0:
-        if (
-            potentiometer_actions.get_psi(
-                potentiometer_actions.get_data(compressor.potentiometer)
-            )
-            >= 75
-        ):
-            muscle_actions.contract(leg.muscle)
+    if leg.side * math.sin(leg_pos_in_radians) > 0 and (
+        potentiometer_actions.get_psi(
+            potentiometer_actions.get_data(compressor.potentiometer)
+        )
+        >= 75
+    ):
+        muscle_actions.contract(leg.muscle)
 
 
 async def pressure_demo(compressor: Compressor):
@@ -286,7 +285,9 @@ async def pressure_demo(compressor: Compressor):
         return (
             True
             if pressure < compressor.minPressure
-            else False if pressure > compressor.maxPressure else None
+            else False
+            if pressure > compressor.maxPressure
+            else None
         )
 
     # For debouncing the compressor state

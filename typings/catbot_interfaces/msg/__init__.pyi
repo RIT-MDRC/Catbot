@@ -58,7 +58,6 @@ class PolicyFeedback:
     motion_progress: float
     def __init__(self, **kwargs: object) -> None: ...
 
-
 class PolicyMetrics:
     stamp: Time
     device: str

@@ -5,7 +5,6 @@ This module is used to control the step pin and direction pin of a motor used by
 """
 
 from gpiozero import DigitalOutputDevice
-
 from state_management import create_masked_context, device_action, output_device_ctx
 
 step_ctx = create_masked_context(output_device_ctx, "stepPin")
@@ -121,6 +120,11 @@ def set_direction(directionPin: DigitalOutputDevice, direction: int) -> None:
         direction (bool): the direction to set
     """
     directionPin.value = direction
+
+
+# Preserve the registered step actions before binding the direction actions.
+_check_step_high = check_direction_high
+_check_step_low = check_direction_low
 
 
 @device_action(direction_ctx)

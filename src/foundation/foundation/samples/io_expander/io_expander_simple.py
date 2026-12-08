@@ -6,9 +6,9 @@ from time import sleep
 
 import board
 import busio
+from adafruit_mcp230xx.mcp23017 import MCP23017
 from digitalio import Direction, Pull
 from RPi import GPIO
-from adafruit_mcp230xx.mcp23017 import MCP23017
 
 # Initialize the I2C bus:
 i2c = busio.I2C(board.SCL, board.SDA)
@@ -22,7 +22,7 @@ mcp = MCP23017(i2c)
 
 # Make a list of all the pins (a.k.a 0-16)
 pins = []
-for pin in range(0, 16):
+for pin in range(16):
     pins.append(mcp.get_pin(pin))
 
 # Set all the pins to input
@@ -47,8 +47,8 @@ mcp.clear_ints()  # Interrupts need to be cleared initially
 def print_interrupt(port):
     """Callback function to be called when an Interrupt occurs."""
     for pin_flag in mcp.int_flag:
-        print("Interrupt connected to Pin: {}".format(port))
-        print("Pin number: {} changed to: {}".format(pin_flag, pins[pin_flag].value))
+        print(f"Interrupt connected to Pin: {port}")
+        print(f"Pin number: {pin_flag} changed to: {pins[pin_flag].value}")
     mcp.clear_ints()
 
 

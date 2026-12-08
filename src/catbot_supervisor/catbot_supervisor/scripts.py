@@ -21,6 +21,7 @@ class Step:
     value: float = 0.0
     accel_value: float = 0.0
 
+
 def maintenance(names, state=None):
     steps = [
         Step("motor", "idle"),
@@ -57,11 +58,11 @@ def registry(settings: OperationalSettings | None = None):
                 Step("wait_health", timeout=5.0),
                 Step("wait_policy_stopped", timeout=8.0),
                 Step("wait_preflight", timeout=120.0),
+                *maintenance(names, MotorState.MOTOR_CALIBRATION),
                 Step("job_start", "policy"),
                 Step("wait_policy_ready", timeout=120.0),
                 Step("wait_link", timeout=120.0),
             ]
-            + maintenance(names, MotorState.MOTOR_CALIBRATION)
         ),
         "shutdown": lambda names: [
             Step("motor", "idle"),
@@ -74,10 +75,10 @@ def registry(settings: OperationalSettings | None = None):
             Step("wait_preflight", timeout=120.0),
             Step("motor", "idle"),
             Step("wait_state", state=MotorState.IDLE),
+            *maintenance(names),
             Step("job_restart", "policy", timeout=8.0),
             Step("wait_policy_ready", timeout=120.0),
             Step("wait_link", timeout=120.0),
-            *maintenance(names),
         ],
         "emergency": lambda names: [
             Step("motor", "emergency"),
@@ -96,7 +97,12 @@ def registry(settings: OperationalSettings | None = None):
             speed_cap_motor_turns_s=configured.calibration_speed_cap_motor_turns_s,
             accel_cap_motor_turns_s2=configured.calibration_accel_cap_motor_turns_s2,
         ),
-        "clear_errors": lambda names: maintenance(names),
+        "clear_errors": lambda names: [
+            Step("job_stop", "policy"),
+            Step("wait_policy_stopped", timeout=8.0),
+            *maintenance(names),
+            Step("job_clear_errors", "policy"),
+        ],
         "sample_home": lambda names: prompted_maintenance(names, MotorState.HOMING),
         "sample_calibrate": lambda names: prompted_maintenance(
             names, MotorState.MOTOR_CALIBRATION
@@ -350,6 +356,7 @@ class ScriptRunner:
         self.future = None
         self.error = ""
         self.prompt = None
+
     @property
     def active(self):
         return self.index < len(self.steps) and not self.error
@@ -367,6 +374,7 @@ class ScriptRunner:
             raise ValueError("Operator prompt expired")
         self.index += 1
         self.deadline = self.future = self.prompt = None
+
     def tick(self, now):
         if not self.active:
             return

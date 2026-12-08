@@ -16,9 +16,9 @@ from .pin import speed_pin as speed_pin_action
 from .pin import step_pin as step_pin_action
 
 __all__ = [
-    "raw_motor_actions",
     "motor_actions",
     "motor_enums",
+    "raw_motor_actions",
     "speed_pin_action",
     "step_pin_action",
 ]

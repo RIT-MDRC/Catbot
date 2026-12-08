@@ -295,9 +295,7 @@ def _profile_trajectory_limits(actuator: Actuator) -> tuple[float, float]:
     """Return the profile (robot.json) default speed/accel in motor turns."""
     profile = _profile(actuator)
     return (
-        profile_actions.velocity_to_motor_turns(
-            profile, profile.trajectory_velocity
-        ),
+        profile_actions.velocity_to_motor_turns(profile, profile.trajectory_velocity),
         profile_actions.acceleration_to_motor_turns(
             profile, profile.trajectory_acceleration
         ),

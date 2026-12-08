@@ -124,6 +124,17 @@ class PolicyNode(Node):
             raise ValueError(
                 f"Missing policy bundle: {bundle}\n{available_models(param('policy_artifacts_directory'))}"
             )
+        self.hardware_startup = self.supervised and not bool(param("simulation_mode"))
+        self.startup_hold = self.hardware_startup
+        self.startup_description = None
+        if self.hardware_startup:
+            from catbot_description import resolve_profile
+
+            self.startup_description = resolve_profile(
+                str(param("robot_profile")),
+                str(param("robot_calibration")),
+                str(param("robot_description")),
+            )
         self.feedback_timeout = float(param("feedback_timeout"))
         self.command_timeout = float(param("command_timeout"))
         self.worker_timeout = float(param("policy_worker_timeout"))
@@ -154,6 +165,11 @@ class PolicyNode(Node):
             mapping_json=json.dumps(mapping_data) if description else "",
         )
         try:
+            if (
+                self.hardware_startup
+                and self.worker.ready.get("hardware_startup_version") != 1
+            ):
+                raise ValueError("Policy worker lacks measured-pose activation support")
             self.initialize()
         except BaseException:
             self.worker.close()
@@ -221,6 +237,7 @@ class PolicyNode(Node):
         self.discarded = 0
         self.busy_ticks = 0
         self.last_tick = None
+        self.last_step_started = float("-inf")
         self.missed = 0
         self.metrics_started = time.monotonic()
         self.adapter_cpu_started = time.process_time()
@@ -320,6 +337,9 @@ class PolicyNode(Node):
             or not 0 <= now - self.received <= self.feedback_timeout
         ):
             return
+        if now - self.last_step_started < self.dt:
+            return
+        self.last_step_started = now
         self.sequence += 1
         self.pending = {
             "id": self.sequence,
@@ -345,6 +365,8 @@ class PolicyNode(Node):
                 "feedback": self.feedback,
                 "feedback_received": self.received,
                 "command": command,
+                "startup_description": self.startup_description,
+                "startup_hold": self.startup_hold,
             }
         )
 
@@ -363,6 +385,7 @@ class PolicyNode(Node):
             except queue.Empty:
                 return
             if result.get("type") == "error":
+                self._publish_ready(False, result["error"])
                 raise RuntimeError(result["error"])
             pending = self.pending
             if pending is None or result.get("id") != pending["id"]:
@@ -425,6 +448,7 @@ class PolicyNode(Node):
                                 stamp=pending["stamp"],
                                 session=self.action_session,
                                 sequence=self.action_sequence,
+                                startup_hold=self.startup_hold,
                                 command=message,
                             )
                         )
@@ -474,6 +498,7 @@ class PolicyNode(Node):
         pending["gate_acknowledged"] = True
         pending["accepted"] = message.forwarded
         if message.forwarded:
+            self.startup_hold = False
             self.published += 1
             self.samples.append(pending["sample"])
         else:

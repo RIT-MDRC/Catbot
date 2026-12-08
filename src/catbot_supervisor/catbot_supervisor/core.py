@@ -38,7 +38,7 @@ def status_uint32(value):
         integer = int(value)
         if integer < 0:
             return 0
-        return integer if integer <= 0xFFFFFFFF else 0xFFFFFFFF
+        return min(integer, 4294967295)
     except (TypeError, ValueError, OverflowError):
         return 0
 
@@ -48,7 +48,7 @@ def status_uint64(value):
         integer = int(value)
         if integer < 0:
             return 0
-        return integer if integer <= 0xFFFFFFFFFFFFFFFF else 0xFFFFFFFFFFFFFFFF
+        return min(integer, 18446744073709551615)
     except (TypeError, ValueError, OverflowError):
         return 0
 
@@ -184,17 +184,17 @@ class ActionGate:
             return self.trip("action session mismatch")
         if sequence <= 0:
             return self.trip("invalid action sequence")
-        if self.action_sequence is not None:
-            # The gate is closed during boot and idle. Resynchronize after a
-            # dropped action only in these non-forwarding modes, while still
-            # rejecting duplicates and replayed/reordered messages.
-            if sequence <= self.action_sequence or (
+        # Resynchronize gaps only while booting or idle; always reject replay.
+        if self.action_sequence is not None and (
+            sequence <= self.action_sequence
+            or (
                 self.mode not in (Mode.BOOT, Mode.IDLE)
                 and sequence != self.action_sequence + 1
-            ):
-                if self.mode == Mode.HOLDING:
-                    self.action_at = None
-                return self.trip("action out of sequence")
+            )
+        ):
+            if self.mode == Mode.HOLDING:
+                self.action_at = None
+            return self.trip("action out of sequence")
         age = wall_now - stamp
         if (
             not math.isfinite(age)

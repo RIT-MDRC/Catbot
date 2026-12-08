@@ -44,6 +44,8 @@ def adapter(monkeypatch):
         module.resource, "getrusage", lambda _: SimpleNamespace(ru_maxrss=50000)
     )
     node = SimpleNamespace(
+        startup_sequences=set(),
+        startup_hold=False,
         metrics_started=10.0,
         adapter_cpu_started=20.0,
         worker=SimpleNamespace(ready={"device": "cpu"}),
@@ -223,3 +225,27 @@ def test_recording_health_is_published_without_changing_policy_accounting(adapte
     assert json.loads(node.recording_status.publish.call_args.args[0].data) == status
     logger.warning.assert_called_once()
     assert node.metrics.publish.call_args.args[0].discarded_results == 5
+
+
+def test_inference_requests_obey_the_control_period(adapter):
+    report, node = adapter
+    tick = report.__globals__["PolicyNode"].tick
+    node.last_tick = None
+    node.last_step_started = 14.99
+    node.pending = None
+    node.contract_ready = True
+    node.feedback = {"sample": "fresh"}
+    node.received = 15.0
+    node.feedback_timeout = 0.25
+    node.worker.send = Mock()
+    tick(node)
+    node.worker.send.assert_not_called()
+    node.last_step_started = 14.97
+    node.sequence = node.epoch = 0
+    node.command = [0, 0, 0]
+    node.command_received = 15.0
+    node.command_timeout = 0.5
+    node.startup_description = None
+    tick(node)
+    node.worker.send.assert_called_once()
+    assert node.pending["id"] == 1

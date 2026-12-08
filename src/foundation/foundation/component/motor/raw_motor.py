@@ -8,11 +8,10 @@ Now, it is replaced by odrive motor controller.
 """
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from time import sleep
 
 from gpiozero import DigitalOutputDevice
-
 from state_management import (
     create_context,
     device,
@@ -31,8 +30,8 @@ class RawMotor:
 
     high_duration: float = 0  # seconds but can basically be zero.
     low_duration: float = 0  # seconds but can basically be zero.
-    step_pin: DigitalOutputDevice = identifier(step_pin_action.step_ctx)
-    direction_pin: DigitalOutputDevice = identifier(step_pin_action.direction_ctx)
+    step_pin: DigitalOutputDevice = identifier(step_pin_action.step_ctx)  # noqa: RUF009 - framework parser identifier
+    direction_pin: DigitalOutputDevice = identifier(step_pin_action.direction_ctx)  # noqa: RUF009 - framework parser identifier
 
 
 ctx = create_context("raw_motor", (RawMotor,))
@@ -55,10 +54,10 @@ def step_1(motor: RawMotor) -> None:
 @device_action(ctx)
 def step_n(motor: RawMotor, n: int) -> None:
     """Step the motor n times."""
-    logging.info("Stepping motor %d times", n)
+    logging.getLogger(__name__).info("Stepping motor %d times", n)
     direction = n > 0
     set_dir(motor, int(direction))
-    logging.info("successfully switched direction")
+    logging.getLogger(__name__).info("successfully switched direction")
     for i in range(abs(n)):
         step_1(motor)
         if i != n - 1:
@@ -68,5 +67,5 @@ def step_n(motor: RawMotor, n: int) -> None:
 @device_action(ctx)
 def set_dir(motor: RawMotor, direction: int) -> None:
     """Switch the motor direction."""
-    logging.debug("Switching motor direction")
+    logging.getLogger(__name__).debug("Switching motor direction")
     step_pin_action.set_direction(motor.direction_pin, direction)

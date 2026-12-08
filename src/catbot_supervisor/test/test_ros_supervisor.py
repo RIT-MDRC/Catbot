@@ -13,7 +13,7 @@ from catbot_supervisor.node import RpiSupervisor
 from catbot_supervisor.orin import OrinSupervisor
 from catbot_supervisor.rpi_configuration import OperationalSettings
 from catbot_supervisor.scripts import Step
-from rclpy.executors import SingleThreadedExecutor
+from rclpy.executors import MultiThreadedExecutor, SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String, UInt64
@@ -42,14 +42,13 @@ FIXTURES = Path(__file__).resolve().parents[3] / "tests/fixtures"
 
 
 @pytest.mark.ros
-@pytest.mark.parametrize("use_profile", [False, True])
-def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path, use_profile):
+def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
     from mapping_fixture import profile_values
 
     from catbot_description import load_profile, profile_hash
 
     fixture = json.loads((FIXTURES / "contract.json").read_text())
-    profile = load_profile(profile_values(fixture["mapping"])) if use_profile else None
+    profile = load_profile(profile_values(fixture["mapping"]))
     mapping = tmp_path / "mapping.json"
     mapping.write_text(json.dumps(fixture["mapping"]))
     names = fixture["mapping"]["actuator_names"]
@@ -81,7 +80,7 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path, use_p
             f"policy_uv_executable:={FIXTURES / 'fake_worker.py'}",
         ]
     )
-    executor = SingleThreadedExecutor()
+    executor = MultiThreadedExecutor(num_threads=4)
     pi = orin = body = None
     try:
         pi, orin = RpiSupervisor(), OrinSupervisor()
@@ -120,7 +119,12 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path, use_p
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
         states = dict.fromkeys(names, 1)
-        positions = dict.fromkeys(names, 0.0)
+        positions = {
+            name: offset if index % 3 == 2 else 0.0
+            for index, (name, offset) in enumerate(
+                zip(names, fixture["mapping"]["offsets_degrees"])
+            )
+        }
         faults = dict.fromkeys(names, 0)
         operations, received, completing = [], [], {}
         state_pub = body.create_publisher(
@@ -237,7 +241,17 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path, use_p
                 )
             )
             if sensors_enabled[0]:
+                import math
+
                 values = dict(fixture["feedback"])
+                values["joint_positions"] = [
+                    math.radians((positions[name] - offset) * sign)
+                    for name, sign, offset in zip(
+                        names,
+                        fixture["mapping"]["signs"],
+                        fixture["mapping"]["offsets_degrees"],
+                    )
+                ]
                 for key in ("previous_contact", "has_stance"):
                     values[key] = [bool(v) for v in values[key]]
                 feedback_pub.publish(PolicyFeedback(**values))
@@ -252,13 +266,13 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path, use_p
                 executor.spin_once(timeout_sec=0.01)
             assert predicate(), pi.gate.reason + " " + pi.runner.error
 
-        def call(service_type, topic, request):
+        def call(service_type, topic, request, expected_success=True):
             client = body.create_client(service_type, topic)
             until(client.service_is_ready)
             future = client.call_async(request)
             until(future.done)
             result = future.result()
-            assert result.success, result.message
+            assert result.success == expected_success, result.message
             body.destroy_client(client)
             return result
 
@@ -333,25 +347,60 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path, use_p
         call(Trigger, "/rpi/supervisor/policy_stop", Trigger.Request())
         until(lambda: not orin.jobs.children and not pi.gate.orin_degraded)
         assert pi.gate.mode == Mode.HOLDING and all(s == 8 for s in states.values())
+        # Rejected starts expose a persistent reason and require operator clear.
+        previous_angle = positions["flf"]
+        positions["flf"] = 100.0
+        until(lambda: orin.pi_positions.get("flf") == 100.0)
+        rejected = call(
+            Trigger, "/rpi/supervisor/run", Trigger.Request(), expected_success=False
+        )
+        assert "outside policy range" in rejected.message and "flf" in rejected.message
+        assert pi.gate.mode == Mode.HOLDING and not orin.jobs.running("policy")
+        positions["flf"] = previous_angle
+        until(lambda: orin.pi_positions.get("flf") == previous_angle)
+        rejected = call(
+            Trigger, "/rpi/supervisor/run", Trigger.Request(), expected_success=False
+        )
+        assert "clear_errors" in rejected.message
         call(
-            SupervisorJob,
-            "/orin/supervisor/job",
-            SupervisorJob.Request(name="policy", operation="start"),
+            RunScript, "/rpi/supervisor/script", RunScript.Request(name="clear_errors")
         )
         until(
             lambda: (
-                orin.policy_ready
-                and pi.gate.action_at is not None
-                and time.monotonic() - pi.gate.action_at < pi.gate.limits.action_age
-            ),
-            timeout=25,
+                not pi.runner.active
+                and not pi.policy_startup_error
+                and not orin.policy_startup_error
+            )
         )
-        assert not received and all(s == 8 for s in states.values())
+        assert pi.gate.mode == Mode.HOLDING and not orin.jobs.running("policy")
+        # A stopped worker is started automatically by hardware-motion enable.
+        previous_session = orin.session
+        held = dict(positions)
         call(Trigger, "/rpi/supervisor/run", Trigger.Request())
+        assert orin.session != previous_session
+        until(lambda: received)
+        assert dict(
+            zip(received[0].actuator_names, received[0].positions_degrees)
+        ) == pytest.approx(held)
+
         until(lambda: len(received) >= 5)
         assert pi.gate.mode == Mode.RUNNING
         assert orin.ground.status(time.monotonic())["state"] == "error"
         assert list(received[-1].actuator_names) == names
+        # Re-enable while the worker is already running: restart its episode,
+        # hold the NEW measured pose first, never join its in-progress action.
+        call(Trigger, "/rpi/supervisor/idle", Trigger.Request())
+        previous_session = orin.session
+        positions["flf"] = 12.0
+        until(lambda: abs(pi.positions["flf"].position_degrees - 12.0) < 1e-5)
+        held = dict(positions)
+        received.clear()
+        call(Trigger, "/rpi/supervisor/run", Trigger.Request())
+        assert orin.session != previous_session
+        until(lambda: received)
+        assert dict(
+            zip(received[0].actuator_names, received[0].positions_degrees)
+        ) == pytest.approx(held)
         faults["bra"] = 256
         until(lambda: pi.gate.mode == Mode.EMERGENCY and not pi.runner.active)
         count = len(received)
@@ -406,6 +455,9 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path, use_p
         call(RunScript, "/rpi/supervisor/script", RunScript.Request(name="shutdown"))
         until(lambda: not pi.runner.active)
         assert pi.gate.mode == Mode.SHUTDOWN
+        # Rearm the hardware double explicitly for the independent lease check.
+        states.update(dict.fromkeys(names, 8))
+        until(lambda: not pi.local_reason() and not orin.pi_hardware_reason)
         # Independent clock replies do not renew the Pi action/probe lease.
         call(
             SupervisorJob,
@@ -476,12 +528,16 @@ def test_local_homing_without_orin_or_policy():
             # housekeeping from earlier phases may already be logged), and
             # one default-restoring batch last, after calibration ran.
             # Arming itself must still never reconfigure.
-            assert request.operation != "hold" and (
-                request.operation != "trajectory_cap"
-                or not any(op == "state" for op, _, _ in operations)
-            ) and (
-                request.operation != "trajectory_default"
-                or any(op == "state" for op, _, _ in operations)
+            assert (
+                request.operation != "hold"
+                and (
+                    request.operation != "trajectory_cap"
+                    or not any(op == "state" for op, _, _ in operations)
+                )
+                and (
+                    request.operation != "trajectory_default"
+                    or any(op == "state" for op, _, _ in operations)
+                )
             ), "Arming must preserve controller configuration and target"
             if request.operation == "trajectory_cap":
                 assert request.value > 0
@@ -762,7 +818,9 @@ def test_local_homing_without_orin_or_policy():
         until(lambda: pi.gate.mode == Mode.HOLDING, timeout=60)
         assert all(s == 8 for s in states.values())
         assert pi.gate.heartbeat_at is None
-        assert not pi.run(Trigger.Request(), Trigger.Response()).success
+        import asyncio
+
+        assert not asyncio.run(pi.run(Trigger.Request(), Trigger.Response())).success
         assert not pi.jobs.service_is_ready()
         # A later local fault retains holds; explicit e-stop overrides it.
         faults["fra"] = 8
@@ -1073,7 +1131,11 @@ def test_manual_supervisor_rejects_policy_faults_and_reordered_commands(monkeypa
     axis.motor_error_flags = 1
     assert not call(4).success
     moves.publish.assert_called_once()
-    assert not RpiSupervisor.run(node, None, Trigger.Response()).success
+    import asyncio
+
+    node.policy_enable = None
+    node.policy_startup_error = ""
+    assert not asyncio.run(RpiSupervisor.run(node, None, Trigger.Response())).success
     valid = SimpleNamespace(name="manual_drag_timeout", value=0.8)
     invalid = SimpleNamespace(name="manual_drag_timeout", value=-1.0)
     assert RpiSupervisor.validate_manual_parameters(node, [valid]).successful
@@ -1346,7 +1408,7 @@ def enable_rig(extra_args=()):
     rig = SimpleNamespace(
         names=names, job_requests=[], job_fail_start=False, received=[]
     )
-    policy = {"present": False, "ready": False, "stream": False}
+    policy = {"present": False, "ready": False, "stream": False, "generation": 0}
     rig.policy = policy
     try:
         pi = RpiSupervisor()
@@ -1425,7 +1487,7 @@ def enable_rig(extra_args=()):
         )
 
         def starting(request):
-            return request.operation == "start" or (
+            return request.operation in ("start", "restart") or (
                 request.start and request.operation != "stop"
             )
 
@@ -1436,7 +1498,9 @@ def enable_rig(extra_args=()):
                 return response
             if request.name == "policy":
                 if starting(request):
-                    policy["present"] = True
+                    policy.update(present=True, ready=False, stream=False)
+                    policy["generation"] += 1
+                    sequence.update(heartbeat=0, action=0)
                 else:
                     policy.update(present=False, ready=False, stream=False)
             response.success, response.message = True, "accepted"
@@ -1454,7 +1518,7 @@ def enable_rig(extra_args=()):
             heartbeat_pub.publish(
                 OrinHeartbeat(
                     stamp=orin.get_clock().now().to_msg(),
-                    session="enable-rig",
+                    session=f"enable-rig-{policy['generation']}",
                     sequence=sequence["heartbeat"],
                     action_sequence=sequence["action"],
                     probe_id=probe["id"],
@@ -1477,8 +1541,9 @@ def enable_rig(extra_args=()):
                 action_pub.publish(
                     PolicyAction(
                         stamp=orin.get_clock().now().to_msg(),
-                        session="enable-rig",
+                        session=f"enable-rig-{policy['generation']}",
                         sequence=sequence["action"],
+                        startup_hold=True,
                         command=ActuatorPositionCommand(
                             actuator_names=list(names),
                             positions_degrees=[0.0] * len(names),
@@ -1506,6 +1571,14 @@ def enable_rig(extra_args=()):
         assert future.result().success
         body.destroy_client(client)
         until(lambda: pi.gate.mode == Mode.HOLDING)
+        rig.job_requests.clear()
+
+        def enable():
+            client = body.create_client(Trigger, "/rpi/supervisor/run")
+            until(client.service_is_ready)
+            return client.call_async(Trigger.Request())
+
+        rig.enable = enable
         yield rig
     finally:
         executor.shutdown()
@@ -1516,7 +1589,7 @@ def enable_rig(extra_args=()):
 
 
 def _is_start(request):
-    return request.operation == "start" or (
+    return request.operation in ("start", "restart") or (
         request.start and request.operation != "stop"
     )
 
@@ -1536,122 +1609,79 @@ def _spin_for(rig, seconds):
 
 
 @pytest.mark.ros
-def test_run_opens_immediately_when_policy_already_ready():
+@pytest.mark.parametrize("already_ready", [False, True])
+def test_run_restarts_episode_and_waits_for_fresh_held_action(already_ready):
     with enable_rig() as rig:
         pi = rig.pi
-        rig.policy.update(present=True, ready=True, stream=True)
-        rig.until(lambda: pi.policy_ready())
-        result = pi.run(Trigger.Request(), Trigger.Response())
-        assert result.success and result.message == "running"
-        assert pi.gate.mode == Mode.RUNNING
-        assert not _job_starts(rig)
-        rig.until(lambda: len(rig.received) >= 3)
-
-
-@pytest.mark.ros
-def test_run_starts_policy_and_enables_when_ready():
-    with enable_rig() as rig:
-        pi = rig.pi
-        result = pi.run(Trigger.Request(), Trigger.Response())
-        assert result.success
-        assert "motion starts when the policy is ready" in result.message
-        assert pi.script_name == "enable_policy" and pi.gate.mode == Mode.BOOT
+        if already_ready:
+            rig.policy.update(present=True, ready=True, stream=True)
+            rig.until(lambda: pi.orin_policy_ready)
+        previous_session = pi.gate.session
+        future = rig.enable()
         rig.until(lambda: len(_job_starts(rig)) == 1)
-        rig.until(lambda: pi.policy_present())
-        _spin_for(rig, 0.5)
-        # Present but not ready: the gate must stay shut, nothing forwarded.
-        assert pi.gate.mode == Mode.BOOT and not rig.received
-        rig.policy.update(ready=True, stream=True)
-        rig.until(lambda: pi.gate.mode == Mode.RUNNING)
-        rig.until(lambda: len(rig.received) >= 3)
-
-
-@pytest.mark.ros
-def test_run_waits_for_starting_policy_without_restarting_it():
-    with enable_rig() as rig:
-        pi = rig.pi
-        rig.policy.update(present=True)
-        rig.until(lambda: pi.policy_present())
-        result = pi.run(Trigger.Request(), Trigger.Response())
-        assert result.success
-        _spin_for(rig, 0.5)
-        assert not _job_starts(rig)
+        assert _job_starts(rig)[0].operation == "restart"
+        _spin_for(rig, 0.3)
+        assert not future.done() and not rig.received
         assert pi.gate.mode == Mode.BOOT
         rig.policy.update(ready=True, stream=True)
-        rig.until(lambda: pi.gate.mode == Mode.RUNNING)
+        rig.until(future.done)
+        assert future.result().success
+        assert pi.gate.session != previous_session
+        rig.until(lambda: len(rig.received) >= 3)
+        assert list(rig.received[0].positions_degrees) == [0.0] * len(rig.names)
 
 
 @pytest.mark.ros
-def test_run_readiness_timeout_fails_closed_and_leaves_policy_running():
-    with enable_rig(["-p", "policy_startup_timeout_seconds:=2.0"]) as rig:
-        pi = rig.pi
-        assert pi.run(Trigger.Request(), Trigger.Response()).success
-        rig.until(lambda: len(_job_starts(rig)) == 1)
-        rig.until(
-            lambda: pi.gate.mode == Mode.HOLDING
-            and "policy enable failed" in pi.gate.reason,
-            timeout=20,
-        )
-        assert "left running, motion disabled" in pi.gate.reason
-        assert not _job_stops(rig)
-        assert not rig.received
-        assert pi.policy_present()
-
-
-@pytest.mark.ros
-def test_idle_cancels_pending_enable():
+def test_run_restarts_an_existing_starting_episode():
     with enable_rig() as rig:
-        pi = rig.pi
-        assert pi.run(Trigger.Request(), Trigger.Response()).success
-        rig.until(lambda: len(_job_starts(rig)) == 1 and pi.policy_present())
-        result = pi.idle(Trigger.Request(), Trigger.Response())
-        assert result.success and "cancelled" in result.message
-        assert pi.gate.mode == Mode.HOLDING
-        assert not pi.runner.active and not pi.script_name
-        # Readiness arriving after the cancel must not open the gate.
+        rig.policy.update(present=True)
+        rig.until(lambda: rig.pi.orin_policy_present)
+        future = rig.enable()
+        rig.until(lambda: len(_job_starts(rig)) == 1)
+        assert not future.done() and not rig.received
         rig.policy.update(ready=True, stream=True)
-        _spin_for(rig, 1.0)
-        assert pi.gate.mode == Mode.HOLDING and not rig.received
+        rig.until(future.done)
+        assert future.result().success
 
 
 @pytest.mark.ros
-def test_policy_stop_cancels_pending_enable():
-    with enable_rig() as rig:
-        pi = rig.pi
-        assert pi.run(Trigger.Request(), Trigger.Response()).success
-        rig.until(lambda: len(_job_starts(rig)) == 1)
-        result = pi.policy_stop(Trigger.Request(), Trigger.Response())
-        assert result.success and "pending enable cancelled" in result.message
-        rig.until(lambda: len(_job_stops(rig)) == 1)
-        # Even an external policy restart must not resurrect the enable.
-        rig.policy.update(present=True, ready=True, stream=True)
-        _spin_for(rig, 1.0)
-        assert pi.gate.mode == Mode.HOLDING and not rig.received
+def test_run_readiness_timeout_fails_closed_and_latches_reason():
+    with enable_rig(["-p", "policy_startup_timeout_seconds:=2.0"]) as rig:
+        future = rig.enable()
+        rig.until(future.done)
+        assert not future.result().success
+        assert "timed out" in future.result().message
+        assert rig.pi.policy_startup_error == future.result().message
+        assert rig.pi.gate.mode == Mode.HOLDING and not rig.received
+        rig.until(lambda: _job_stops(rig))
 
 
 @pytest.mark.ros
-def test_emergency_cancels_pending_enable():
+@pytest.mark.parametrize("operation", ["idle", "policy_stop", "emergency"])
+def test_operator_cancel_cannot_be_resurrected_by_late_readiness(operation):
     with enable_rig() as rig:
-        pi = rig.pi
-        assert pi.run(Trigger.Request(), Trigger.Response()).success
+        future = rig.enable()
         rig.until(lambda: len(_job_starts(rig)) == 1)
-        assert pi.emergency(Trigger.Request(), Trigger.Response()).success
-        rig.until(lambda: pi.gate.mode == Mode.EMERGENCY and not pi.runner.active)
+        response = getattr(rig.pi, operation)(Trigger.Request(), Trigger.Response())
+        assert response.success
+        rig.until(future.done)
+        assert not future.result().success
+        if operation == "emergency":
+            rig.until(lambda: not rig.pi.runner.active)
         rig.policy.update(present=True, ready=True, stream=True)
-        _spin_for(rig, 1.0)
-        assert pi.gate.mode == Mode.EMERGENCY and not rig.received
+        _spin_for(rig, 0.4)
+        assert not rig.received
+        assert rig.pi.gate.mode == (
+            Mode.EMERGENCY if operation == "emergency" else Mode.HOLDING
+        )
 
 
 @pytest.mark.ros
 def test_run_job_start_failure_fails_closed():
     with enable_rig() as rig:
-        pi = rig.pi
         rig.job_fail_start = True
-        assert pi.run(Trigger.Request(), Trigger.Response()).success
-        rig.until(
-            lambda: pi.gate.mode == Mode.HOLDING
-            and "policy enable failed" in pi.gate.reason
-        )
-        assert "Preflight failed: rig" in pi.gate.reason
-        assert "left running" not in pi.gate.reason
-        assert not rig.received
+        future = rig.enable()
+        rig.until(future.done)
+        assert not future.result().success
+        assert "Preflight failed: rig" in future.result().message
+        assert rig.pi.gate.mode == Mode.HOLDING and not rig.received

@@ -2,7 +2,6 @@ import logging
 from dataclasses import dataclass
 
 from gpiozero import DigitalOutputDevice
-
 from state_management import (
     create_generic_context,
     device,
@@ -24,8 +23,8 @@ class MuscleObj:
         valve (str): the name of the valve
     """
 
-    pressure: AnalogInputDevice = identifier(pressure_actions.ctx)
-    valve: DigitalOutputDevice = identifier(valve_actions.ctx)
+    pressure: AnalogInputDevice = identifier(pressure_actions.ctx)  # noqa: RUF009 - framework parser identifier
+    valve: DigitalOutputDevice = identifier(valve_actions.ctx)  # noqa: RUF009 - framework parser identifier
     pressure_threshold: int = 0.3
 
     def __getitem__(self, key):
@@ -64,9 +63,9 @@ def contract(muscle: MuscleObj) -> bool:
     Returns:
         True if the muscle was contracted, False otherwise
     """
-    logging.info("Contracting muscle %s", muscle)
+    logging.getLogger(__name__).info("Contracting muscle %s", muscle)
     if pressure_actions.lt(muscle.pressure, muscle.pressure_threshold):
-        logging.warning(
+        logging.getLogger(__name__).warning(
             f"{muscle.pressure}: Pressure check failed, cannot contract muscle"
         )
         return False
@@ -86,9 +85,9 @@ def relax(muscle: MuscleObj) -> bool:
     Returns:
         True if the muscle was relaxed, False otherwise
     """
-    logging.info("relaxing muscle %s", muscle)
+    logging.getLogger(__name__).info("relaxing muscle %s", muscle)
     if not valve_actions.get_valve_state(muscle.valve):
-        logging.warning(
+        logging.getLogger(__name__).warning(
             f"{muscle.valve}: Valve check failed, Muscle is already relaxed"
         )
         return False

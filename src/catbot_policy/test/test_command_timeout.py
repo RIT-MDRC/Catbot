@@ -44,6 +44,9 @@ def adapter(monkeypatch):
     monkeypatch.setattr(module.time, "monotonic", lambda: clock["now"])
     node = SimpleNamespace(
         last_tick=None,
+        last_step_started=float("-inf"),
+        startup_description=None,
+        startup_hold=False,
         pending=None,
         contract_ready=True,
         feedback={"joint_positions": []},
@@ -77,6 +80,7 @@ def step(policy_node, node, clock, now):
     clock["now"] = now
     node.received = now
     node.pending = None
+    node.last_step_started = now - node.dt - 1e-8
     policy_node.tick(node)
     assert node.worker.send.call_count == 1
     payload = node.worker.send.call_args.args[0]

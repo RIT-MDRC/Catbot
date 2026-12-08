@@ -7,6 +7,6 @@
 # If that is expected then put it here, otherwise, do not put anything here.
 import logging
 
-logging.info("Importing latch by default from component package.")
-from . import latch
-from . import actuator
+logging.getLogger(__name__).info("Importing latch by default from component package.")
+from . import actuator as actuator
+from . import latch as latch

@@ -1,5 +1,4 @@
 import logging
-from signal import pause
 from time import sleep
 
 from component.io_expander import io_expander_actions
@@ -13,11 +12,11 @@ configure_device("src/raspi/pinconfig.json")
 
 
 def print_activated():
-    logging.info("Limit switch activated")
+    logging.getLogger(__name__).info("Limit switch activated")
 
 
 def print_deactivated():
-    logging.info("Limit switch deactivated")
+    logging.getLogger(__name__).info("Limit switch deactivated")
 
 
 for n in range(1, 9):
@@ -30,4 +29,4 @@ for n in range(1, 9):
 
 while True:
     sleep(1)
-    logging.info("Main loop running")
+    logging.getLogger(__name__).info("Main loop running")

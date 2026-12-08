@@ -38,7 +38,7 @@ def test_log_retention(tmp_path, monkeypatch, source, prefix):
         assert len(logs) == 5
         assert not (log_dir / f"2025-03-01.14:43:50.{prefix}.demo.Info.log").exists()
         assert unrelated.exists()
-        logging.error("current run still writable")
+        logging.getLogger(__name__).error("current run still writable")
         assert any("current run still writable" in log.read_text() for log in logs)
     finally:
         for handler in logging.root.handlers:
