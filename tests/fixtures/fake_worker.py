@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stdlib-only adversarial worker; accepts uv-style arguments for launch tests."""
 
+import hashlib
 import json
 import os
 import signal
@@ -56,6 +57,34 @@ else:
             "device": "cpu",
         }
     )
+    if rollout and "--robot-description" in sys.argv:
+        # Match the real worker's stdlib profile contract without loading physics.
+        sys.path.insert(
+            0,
+            os.environ.get(
+                "CATBOT_DESCRIPTION_PACKAGE_ROOT",
+                str(Path(__file__).resolve().parents[2] / "src/catbot_description"),
+            ),
+        )
+        from catbot_description import load_profile, profile_hash, to_mapping
+
+        description = load_profile(
+            json.loads(sys.argv[sys.argv.index("--robot-description") + 1])
+        )
+        contract = ready["contract"]
+        contract["robot_profile_sha256"] = profile_hash(description)
+        contract["mapping"] = to_mapping(description)
+        for key in ("geometry", "model", "world"):
+            if key in description:
+                contract[key] = description[key]
+        if description.get("geometry") or description.get("model"):
+            contract["version"] = 2
+            contract["source_model_sha256"] = contract["model_sha256"]
+            contract["model_sha256"] = hashlib.sha256(
+                json.dumps(description, sort_keys=True).encode()
+            ).hexdigest()
+    elif not rollout and "--mapping-json" in sys.argv:
+        ready["mapping"] = json.loads(sys.argv[sys.argv.index("--mapping-json") + 1])
     print(json.dumps(ready), flush=True)
     for line in sys.stdin:
         request = json.loads(line)

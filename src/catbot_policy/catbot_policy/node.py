@@ -16,7 +16,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
-from catbot_description import resolve_profile, to_mapping
+from catbot_description import resolve_mapping, to_mapping
 from catbot_interfaces.msg import (
     ActuatorPositionCommand,
     PolicyAction,
@@ -27,7 +27,12 @@ from catbot_interfaces.msg import (
 )
 from catbot_policy.artifacts import available_models, resolve_downloaded
 from catbot_policy.configuration import POLICY_DEFAULTS, POLICY_PARAMETERS
-from catbot_policy.protocol import FEEDBACK_FIELDS, finite_values, validate_feedback
+from catbot_policy.protocol import (
+    FEEDBACK_FIELDS,
+    finite_values,
+    validate_feedback,
+    validate_provider_contract,
+)
 from catbot_policy.recording import SourceJournal
 from catbot_policy.worker_client import WorkerClient
 
@@ -112,14 +117,15 @@ class PolicyNode(Node):
         self.hardware_startup = self.supervised and not bool(param("simulation_mode"))
         self.startup_hold = self.hardware_startup
         self.startup_sequences = set()
-        self.startup_description = None
+        _, self.description = resolve_mapping(
+            mapping,
+            str(param("robot_profile")),
+            str(param("robot_calibration")),
+            str(param("robot_description")),
+        )
+        self.startup_description = self.description if self.hardware_startup else None
         self.startup_activation_rate = None
         if self.hardware_startup:
-            self.startup_description = resolve_profile(
-                str(param("robot_profile")),
-                str(param("robot_calibration")),
-                str(param("robot_description")),
-            )
             self.startup_activation_rate = float(
                 param("startup_activation_rate_degrees_per_second")
             )
@@ -155,8 +161,8 @@ class PolicyNode(Node):
             environment=str(param("policy_worker_environment")),
             sync=str(param("policy_worker_sync")),
             torch_compatibility=str(param("policy_torch_compatibility")),
-            mapping_json=json.dumps(to_mapping(self.startup_description))
-            if self.startup_description and not mapping
+            mapping_json=json.dumps(to_mapping(self.description))
+            if self.description and not mapping
             else "",
         )
         try:
@@ -258,18 +264,14 @@ class PolicyNode(Node):
         if not self.requires_contract:
             return
         value = json.loads(message.data)
-        if (
-            value.get("version") != 1
-            or value.get("model_sha256") != self.metadata["model_sha256"]
-            or value.get("policy_contract") != self.metadata["policy_contract"]
-            or value.get("settings") != self.metadata["settings"]
-            or value.get("mapping") != self.mapping
-        ):
+        try:
+            validate_provider_contract(
+                value, self.metadata, self.mapping, getattr(self, "description", None)
+            )
+        except ValueError:
             self.contract_ready = False
             self._publish_ready(False, "provider contract mismatch")
-            raise ValueError(
-                "Provider model, policy contract, settings or mapping mismatch"
-            )
+            raise
         self.contract_ready = True
         self._publish_ready(True, "ready")
 

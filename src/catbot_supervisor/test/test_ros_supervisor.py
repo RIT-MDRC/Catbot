@@ -45,7 +45,7 @@ FIXTURES = Path(__file__).resolve().parents[3] / "tests/fixtures"
 def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
     from mapping_fixture import profile_values
 
-    from catbot_description import load_profile
+    from catbot_description import load_profile, profile_hash
 
     fixture = json.loads((FIXTURES / "contract.json").read_text())
     profile = load_profile(profile_values(fixture["mapping"]))
@@ -227,6 +227,7 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
                             "version": 1,
                             **fixture["metadata"],
                             "mapping": fixture["mapping"],
+                            "robot_profile_sha256": profile_hash(profile),
                         }
                     )
                 )

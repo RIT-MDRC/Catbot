@@ -2,6 +2,8 @@
 
 import math
 
+from catbot_description import profile_hash
+
 VERSION = 1
 MAX_LINE_BYTES = 131072
 
@@ -72,3 +74,42 @@ def validate_feedback(values):
 
 
 OBSERVATION_DIMENSION = sum(size for _, size in OBSERVATION_FIELDS)
+
+
+def validate_provider_contract(value, metadata, mapping, description=None):
+    """Check checkpoint provenance and the effective robot configuration."""
+    error = "Provider model, policy contract, settings or mapping mismatch"
+    if not isinstance(value, dict):
+        raise ValueError(error)  # noqa: TRY004 - invalid provider contract
+    version = value.get("version")
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError(error)
+    configured = bool(
+        description and (description.get("geometry") or description.get("model"))
+    )
+    if version == 2:
+        effective_hash = value.get("model_sha256")
+        if (
+            not configured
+            or not isinstance(effective_hash, str)
+            or len(effective_hash) != 64
+            or any(c not in "0123456789abcdef" for c in effective_hash)
+        ):
+            raise ValueError(error)
+    if (
+        (version == 1 and configured)
+        or value.get("model_sha256" if version == 1 else "source_model_sha256")
+        != metadata["model_sha256"]
+        or value.get("policy_contract") != metadata["policy_contract"]
+        or value.get("settings") != metadata["settings"]
+        or value.get("mapping") != mapping
+    ):
+        raise ValueError(error)
+    if description and (
+        value.get("robot_profile_sha256") != profile_hash(description)
+        or any(
+            value.get(key) != description.get(key)
+            for key in ("geometry", "model", "world")
+        )
+    ):
+        raise ValueError(error)
