@@ -28,6 +28,25 @@ changes to one do not update the other.
   `external/catbot_sim_rollout` project. Do not assume it imports the sibling
   training working tree or requires its dependencies in the Pi environment.
 
+## Angle and actuation boundary (deliberate decision, 2026-12-08)
+
+- The policy and the simulation command real joint angles only. No
+  policy-side or simulation-side code converts joint angles to motor
+  angles, and motor-space quantities never cross the policy interface.
+- Exact transmission kinematics (for example the ballscrew linkage
+  geometry and its slope) lives at the actuation angle — the
+  transmission's output angle — in Foundation, next to the code that
+  consumes it. That is the only place the exact math exists; do not
+  reimplement it in the policy, the supervisor, or the description
+  projections.
+- Raw motor angle is a scalar unit conversion (gear ratio / screw
+  pitch) applied once, at the drive boundary. Specify and enforce
+  trajectory velocity/acceleration limits at the actuation level,
+  not in motor turns per second.
+- Policy-side startup/activation rate limiting is done in joint space
+  (per-joint degrees per second). Motor-speed safety is enforced at
+  the drive (trap-traj limits), never by policy-side motor math.
+
 ## Required verification
 
 Read `.github/workflows/policy.yml` and `tests/README.md` before changing code.
