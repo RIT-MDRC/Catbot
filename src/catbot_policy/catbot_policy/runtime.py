@@ -334,24 +334,26 @@ class PolicyRuntime:
         self.startup_hold = True
 
     def measured_startup(self):
+        from catbot_policy.startup import joint_pose_reason
+
         positions = self.feedback["joint_positions"]
-        lower, upper = self.center - self.half_range, self.center + self.half_range
-        for i, value in enumerate(positions.tolist()):
-            if value < lower[i].item() - 1e-6 or value > upper[i].item() + 1e-6:
-                raise ValueError(
-                    f"Startup angle outside policy range: {self.mapping.names[i]}"
-                )
         targets = (
             torch.rad2deg(positions) * self.mapping.signs + self.mapping.offsets
         ).tolist()
-        for name, value, lo, hi in zip(
-            self.mapping.names,
-            targets,
-            self.mapping.minimum.tolist(),
-            self.mapping.maximum.tolist(),
-        ):
-            if not lo - 1e-5 <= value <= hi + 1e-5:
-                raise ValueError(f"Startup angle outside actuator range: {name}")
+        lower = (self.center - self.half_range).tolist()
+        upper = (self.center + self.half_range).tolist()
+        minimum = self.mapping.minimum.tolist()
+        maximum = self.mapping.maximum.tolist()
+        for i, name in enumerate(self.mapping.names):
+            reason = joint_pose_reason(
+                name,
+                positions[i].item(),
+                targets[i],
+                (lower[i], upper[i]),
+                (minimum[i], maximum[i]),
+            )
+            if reason:
+                raise ValueError(reason)
         span = torch.where(
             self.half_range > 0, self.half_range, torch.ones_like(self.half_range)
         )
