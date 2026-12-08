@@ -296,3 +296,25 @@ def test_model_references_resolve_without_defaults(design):
     design["model"]["lower_length_m"] = {"ref": "foot_offset_m"}
     with pytest.raises(ValueError, match="cyclic"):
         load_profile(design)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"model_sign": True},
+        {"model_sign": 0},
+        {"model_offset_deg": float("inf")},
+        {"limits_deg": [0, 0]},
+        {"limits_deg": [float("nan"), 1]},
+        {"actuator_name": " "},
+        {"actuator_name": "axis_1"},
+    ],
+)
+def test_profile_and_legacy_mapping_reject_same_invalid_joint(design, change):
+    from catbot_description.profile import validate_mapping
+
+    design["joints"][ACTION_NAMES[0]].update(change)
+    with pytest.raises(ValueError):
+        load_profile(design)
+    with pytest.raises(ValueError):
+        validate_mapping(to_mapping(design))

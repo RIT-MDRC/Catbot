@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -104,3 +105,25 @@ class ConfigurationTests(unittest.TestCase):
             for data in (b"", b"catbot" * 400000):
                 path.write_bytes(data)
                 self.assertEqual(sha256_file(path), hashlib.sha256(data).hexdigest())
+
+
+def test_isolated_worker_can_import_mapping_validation():
+    import catbot_policy
+
+    runner = Path(catbot_policy.__file__).parent / "inference" / "run_worker.py"
+    spec = WorkerLaunchSpec.build(runner.parent, "uv", [])
+    code = (
+        "import runpy, sys; runpy.run_path(sys.argv[1]); "
+        "from catbot_policy.configuration import validate_mapping; "
+        "validate_mapping(__import__('json').loads(sys.argv[2]))"
+    )
+    import json
+
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", code, str(runner), json.dumps(mapping_values())],
+        env=spec.environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

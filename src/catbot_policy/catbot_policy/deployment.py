@@ -27,21 +27,11 @@ from catbot_policy.artifacts import (
 from catbot_policy.artifacts import (
     run_path as normalize_run_path,
 )
+from catbot_policy.configuration import SETTINGS
 from catbot_policy.files import sha256_file
 from catbot_policy.protocol import OBSERVATION_DIMENSION
 from catbot_policy.rollout_setup import find_rollout_repository, prepare_rollout
 from catbot_policy.runtime import PolicyRuntime, validate_action, validate_metadata
-
-SETTINGS = (
-    "action_smoothing",
-    "trot_speed",
-    "bound_speed",
-    "gait_transition_seconds",
-    "air_time_limit",
-    # Optional: runs saved before the startup blend have no such key; their
-    # bundles simply omit it and the runtime defaults it to 0 (off).
-    "startup_blend_steps",
-)
 
 
 def latest_checkpoint(files: dict) -> str | None:

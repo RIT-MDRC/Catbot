@@ -10,7 +10,7 @@ from pathlib import Path
 
 import torch
 
-from catbot_policy.configuration import validate_mapping
+from catbot_policy.configuration import REQUIRED_SETTINGS, validate_mapping
 from catbot_policy.files import sha256_file
 from catbot_policy.mapping import actuator_to_joint_radians, joint_to_actuator_degrees
 from catbot_policy.protocol import (
@@ -145,13 +145,7 @@ def _validate_metadata(
         raise ValueError("Locked channels do not match control ranges")
     dt = contract["control_timestep"]
     settings = metadata["settings"]
-    for name in (
-        "action_smoothing",
-        "trot_speed",
-        "bound_speed",
-        "gait_transition_seconds",
-        "air_time_limit",
-    ):
+    for name in REQUIRED_SETTINGS:
         value = settings[name]
         if (
             isinstance(value, bool)

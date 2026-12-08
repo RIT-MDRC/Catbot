@@ -2,8 +2,10 @@
 
 from pathlib import Path
 
+from catbot_description import profile
 from catbot_policy.artifacts import DEFAULT_ENTITY, DEFAULT_PROJECT, policy_directory
-from catbot_policy.protocol import finite_values
+
+validate_mapping = profile.validate_mapping
 
 POLICY_DEFAULTS = {
     "run_id": "",
@@ -40,21 +42,13 @@ def inference_python(device, requested="auto"):
     return requested
 
 
-def validate_mapping(data):
-    """Validate the common logical-degree mapping contract before use."""
-    names = data["actuator_names"]
-    if (
-        not isinstance(names, list)
-        or len(names) != 12
-        or any(not isinstance(name, str) or not name.strip() for name in names)
-        or len(set(names)) != 12
-    ):
-        raise ValueError("Mapping must contain 12 unique actuator names")
-    for key in ("signs", "offsets_degrees", "minimum_degrees", "maximum_degrees"):
-        finite_values(data[key], 12, key)
-    if any(value not in (-1, 1) for value in data["signs"]):
-        raise ValueError("Mapping signs must be +1 or -1")
-    if any(
-        lo >= hi for lo, hi in zip(data["minimum_degrees"], data["maximum_degrees"])
-    ):
-        raise ValueError("Mapping minimum must be below maximum")
+# Numeric settings required by every bundle; optional keys retain legacy defaults.
+REQUIRED_SETTINGS = (
+    "action_smoothing",
+    "trot_speed",
+    "bound_speed",
+    "gait_transition_seconds",
+    "air_time_limit",
+)
+OPTIONAL_SETTINGS = ("startup_blend_steps",)
+SETTINGS = REQUIRED_SETTINGS + OPTIONAL_SETTINGS

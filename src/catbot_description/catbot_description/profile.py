@@ -29,6 +29,40 @@ def _number(value, name, *, positive=False):
     return value
 
 
+def validate_actuator_names(names):
+    """Validate the ordered logical actuator roster shared by mapping consumers."""
+    if (
+        not isinstance(names, list)
+        or len(names) != len(ACTION_NAMES)
+        or any(not isinstance(name, str) or not name.strip() for name in names)
+        or len(set(names)) != len(ACTION_NAMES)
+    ):
+        raise ValueError("Mapping must contain 12 unique actuator names")
+
+
+def validate_joint_mapping(sign, offset, low, high):
+    """Validate one logical-degree mapping, independent of its file format."""
+    for value in (sign, offset, low, high):
+        _number(value, "Joint mapping")
+    if sign not in (-1, 1):
+        raise ValueError("Mapping signs must be +1 or -1")
+    if low >= high:
+        raise ValueError("Mapping minimum must be below maximum")
+
+
+def validate_mapping(data):
+    """Validate legacy and projected mappings using the profile's invariants."""
+    validate_actuator_names(data["actuator_names"])
+    columns = []
+    for key in ("signs", "offsets_degrees", "minimum_degrees", "maximum_degrees"):
+        values = data[key]
+        if not isinstance(values, (list, tuple)) or len(values) != len(ACTION_NAMES):
+            raise ValueError(f"{key} must contain 12 values")
+        columns.append(values)
+    for values in zip(*columns):
+        validate_joint_mapping(*values)
+
+
 def _keys(value, expected, name):
     if not isinstance(value, dict) or value.keys() != set(expected):
         raise ValueError(f"Invalid {name} fields; expected {sorted(expected)}")
@@ -159,7 +193,10 @@ def _load_profile(source=None, calibration=None):
             _validate_linkage(transmission["ballscrew_linkage"])
         else:
             _number(transmission["motor_turns_per_actuator_turn"], name, positive=True)
-    names, axes = set(), set()
+    validate_actuator_names(
+        [joint["actuator_name"] for joint in data["joints"].values()]
+    )
+    axes = set()
     for action, joint in data["joints"].items():
         _keys(
             joint,
@@ -174,19 +211,13 @@ def _load_profile(source=None, calibration=None):
             },
             action,
         )
-        name = joint["actuator_name"]
-        if not isinstance(name, str) or not name.strip() or name in names:
-            raise ValueError("Actuator names must be unique nonempty strings")
-        names.add(name)
-        if type(joint["model_sign"]) not in (int, float) or joint["model_sign"] not in (
-            -1,
-            1,
-        ):
-            raise ValueError("Model sign must be +1 or -1")
-        _number(joint["model_offset_deg"], "model_offset_deg")
-        low, high = _vector(joint["limits_deg"], 2, "limits_deg")
-        if low >= high:
-            raise ValueError("Joint lower limit must be below upper limit")
+        limits = joint["limits_deg"]
+        if not isinstance(limits, list) or len(limits) != 2:
+            raise ValueError("limits_deg must contain 2 numbers")
+        low, high = limits
+        validate_joint_mapping(
+            joint["model_sign"], joint["model_offset_deg"], low, high
+        )
         if joint["transmission"] not in data["transmissions"]:
             raise ValueError("Unknown transmission")
         transmission = data["transmissions"][joint["transmission"]]
