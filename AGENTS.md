@@ -9,6 +9,11 @@ training checkpoints and model/configuration consumed by `src/catbot_policy`.
 That submodule and a sibling `catbot` directory are separate working trees;
 changes to one do not update the other.
 
+- Every push to Dev (the versioned branch) requires a mirrored commit in
+  catbot-orin that bumps the `external/Catbot` gitlink to that newest Dev
+  commit, followed by CI and test verification in catbot-orin. Do not
+  leave the Orin pin behind a published Catbot change.
+
 ## Implementation boundaries
 
 - Keep ROS adapters on the Python ABI of the target ROS distribution (Humble CI
