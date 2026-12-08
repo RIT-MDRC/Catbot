@@ -81,6 +81,36 @@ def test_failed_publish_preserves_startup_motion_history(tmp_path):
     assert runtime.startup_limiter.active
 
 
+@pytest.mark.parametrize("failed_hold", [False, True])
+def test_activation_requires_a_successful_hold_and_can_recover(tmp_path, failed_hold):
+    runtime, _ = runtime_at_pose(tmp_path)
+    original = runtime.previous_action.clone()
+
+    def fail(*_):
+        raise RuntimeError("publication failed")
+
+    if failed_hold:
+        with pytest.raises(RuntimeError, match="publication failed"):
+            runtime.step(10, fail)
+    runtime.startup_hold = False
+    commands = []
+    with pytest.raises(ValueError, match="successfully published measured-pose hold"):
+        runtime.step(10.02, lambda *args: commands.append(args))
+    assert not commands
+    assert runtime.startup_targets is None
+    assert runtime.startup_published_at is None
+    assert runtime.startup_limiter.active
+    torch.testing.assert_close(runtime.previous_action, original)
+    assert runtime.gait_phase == runtime.gait_blend == 0
+
+    runtime.startup_hold = True
+    runtime.step(10.04, lambda names, targets: commands.append(targets))
+    held = commands[-1]
+    runtime.startup_hold = False
+    runtime.step(10.06, lambda names, targets: commands.append(targets))
+    assert max(abs(a - b) for a, b in zip(held, commands[-1])) <= 0.3 + 1e-6
+
+
 def test_startup_ends_when_it_catches_current_action(tmp_path):
     runtime, feedback = runtime_at_pose(tmp_path)
     runtime.step(10, lambda *_: None)

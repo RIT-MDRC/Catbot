@@ -8,6 +8,8 @@ transmission data.
 
 import math
 
+from catbot_policy.mapping import actuator_to_joint_radians
+
 
 class ActivationLimiter:
     """Bound per-step joint travel, in degrees, while activation is live."""
@@ -72,8 +74,8 @@ def startup_pose_reason(contract, mapping, positions):
         return "Startup measured actuator roster mismatch"
     for i, name in enumerate(names):
         value = positions[name]
-        model_angle = math.radians(
-            (value - mapping["offsets_degrees"][i]) * mapping["signs"][i]
+        model_angle = actuator_to_joint_radians(
+            value, mapping["signs"][i], mapping["offsets_degrees"][i]
         )
         reason = joint_pose_reason(
             name,

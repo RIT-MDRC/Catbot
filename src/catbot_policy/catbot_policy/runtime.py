@@ -12,6 +12,7 @@ import torch
 
 from catbot_policy.configuration import validate_mapping
 from catbot_policy.files import sha256_file
+from catbot_policy.mapping import actuator_to_joint_radians, joint_to_actuator_degrees
 from catbot_policy.protocol import (
     ACTION_NAMES,
     FEEDBACK_FIELDS,
@@ -69,7 +70,7 @@ class ActuatorMapping:
         )
 
     def convert(self, radians: torch.Tensor) -> list[float]:
-        degrees = torch.rad2deg(radians) * self.signs + self.offsets
+        degrees = joint_to_actuator_degrees(radians, self.signs, self.offsets)
         return degrees.clamp(self.minimum, self.maximum).tolist()
 
 
@@ -338,7 +339,9 @@ class PolicyRuntime:
 
         positions = self.feedback["joint_positions"]
         targets = (
-            torch.rad2deg(positions) * self.mapping.signs + self.mapping.offsets
+            joint_to_actuator_degrees(
+                positions, self.mapping.signs, self.mapping.offsets
+            )
         ).tolist()
         lower = (self.center - self.half_range).tolist()
         upper = (self.center + self.half_range).tolist()
@@ -367,6 +370,15 @@ class PolicyRuntime:
             or not 0 <= now - self.feedback_received <= self.feedback_timeout
         ):
             return False
+        if (
+            self.startup_limiter is not None
+            and self.startup_limiter.active
+            and not self.startup_hold
+            and self.startup_targets is None
+        ):
+            raise ValueError(
+                "Activation requires a successfully published measured-pose hold"
+            )
         if (
             self.startup_limiter is None
             and self.startup_blend_steps > 0
@@ -408,26 +420,15 @@ class PolicyRuntime:
             targets = self.mapping.convert(self.center + action * self.half_range)
         startup_clipped = False
         if self.startup_limiter is not None and self.startup_limiter.active:
-            if self.startup_targets is None:
-                # No published target to limit against yet (activation was
-                # prepared but the hold never engaged): establish the
-                # reference from this step instead of failing.
-                elapsed, previous = self.dt, targets
-            else:
-                elapsed = min(self.dt, max(0.0, now - self.startup_published_at))
-                previous = self.startup_targets
             targets, startup_clipped = self.startup_limiter.limit(
-                previous,
+                self.startup_targets,
                 targets,
-                elapsed,
+                min(self.dt, max(0.0, now - self.startup_published_at)),
             )
-            radians = (
-                (
-                    finite_tensor(targets, 12, "startup targets", device=self.device)
-                    - self.mapping.offsets
-                )
-                * self.mapping.signs
-                * (math.pi / 180)
+            radians = actuator_to_joint_radians(
+                finite_tensor(targets, 12, "startup targets", device=self.device),
+                self.mapping.signs,
+                self.mapping.offsets,
             )
             span = torch.where(
                 self.half_range > 0, self.half_range, torch.ones_like(self.half_range)
