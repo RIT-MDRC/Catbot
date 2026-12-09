@@ -23,8 +23,8 @@ new packages under `src/` are picked up automatically. Build/install/log output
 stays under `~/.local/share/catbot/ros` (or `$XDG_DATA_HOME/catbot/ros`).
 Use `catbot setup --reset` only when the environment itself must be recreated.
 Setup prints the selected source directory and installed overlay. It builds against
-Humble without inherited ROS overlays, clears its generated `ros/build/` tree on
-every run to prevent stale ament directory/symlink collisions, and
+Humble without inherited ROS overlays, clears its generated `ros/build/` and
+`ros/install/` trees on every run to prevent stale directory/symlink collisions, and
 uses the system Python for generated ROS bindings. A plain `colcon build` in the
 checkout writes to a different `install/` directory and does not refresh the
 CLI-managed overlay. After rebuilding, restart running ROS processes so they load

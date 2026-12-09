@@ -5,6 +5,8 @@ export function prepareRosBuild(root, runtime, rosSetup, environment) {
 	// Old ament output can contain a directory where a new build needs a symlink.
 	// CMake cache cleanup alone cannot repair that collision.
 	rmSync(path.join(runtime, 'build'), { recursive: true, force: true });
+	// Installed Python package links can also refer to stale generated output.
+	rmSync(path.join(runtime, 'install'), { recursive: true, force: true });
 	const env = { ...environment };
 	// Build against Humble, never an overlay inherited from the invoking shell.
 	for (const name of ['AMENT_PREFIX_PATH', 'CMAKE_PREFIX_PATH', 'COLCON_PREFIX_PATH', 'PYTHONPATH', 'LD_LIBRARY_PATH']) {

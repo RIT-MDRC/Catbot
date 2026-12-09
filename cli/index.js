@@ -110,7 +110,7 @@ function setup(args) {
 		const rosRuntime = path.join(runtimeDirectory(), 'ros');
 		console.log(`Building all Catbot ROS packages from ${root}`);
 		console.log(`ROS overlay: ${path.join(rosRuntime, 'install')}`);
-		console.log('Clearing previous generated ROS build artifacts');
+		console.log('Clearing previous generated ROS build and install artifacts');
 		const build = prepareRosBuild(root, rosRuntime, ROS_SETUP, uvEnvironment(root));
 		status = run(build.command, build.args, build.options);
 		pruneBuildLogs(path.join(rosRuntime, 'log'));

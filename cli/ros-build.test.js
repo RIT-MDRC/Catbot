@@ -25,11 +25,12 @@ test('ROS build sources only its underlay and refreshes the selected runtime ove
 	const runtime = path.join(directory, 'runtime');
 	const collision = path.join(runtime, 'build', 'catbot_interfaces', 'ament_cmake_python', 'catbot_interfaces', 'catbot_interfaces');
 	mkdirSync(collision, { recursive: true });
-	const installed = path.join(runtime, 'install', 'catbot_interfaces');
+	const installed = path.join(runtime, 'install', 'foundation', 'share', 'foundation');
 	mkdirSync(installed, { recursive: true });
+	writeFileSync(path.join(installed, 'package.xml'), 'stale installed package');
 	const build = prepareRosBuild(root, runtime, setup, inherited);
 	assert.equal(existsSync(path.join(runtime, 'build')), false);
-	assert.equal(existsSync(installed), true);
+	assert.equal(existsSync(installed), false);
 	const result = spawnSync(build.command, build.args, { ...build.options, encoding: 'utf8' });
 	assert.equal(result.status, 0, result.stderr);
 	const observed = JSON.parse(result.stdout);
