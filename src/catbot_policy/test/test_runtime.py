@@ -374,3 +374,49 @@ class StartupBlendTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HardwareActor(torch.nn.Module):
+    def forward(self, obs: torch.Tensor) -> torch.Tensor:
+        return obs[:, 90:102]
+
+
+def test_conditioned_actor_receives_hardware_after_unchanged_base_observations(
+    tmp_path,
+):
+    from catbot_policy.protocol import validate_feedback
+
+    bundle = make_bundle(tmp_path)
+    metadata = json.loads((bundle / "policy.json").read_text())
+    metadata["policy_contract"].update(
+        version=6,
+        observations=[
+            *metadata["policy_contract"]["observations"],
+            {"name": "hardware", "size": 34},
+        ],
+        observation_dimension=124,
+    )
+    torch.jit.script(HardwareActor()).save(str(bundle / "policy.pt"))
+    metadata["policy_sha256"] = hashlib.sha256(
+        (bundle / "policy.pt").read_bytes()
+    ).hexdigest()
+    (bundle / "policy.json").write_text(json.dumps(metadata))
+    runtime = PolicyRuntime(bundle, mapping=write_mapping(tmp_path))
+    feedback = feedback_values()
+    import pytest
+
+    with pytest.raises(ValueError, match="hardware"):
+        runtime.update_feedback(feedback, 0)
+    hardware = [i / 33 for i in range(34)]
+    feedback["hardware"] = hardware
+    runtime.update_feedback(validate_feedback(feedback), 0)
+    observations = runtime.observation()
+    assert observations.shape == (1, 124)
+    torch.testing.assert_close(observations[0, 90:], torch.tensor(hardware))
+    torch.testing.assert_close(
+        runtime.actor(observations)[0], torch.tensor(hardware[:12])
+    )
+    for bad in ([0.0] * 33, [1.1] * 34, [float("nan")] * 34, [True] * 34):
+        with pytest.raises(ValueError):
+            runtime.update_feedback({**feedback, "hardware": bad}, 1)
+        assert runtime.feedback is None

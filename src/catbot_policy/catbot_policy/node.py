@@ -209,6 +209,14 @@ class PolicyNode(Node):
         # counting and metrics; the first forwarded hold also releases startup.
         self.gate_pending = {}
         self.sequence = 0
+        self.provider_hardware = None
+        if (
+            self.metadata["policy_contract"]["version"] == 6
+            and not self.requires_contract
+        ):
+            raise ValueError(
+                "Hardware-conditioned policies require a provider contract"
+            )
         self.contract_ready = not self.requires_contract
         self.action_sequence = 0
         reliable = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE)
@@ -272,6 +280,7 @@ class PolicyNode(Node):
             self.contract_ready = False
             self._publish_ready(False, "provider contract mismatch")
             raise
+        self.provider_hardware = value.get("hardware")
         self.contract_ready = True
         self._publish_ready(True, "ready")
 
@@ -288,6 +297,8 @@ class PolicyNode(Node):
                     values[name] = [bool(value) for value in raw]
                 else:
                     values[name] = [float(value) for value in raw]
+            if self.metadata["policy_contract"]["version"] == 6:
+                values["hardware"] = self.provider_hardware
             self.feedback = validate_feedback(values)
             if getattr(self, "journal", None) is not None:
                 self.journal.submit(

@@ -29,7 +29,6 @@ from catbot_policy.artifacts import (
 )
 from catbot_policy.configuration import SETTINGS
 from catbot_policy.files import sha256_file
-from catbot_policy.protocol import OBSERVATION_DIMENSION
 from catbot_policy.rollout_setup import find_rollout_repository, prepare_rollout
 from catbot_policy.runtime import PolicyRuntime, validate_action, validate_metadata
 
@@ -132,9 +131,8 @@ def export_checkpoint(checkpoint: Path, output: Path) -> Path:
     from tensordict import TensorDict
 
     torch.set_num_threads(1)
-    observations = TensorDict(
-        {"actor": torch.zeros(1, OBSERVATION_DIMENSION)}, batch_size=[1]
-    )
+    dimension = metadata["policy_contract"]["observation_dimension"]
+    observations = TensorDict({"actor": torch.zeros(1, dimension)}, batch_size=[1])
     actor = MLPModel(observations, {"actor": ["actor"]}, "actor", 12, **actor_config)
     weights = torch.load(checkpoint, map_location="cpu", weights_only=True)
     actor.load_state_dict(weights["actor_state_dict"], strict=True)
@@ -150,8 +148,8 @@ def export_checkpoint(checkpoint: Path, output: Path) -> Path:
     generator = torch.Generator().manual_seed(0)
     with torch.inference_mode():
         for inputs in (
-            torch.zeros(1, OBSERVATION_DIMENSION),
-            torch.randn(1, OBSERVATION_DIMENSION, generator=generator) * 2 + 3,
+            torch.zeros(1, dimension),
+            torch.randn(1, dimension, generator=generator) * 2 + 3,
         ):
             expected = actor(TensorDict({"actor": inputs}, batch_size=[1]))
             actual = runtime.actor(inputs)

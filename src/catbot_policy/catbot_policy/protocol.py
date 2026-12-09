@@ -26,6 +26,28 @@ OBSERVATION_FIELDS = (
     ("motion_travel", 12),
     ("motion_progress", 1),
 )
+HARDWARE_DIMENSION = 34
+
+
+def observation_fields(contract):
+    """Only the two explicitly supported training layouts are deployable."""
+    version = contract["version"]
+    if type(version) is not int or version not in (3, 6):
+        raise ValueError(
+            "Incompatible policy observation/action contract: expected version 3 or 6"
+        )
+    return OBSERVATION_FIELDS + (
+        (("hardware", HARDWARE_DIMENSION),) if version == 6 else ()
+    )
+
+
+def hardware_values(values):
+    checked = finite_values(values, HARDWARE_DIMENSION, "hardware")
+    if any(not 0 <= value <= 1 for value in checked):
+        raise ValueError("Hardware observations must be normalized to [0, 1]")
+    return checked
+
+
 ACTION_NAMES = [
     f"{leg}_{joint}"
     for leg in ("fl", "fr", "rl", "rr")
@@ -70,6 +92,8 @@ def validate_feedback(values):
             allow_bool=name in ("previous_contact", "has_stance"),
         )
         result[name] = checked[0] if name == "motion_progress" else checked
+    if "hardware" in values:
+        result["hardware"] = hardware_values(values["hardware"])
     return result
 
 
@@ -84,6 +108,8 @@ def validate_provider_contract(value, metadata, mapping, description=None):
     version = value.get("version")
     if type(version) is not int or version not in (1, 2):
         raise ValueError(error)
+    if metadata["policy_contract"].get("version") == 6:
+        hardware_values(value.get("hardware"))
     configured = bool(
         description and (description.get("geometry") or description.get("model"))
     )
