@@ -25,5 +25,6 @@ uint8[] missing_controller_heartbeat_axes
 # Complete Pi hardware readiness, independent of policy process state.
 bool hardware_ready
 string hardware_readiness_reason
+# Compatibility field; rejected enables are returned/logged, never readiness latches.
 string policy_startup_error
 catbot_interfaces/ActuatorKinematicState[] actuator_positions

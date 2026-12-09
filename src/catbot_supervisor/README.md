@@ -709,9 +709,14 @@ in the selected robot description, including the nonlinear knee transmission.
 The limit ends when all targets catch the current Policy action. Ordinary action
 history and gate freshness/session/sequence checks continue to apply.
 
-A failed enable leaves forwarding closed and latches the specific reason in Pi's
-`policy_startup_error` and Orin's policy status (`startup_error` and heartbeat
-`load_error`). Run the existing `clear_errors` script to stop the worker, perform
-hardware error clearing/arming, and clear the policy startup latch. Clearing does
-not enable motion; the operator must make a separate start request. Both machines
-must rebuild the coordinated message changes before using this flow.
+A failed enable leaves forwarding closed and returns/logs the specific failure.
+Every explicit retry checks current fresh Pi status and the measured startup pose;
+an earlier rejection never substitutes for current machine state. Orin keeps only
+the latest received Pi message and rejects missing or stale messages. Hardware
+readiness and positions are derived from that message when needed.
+
+Orin's `policy.last_start_failure` is timestamped history, not an enable gate.
+Heartbeat `load_error` describes only a present Policy worker; an old rejection is
+not republished there after the worker has stopped. The legacy Pi status field
+`policy_startup_error` remains empty for compatibility. Real emergency/recovery
+gates remain authoritative, and recovery never automatically enables motion.

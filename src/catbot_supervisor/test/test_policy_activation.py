@@ -1,4 +1,4 @@
-"""Service ordering and failure latching with ROS boundaries doubled."""
+"""Explicit retries recheck fresh source state; failures never substitute for it."""
 
 import ast
 import asyncio
@@ -53,7 +53,7 @@ def adapters(monkeypatch):
 def pi_for_enable(module):
     node = object.__new__(module.RpiSupervisor)
     node.policy_enable = None
-    node.policy_startup_error = ""
+    node.get_logger = Mock(return_value=Mock())
     node.manual = SimpleNamespace(active=lambda: False)
     node.runner = SimpleNamespace(active=False)
     node.gate = SimpleNamespace(
@@ -66,19 +66,29 @@ def pi_for_enable(module):
     return node
 
 
-def test_enable_rejects_immediately_latches_reason_and_does_not_start_worker(adapters):
+def test_enable_rechecks_recovered_hardware_on_explicit_retry(adapters):
     module, _ = adapters
-    node = pi_for_enable(module)
-    node.local_reason = lambda: "axis_left not armed"
-    result = asyncio.run(node.run(None, SimpleNamespace()))
-    assert not result.success and result.message == "axis_left not armed"
-    assert node.policy_startup_error == result.message
-    node.jobs.call_async.assert_not_called()
-    node.local_reason = lambda: ""
-    result = asyncio.run(node.run(None, SimpleNamespace()))
-    assert not result.success and "clear_errors" in result.message
-    assert node.policy_startup_error == "axis_left not armed"
-    node.jobs.call_async.assert_not_called()
+
+    async def exercise():
+        node = pi_for_enable(module)
+        node.local_reason = lambda: "axis_left not armed"
+        result = await node.run(None, SimpleNamespace())
+        assert not result.success and result.message == "axis_left not armed"
+        node.jobs.call_async.assert_not_called()
+        node.get_logger().error.assert_called_once_with(
+            "Policy enable rejected: axis_left not armed"
+        )
+        node.local_reason = lambda: ""
+        job = asyncio.Future()
+        node.jobs.call_async.return_value = job
+        retry = asyncio.create_task(node.run(None, SimpleNamespace()))
+        await asyncio.sleep(0)
+        node.jobs.call_async.assert_called_once()
+        assert not retry.done()
+        node.finish_policy_enable(True, "running from current measured pose")
+        assert (await retry).success
+
+    asyncio.run(exercise())
 
 
 def test_enable_restarts_even_an_existing_policy_and_waits_for_activation(adapters):
@@ -130,7 +140,9 @@ def test_failed_enable_closes_forwarding_and_preserves_specific_reason(
         result = await task
         assert not result.success
         assert node.gate.mode == module.Mode.HOLDING
-        assert node.policy_startup_error == result.message
+        node.get_logger().error.assert_called_once_with(
+            "Policy enable failed: " + result.message
+        )
         assert {
             "service": "outside policy range",
             "timeout": "timed out",
@@ -141,24 +153,88 @@ def test_failed_enable_closes_forwarding_and_preserves_specific_reason(
     asyncio.run(exercise())
 
 
-def test_orin_uses_complete_readiness_and_only_explicit_clear_releases_latch(adapters):
+def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
+    adapters, monkeypatch, tmp_path
+):
+    import json
+
+    import catbot_policy.startup
+
     _, module = adapters
     node = object.__new__(module.OrinSupervisor)
     node.simulation_mode = False
-    node.policy_startup_error = node.pi_startup_error = ""
-    node.pi_hardware_at = module.time.monotonic()
+    node.pi_status_sample = None
+    node.last_start_failure = None
     node.lease_timeout = 0.5
-    node.pi_hardware_reason = "knee not armed"
-    with pytest.raises(ValueError, match="knee not armed"):
-        node.require_policy_start()
-    node.pi_hardware_reason = ""
-    assert "clear_errors" in node.policy_start_reason()
-    node.jobs = SimpleNamespace(errors={"policy": "old"})
-    result = node.job(
-        SimpleNamespace(name="policy", operation="clear_errors"), SimpleNamespace()
+    node.jobs = SimpleNamespace(validate_name=Mock())
+    node.offline = SimpleNamespace(jobs=SimpleNamespace(commands={}))
+    status = SimpleNamespace(
+        hardware_ready=False,
+        hardware_readiness_reason="knee not armed",
+        actuator_positions=[],
+        mode="holding",
+        reason="holding",
+        script="",
     )
-    assert result.success and not node.policy_startup_error
-    assert not node.jobs.errors
+    node.pi_status(status)
+    rejected = node.job(
+        SimpleNamespace(name="policy", operation="start"), SimpleNamespace()
+    )
+    assert not rejected.success and rejected.message == "knee not armed"
+    assert node.last_start_failure["message"] == "knee not armed"
+    assert node.last_start_failure["time_unix_seconds"] > 0
+    assert node.pi_hardware_reason == "knee not armed"
+    # A new authoritative message releases readiness, without clearing history.
+    node.pi_status(SimpleNamespace(**{**vars(status), "hardware_ready": True}))
+    (tmp_path / "policy.json").write_text(json.dumps({"policy_contract": {}}))
+    mapping = tmp_path / "mapping.json"
+    mapping.write_text("{}")
+    node.policy_parameters = {
+        "policy_bundle": str(tmp_path),
+        "mapping_file": str(mapping),
+        "robot_profile": "",
+        "robot_calibration": "",
+        "robot_description": "",
+        "run_id": "",
+        "checkpoint": "",
+    }
+    pose_check = Mock(return_value="")
+    monkeypatch.setattr(catbot_policy.startup, "startup_pose_reason", pose_check)
+    node.require_policy_start()
+    pose_check.assert_called_once_with({}, {}, {})
+    assert not node.pi_hardware_reason
+    assert node.last_start_failure["message"] == "knee not armed"
+    assert not status.hardware_ready
+
+
+def test_orin_rejects_missing_stale_and_future_status_without_reusing_positions(
+    adapters, monkeypatch
+):
+    _, module = adapters
+    now = [100.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+    node = object.__new__(module.OrinSupervisor)
+    node.simulation_mode = False
+    node.pi_status_sample = None
+    node.lease_timeout = 0.5
+    assert node.policy_start_reason() == "Pi hardware readiness stale"
+    node.pi_status(
+        SimpleNamespace(
+            hardware_ready=True,
+            hardware_readiness_reason="",
+            mode="holding",
+            reason="holding locally",
+            script="",
+            actuator_positions=[
+                SimpleNamespace(actuator_name="knee", position_degrees=12.0, valid=True)
+            ],
+        )
+    )
+    assert node.pi_mode == "holding" and node.pi_positions == {"knee": 12.0}
+    for instant in (100.6, 99.0):
+        now[0] = instant
+        assert node.policy_start_reason() == "Pi hardware readiness stale"
+        assert node.pi_mode == "unknown" and node.pi_positions == {}
 
 
 def test_start_service_transport_failure_leaves_a_clearable_closed_gate(adapters):

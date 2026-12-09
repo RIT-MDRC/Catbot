@@ -148,14 +148,8 @@ class OrinSupervisor(Node):
                 for name, argv in offline_commands.items()
             }
         )
-        self.policy_startup_error = ""
-        self.pi_hardware_at = None
-        self.pi_hardware_reason = "Pi hardware readiness unavailable"
-        self.pi_positions = {}
-        self.pi_startup_error = ""
-        self.pi_idle_at = None
-        self.pi_status_at = None
-        self.pi_mode = self.pi_reason = self.pi_script = ""
+        self.last_start_failure = None
+        self.pi_status_sample = None
         # Latched for the node's lifetime: a scheduled action takes this
         # node (restart) or the whole machine (reboot) down, so a second
         # request can never be legitimate.
@@ -270,7 +264,17 @@ class OrinSupervisor(Node):
         self.ground.receive(message.data, time.monotonic())
 
     def pi_status_snapshot(self):
-        return pi_link_status(self.probe_at, time.monotonic(), self.lease_timeout)
+        result = pi_link_status(self.probe_at, time.monotonic(), self.lease_timeout)
+        message = self.current_pi_status()
+        result.update(
+            status_available=message is not None,
+            mode="unknown" if message is None else message.mode,
+            mode_reason="Pi status unavailable or stale"
+            if message is None
+            else message.reason,
+            script="" if message is None else message.script,
+        )
+        return result
 
     def preflight_reason(self):
         pi = self.pi_status_snapshot()
@@ -288,17 +292,11 @@ class OrinSupervisor(Node):
     def policy_start_reason(self):
         if self.simulation_mode:
             return ""
-        if self.policy_startup_error or self.pi_startup_error:
-            return (
-                self.policy_startup_error or self.pi_startup_error
-            ) + "; run clear_errors first"
-        if (
-            self.pi_hardware_at is None
-            or time.monotonic() - self.pi_hardware_at > self.lease_timeout
-        ):
+        message = self.current_pi_status()
+        if message is None:
             return "Pi hardware readiness stale"
-        if self.pi_hardware_reason:
-            return self.pi_hardware_reason
+        if not message.hardware_ready:
+            return message.hardware_readiness_reason or "Pi hardware not ready"
         try:
             from catbot_policy.artifacts import resolve_downloaded
             from catbot_policy.startup import startup_pose_reason
@@ -328,7 +326,13 @@ class OrinSupervisor(Node):
                 parameters["robot_description"],
             )
             return startup_pose_reason(
-                metadata["policy_contract"], mapping, self.pi_positions
+                metadata["policy_contract"],
+                mapping,
+                {
+                    p.actuator_name: p.position_degrees
+                    for p in message.actuator_positions
+                    if p.valid
+                },
             )
         except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
             return "Cannot validate policy startup pose: " + str(error)
@@ -336,8 +340,6 @@ class OrinSupervisor(Node):
     def require_policy_start(self):
         reason = self.policy_start_reason()
         if reason:
-            if not self.policy_startup_error:
-                self.policy_startup_error = reason
             raise ValueError(reason)
 
     def before_start(self, name):
@@ -401,25 +403,59 @@ class OrinSupervisor(Node):
         )
 
     def pi_status(self, message):
-        self.pi_hardware_at = time.monotonic()
-        self.pi_hardware_reason = (
+        self.pi_status_sample = (message, time.monotonic())
+
+    def current_pi_status(self):
+        sample = self.pi_status_sample
+        if (
+            sample is None
+            or not 0 <= time.monotonic() - sample[1] <= self.lease_timeout
+        ):
+            return None
+        return sample[0]
+
+    @property
+    def pi_status_at(self):
+        return None if self.pi_status_sample is None else self.pi_status_sample[1]
+
+    @property
+    def pi_hardware_reason(self):
+        message = self.current_pi_status()
+        if message is None:
+            return "Pi hardware readiness stale"
+        return (
             ""
             if message.hardware_ready
             else message.hardware_readiness_reason or "Pi hardware not ready"
         )
-        self.pi_startup_error = message.policy_startup_error
-        self.pi_positions = {
-            p.actuator_name: p.position_degrees
-            for p in message.actuator_positions
-            if p.valid
-        }
-        self.pi_status_at = time.monotonic()
-        self.pi_mode = message.mode
-        self.pi_reason = message.reason
-        self.pi_script = message.script
-        self.pi_idle_at = (
-            time.monotonic() if message.mode == "idle" and not message.script else None
+
+    @property
+    def pi_positions(self):
+        message = self.current_pi_status()
+        return (
+            {}
+            if message is None
+            else {
+                p.actuator_name: p.position_degrees
+                for p in message.actuator_positions
+                if p.valid
+            }
         )
+
+    @property
+    def pi_mode(self):
+        message = self.current_pi_status()
+        return "unknown" if message is None else message.mode
+
+    @property
+    def pi_reason(self):
+        message = self.current_pi_status()
+        return "Pi status unavailable or stale" if message is None else message.reason
+
+    @property
+    def pi_script(self):
+        message = self.current_pi_status()
+        return "" if message is None else message.script
 
     def system_action(self, action, response):
         if self.system_action_pending:
@@ -428,13 +464,13 @@ class OrinSupervisor(Node):
                 f"System action {self.system_action_pending} already scheduled"
             )
             return response
-        age = (
-            None if self.pi_status_at is None else time.monotonic() - self.pi_status_at
-        )
+        sample = self.pi_status_sample
+        message = None if sample is None else sample[0]
+        age = None if sample is None else time.monotonic() - sample[1]
         refusal = system_action_refusal(
-            self.pi_mode,
-            self.pi_reason,
-            self.pi_script,
+            "" if message is None else message.mode,
+            "" if message is None else message.reason,
+            "" if message is None else message.script,
             age,
             self.lease_timeout,
         )
@@ -490,11 +526,6 @@ class OrinSupervisor(Node):
         self.load_error = (
             "" if self.policy_ready else message.detail or "policy bundle not verified"
         )
-        if not self.policy_ready and self.load_error not in (
-            "loading",
-            "waiting for provider contract",
-        ):
-            self.policy_startup_error = self.load_error
 
     def current_policy_lifecycle(self, now):
         """The single lifecycle derivation behind heartbeat and get_status."""
@@ -519,12 +550,10 @@ class OrinSupervisor(Node):
         try:
             operation = request.operation or ("start" if request.start else "stop")
             if request.name == "policy" and operation == "clear_errors":
-                self.policy_startup_error = ""
-                self.pi_startup_error = ""
                 self.jobs.errors.pop("policy", None)
                 response.success, response.message = (
                     True,
-                    "Policy startup error cleared; explicit start required",
+                    "Policy job error cleared; explicit start required",
                 )
                 return response
             if operation not in ("start", "stop", "restart"):
@@ -600,12 +629,11 @@ class OrinSupervisor(Node):
                 "accepted; query get_status for completion",
             )
         except (ValueError, OSError) as error:
-            if (
-                request.name == "policy"
-                and operation in ("start", "restart")
-                and not self.policy_startup_error
-            ):
-                self.policy_startup_error = str(error)
+            if request.name == "policy" and operation in ("start", "restart"):
+                self.last_start_failure = {
+                    "message": str(error),
+                    "time_unix_seconds": time.time(),
+                }
             response.success, response.message = False, str(error)
         return response
 
@@ -629,8 +657,9 @@ class OrinSupervisor(Node):
                     "ready": self.policy_ready and self.jobs.running("policy"),
                     "verified": self.policy_verified,
                     "bundle_id": self.bundle_id,
-                    "load_error": self.load_error,
-                    "startup_error": self.policy_startup_error or self.pi_startup_error,
+                    "load_error": self.load_error if lifecycle["present"] else "",
+                    "startup_error": "",
+                    "last_start_failure": self.last_start_failure,
                     "hardware_readiness_reason": self.pi_hardware_reason,
                 },
                 "preflight": {
@@ -745,11 +774,13 @@ class OrinSupervisor(Node):
                 self.recording.close()
                 self.recording = None
         self.jobs.tick(now)
+        pi = self.current_pi_status()
         self.offline.tick(
             now,
             idle=not lease_lost
-            and self.pi_idle_at is not None
-            and 0 <= now - self.pi_idle_at <= self.lease_timeout
+            and pi is not None
+            and pi.mode == "idle"
+            and not pi.script
             and "policy" not in self.jobs.children
             and "policy" not in self.jobs.pending,
         )
@@ -796,9 +827,7 @@ class OrinSupervisor(Node):
                 policy_ready=self.policy_ready,
                 policy_verified=self.policy_verified,
                 bundle_id=self.bundle_id,
-                load_error=self.policy_startup_error
-                or self.pi_startup_error
-                or self.load_error,
+                load_error=self.load_error if lifecycle["present"] else "",
                 preflight_passed=not bool(preflight),
                 preflight_reason=preflight,
                 policy_present=lifecycle["present"],

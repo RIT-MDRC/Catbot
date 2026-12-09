@@ -172,7 +172,6 @@ class RpiSupervisor(Node):
         self.orin_policy_verified = False
         self.orin_load_error = ""
         self.orin_bundle_id = ""
-        self.policy_startup_error = ""
         self.policy_enable = None
         self.remote_stop_at = float("-inf")
         self.emergency_attempt = float("-inf")
@@ -1080,8 +1079,6 @@ class RpiSupervisor(Node):
                 self.runner.start(self.emergency_steps())
         elif not self.runner.active and self.script_name:
             name, self.script_name = self.script_name, ""
-            if name == "clear_errors":
-                self.policy_startup_error = ""
             if name == "boot":
                 self.gate.mode = Mode.IDLE
             elif name == "shutdown":
@@ -1184,7 +1181,7 @@ class RpiSupervisor(Node):
                 actuator_positions=list(self.positions.values()),
                 hardware_ready=not bool(hardware_reason),
                 hardware_readiness_reason=hardware_reason,
-                policy_startup_error=self.policy_startup_error,
+                policy_startup_error="",
                 operator_prompt=SupervisorOperatorPrompt(
                     id=status_string("" if prompt is None else prompt.get("id", "")),
                     text=status_string(
@@ -1228,11 +1225,6 @@ class RpiSupervisor(Node):
         try:
             if self.policy_enable is not None:
                 raise ValueError("Policy enable is in progress")
-            if (
-                request.name in ("startup", "restart_policy")
-                and self.policy_startup_error
-            ):
-                raise ValueError(self.policy_startup_error + "; run clear_errors first")
             if self.manual.active() and request.name != "shutdown":
                 raise ValueError("Manual movement active; wait until settled")
             if request.name not in self.scripts or request.name == "emergency":
@@ -1287,10 +1279,12 @@ class RpiSupervisor(Node):
     def finish_policy_enable(self, success, reason):
         pending, self.policy_enable = self.policy_enable, None
         if not success:
-            self.policy_startup_error = reason
+            self.get_logger().error("Policy enable failed: " + reason)
             if self.gate.mode not in (Mode.EMERGENCY, Mode.SHUTDOWN):
                 self.gate.mode = Mode.HOLDING
-                self.gate.reason = reason
+                self.gate.reason = (
+                    "policy enable failed; forwarding closed, holding locally"
+                )
         if pending is not None:
             pending["result"] = (success, reason)
             pending["done"].set_result(None)
@@ -1336,12 +1330,6 @@ class RpiSupervisor(Node):
                 "Policy enable is already in progress",
             )
             return response
-        if self.policy_startup_error:
-            response.success, response.message = (
-                False,
-                self.policy_startup_error + "; run clear_errors first",
-            )
-            return response
         preparing = False
         try:
             if self.manual.active() or self.runner.active:
@@ -1374,9 +1362,12 @@ class RpiSupervisor(Node):
             await pending["done"]
             response.success, response.message = pending["result"]
         except (ValueError, RuntimeError, OSError) as error:
-            self.policy_startup_error = str(error)
+            self.get_logger().error("Policy enable rejected: " + str(error))
             if preparing and self.policy_enable is None:
-                self.gate.mode, self.gate.reason = Mode.HOLDING, str(error)
+                self.gate.mode = Mode.HOLDING
+                self.gate.reason = (
+                    "policy enable failed; forwarding closed, holding locally"
+                )
             response.success, response.message = False, str(error)
         return response
 

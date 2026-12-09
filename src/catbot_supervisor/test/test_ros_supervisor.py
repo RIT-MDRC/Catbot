@@ -102,6 +102,10 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
         orin.resources.sample = lambda: dict(resources)
         orin.resource_sample = dict(resources)
         body = Node("supervisor_test_body", use_global_arguments=False)
+        heartbeats = []
+        body.create_subscription(
+            OrinHeartbeat, "/orin/supervisor/heartbeat", heartbeats.append, 10
+        )
         ground_pub = body.create_publisher(
             String,
             "/camera/ground/status",
@@ -339,7 +343,7 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
         call(Trigger, "/rpi/supervisor/policy_stop", Trigger.Request())
         until(lambda: "policy" not in orin.jobs.children and not pi.gate.orin_degraded)
         assert pi.gate.mode == Mode.HOLDING and all(s == 8 for s in states.values())
-        # Rejected starts expose a persistent reason and require operator clear.
+        # Rejected starts do not automatically retry; the next operator start rechecks.
         previous_angle = positions["flf"]
         positions["flf"] = 100.0
         until(lambda: orin.pi_positions.get("flf") == 100.0)
@@ -348,22 +352,12 @@ def test_managed_orin_policy_pi_gate_scripts_and_stale_emergency(tmp_path):
         )
         assert "outside policy range" in rejected.message and "flf" in rejected.message
         assert pi.gate.mode == Mode.HOLDING and not orin.jobs.running("policy")
+        assert orin.last_start_failure["message"] == rejected.message
+        heartbeats.clear()
+        until(lambda: bool(heartbeats))
+        assert not heartbeats[-1].policy_present and not heartbeats[-1].load_error
         positions["flf"] = previous_angle
         until(lambda: orin.pi_positions.get("flf") == previous_angle)
-        rejected = call(
-            Trigger, "/rpi/supervisor/run", Trigger.Request(), expected_success=False
-        )
-        assert "clear_errors" in rejected.message
-        call(
-            RunScript, "/rpi/supervisor/script", RunScript.Request(name="clear_errors")
-        )
-        until(
-            lambda: (
-                not pi.runner.active
-                and not pi.policy_startup_error
-                and not orin.policy_startup_error
-            )
-        )
         assert pi.gate.mode == Mode.HOLDING and not orin.jobs.running("policy")
         # A stopped worker is started automatically by hardware-motion enable.
         previous_session = orin.session
@@ -1126,7 +1120,6 @@ def test_manual_supervisor_rejects_policy_faults_and_reordered_commands(monkeypa
     import asyncio
 
     node.policy_enable = None
-    node.policy_startup_error = ""
     assert not asyncio.run(RpiSupervisor.run(node, None, Trigger.Response())).success
     valid = SimpleNamespace(name="manual_drag_timeout", value=0.8)
     invalid = SimpleNamespace(name="manual_drag_timeout", value=-1.0)
@@ -1637,13 +1630,13 @@ def test_run_restarts_an_existing_starting_episode():
 
 
 @pytest.mark.ros
-def test_run_readiness_timeout_fails_closed_and_latches_reason():
+def test_run_readiness_timeout_fails_closed_without_a_readiness_latch():
     with enable_rig(["-p", "policy_startup_timeout_seconds:=2.0"]) as rig:
         future = rig.enable()
         rig.until(future.done)
         assert not future.result().success
         assert "timed out" in future.result().message
-        assert rig.pi.policy_startup_error == future.result().message
+        assert rig.pi.policy_enable is None
         assert rig.pi.gate.mode == Mode.HOLDING and not rig.received
         rig.until(lambda: _job_stops(rig))
 

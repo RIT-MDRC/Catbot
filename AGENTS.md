@@ -16,6 +16,12 @@ changes to one do not update the other.
 
 ## Implementation boundaries
 
+- Pi is the authority for hardware state. Derive readiness from fresh source
+  status at each explicit start/enable; never latch a rejected readiness check
+  or reuse a historical failure as current machine state. Reject stale or missing
+  source status. Keep timestamped failure history separate from live status and
+  preserve actual emergency/recovery gates; do not automatically retry motion.
+
 - Keep ROS adapters on the Python ABI of the target ROS distribution (Humble CI
   uses Python 3.10). Root dependencies use their own Python 3.10 uv project;
   policy tests and CPU inference have separate Python 3.14 projects. Jetson CUDA
