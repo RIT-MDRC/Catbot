@@ -1078,7 +1078,9 @@ def test_manual_supervisor_rejects_policy_faults_and_reordered_commands(monkeypa
     )
     moves = Mock()
     moves.get_subscription_count.return_value = 1
+    logger = Mock()
     node = SimpleNamespace(
+        get_logger=lambda: logger,
         settings=OperationalSettings(),
         axis_ids=tuple(range(12)),
         controller_boards={axis: axis & ~1 for axis in range(12)},
@@ -1120,7 +1122,9 @@ def test_manual_supervisor_rejects_policy_faults_and_reordered_commands(monkeypa
     import asyncio
 
     node.policy_enable = None
-    assert not asyncio.run(RpiSupervisor.run(node, None, Trigger.Response())).success
+    result = asyncio.run(RpiSupervisor.run(node, None, Trigger.Response()))
+    assert not result.success
+    logger.error.assert_called_once_with("Policy enable rejected: " + result.message)
     valid = SimpleNamespace(name="manual_drag_timeout", value=0.8)
     invalid = SimpleNamespace(name="manual_drag_timeout", value=-1.0)
     assert RpiSupervisor.validate_manual_parameters(node, [valid]).successful
