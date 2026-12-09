@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
+import { prepareRosBuild } from './ros-build.js';
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FOUNDATION_ROOT = path.join('src', 'foundation', 'foundation');
@@ -106,28 +107,12 @@ function setup(args) {
 		env: uvEnvironment(root),
 	});
 	if (status === 0 && isRosPi) {
-		console.log('Building all Catbot ROS packages');
 		const rosRuntime = path.join(runtimeDirectory(), 'ros');
-		status = run(
-			'/bin/bash',
-			[
-				'-c',
-				'source "$1" && shift && exec "$@"',
-				'catbot',
-				ROS_SETUP,
-				'colcon',
-				'--log-base',
-				path.join(rosRuntime, 'log'),
-				'build',
-				'--base-paths',
-				path.join(root, 'src'),
-				'--build-base',
-				path.join(rosRuntime, 'build'),
-				'--install-base',
-				path.join(rosRuntime, 'install'),
-			],
-			{ env: uvEnvironment(root) },
-		);
+		console.log(`Building all Catbot ROS packages from ${root}`);
+		console.log(`ROS overlay: ${path.join(rosRuntime, 'install')}`);
+		console.log('Clearing previous generated ROS build artifacts');
+		const build = prepareRosBuild(root, rosRuntime, ROS_SETUP, uvEnvironment(root));
+		status = run(build.command, build.args, build.options);
 		pruneBuildLogs(path.join(rosRuntime, 'log'));
 	}
 	if (status === 0) {

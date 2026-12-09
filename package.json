@@ -29,6 +29,7 @@
 	"homepage": "https://github.com/RIT-MDRC/Catbot#readme",
 	"files": [
 		"cli/index.js",
+		"cli/ros-build.js",
 		"cli/README.md",
 		"src/**/*.py",
 		"src/**/*.json",
