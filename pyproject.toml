@@ -46,10 +46,12 @@ baseline = "ty-baseline.json"
 extra-paths = ["./typings"]
 # ROS packages have their own source roots; Foundation also runs scripts directly.
 root = [
+    "./src/catbot_description",
     "./src/foundation",
     "./src/foundation/foundation",
     "./src/foundation/foundation/samples",
     "./src/catbot_policy",
+    "./src/catbot_policy/test",
     "./src/catbot_supervisor",
     "./src/ui",
     "./src",

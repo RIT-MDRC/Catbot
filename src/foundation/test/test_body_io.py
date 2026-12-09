@@ -815,3 +815,71 @@ def test_reboot_uses_configured_sparse_axis_board_group(body_io, monkeypatch):
     assert response.success
     assert response.sent_boards == [7]
     send.assert_called_once_with("a")
+
+
+@pytest.fixture
+def wired_profile():
+    from mapping_fixture import profile_values
+
+    from catbot_description import load_profile
+
+    profile = profile_values()
+    profile["foundation"] = {
+        "can_bus": {joint["mc"]["bus"]: {} for joint in profile["joints"].values()}
+    }
+    return load_profile(profile)
+
+
+def test_profile_is_configured_before_its_hash_is_published(
+    body_io, monkeypatch, wired_profile
+):
+    from catbot_description import profile_hash
+
+    module, node, _ = body_io
+    profile = wired_profile
+    configured = []
+    node.create_publisher = Mock()
+    monkeypatch.setattr(module, "QoSProfile", SimpleNamespace)
+    monkeypatch.setattr(
+        module, "DurabilityPolicy", SimpleNamespace(TRANSIENT_LOCAL="retained")
+    )
+
+    def configure(**kwargs):
+        configured.append(dict(kwargs["file_kv_generator"]("unused")))
+        node.create_publisher.assert_not_called()
+
+    monkeypatch.setattr(module, "configure_device", configure)
+    module.BodyControlNode._configure_hardware(node, "", json.dumps(profile))
+    assert set(configured[0]["actuator"]) == {
+        joint["actuator_name"] for joint in profile["joints"].values()
+    }
+    assert configured[0]["odrive_motor"] == {
+        joint["actuator_name"]: joint["mc"] for joint in profile["joints"].values()
+    }
+    publisher_args = node.create_publisher.call_args.args
+    assert publisher_args[1] == "/body/description"
+    assert publisher_args[2].durability == "retained"
+    assert node.description_pub.publish.call_args.args[0].data == profile_hash(profile)
+
+
+def test_failed_profile_configuration_does_not_advertise_agreement(
+    body_io, monkeypatch, wired_profile
+):
+    module, node, _ = body_io
+    node.create_publisher = Mock()
+    monkeypatch.setattr(
+        module, "configure_device", Mock(side_effect=RuntimeError("CAN unavailable"))
+    )
+    with pytest.raises(RuntimeError, match="CAN unavailable"):
+        module.BodyControlNode._configure_hardware(node, "", json.dumps(wired_profile))
+    node.create_publisher.assert_not_called()
+
+
+def test_legacy_hardware_file_does_not_claim_profile_agreement(body_io, monkeypatch):
+    module, node, _ = body_io
+    node.create_publisher = Mock()
+    configure = Mock()
+    monkeypatch.setattr(module, "configure_device", configure)
+    module.BodyControlNode._configure_hardware(node, "/hardware/custom.json", "")
+    configure.assert_called_once_with("/hardware/custom.json")
+    node.create_publisher.assert_not_called()

@@ -11,11 +11,18 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction, Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+from catbot_description import foundation_config, resolve_mapping
 
 
 def nodes(context):
-    mapping = Path(LaunchConfiguration("mapping_file").perform(context)).expanduser()
-    names = json.loads(mapping.read_text())["actuator_names"]
+    mapping_file = LaunchConfiguration("mapping_file").perform(context)
+    description = LaunchConfiguration("robot_description").perform(context)
+    mapping, profile = resolve_mapping(
+        mapping_file="" if description else mapping_file, resolved=description
+    )
+    names = mapping["actuator_names"]
     spec = find_spec("foundation")
     if spec is None or spec.origin is None:
         raise RuntimeError("Build and source Foundation before launching")
@@ -23,7 +30,14 @@ def nodes(context):
         LaunchConfiguration("hardware_config_file").perform(context)
         or Path(spec.origin).parent / "pinconfig.json"
     ).expanduser()
-    hardware = json.loads(hardware_path.read_text())
+    custom_hardware = LaunchConfiguration("hardware_config_file").perform(context)
+    hardware = (
+        foundation_config(
+            json.loads(hardware_path.read_text()) if custom_hardware else {}, profile
+        )
+        if profile is not None
+        else json.loads(hardware_path.read_text())
+    )
     axis_ids = [hardware["odrive_motor"][name]["axisID"] for name in names]
     board_axes = [
         hardware["odrive_motor"][name].get("controller_reboot_axis", axis & ~1)
@@ -49,7 +63,10 @@ def nodes(context):
                         name: float(LaunchConfiguration(name).perform(context))
                         for name in FOUNDATION_DEFAULTS
                     },
-                    "hardware_config_file": str(hardware_path),
+                    "hardware_config_file": custom_hardware
+                    if profile
+                    else str(hardware_path),
+                    "robot_description": ParameterValue(description, value_type=str),
                 }
             ],
             on_exit=Shutdown(),
@@ -93,6 +110,7 @@ def generate_launch_description():
     return LaunchDescription(
         [
             DeclareLaunchArgument("mapping_file", default_value=default_mapping),
+            DeclareLaunchArgument("robot_description", default_value=""),
             DeclareLaunchArgument("network_interface", default_value="eth0"),
             DeclareLaunchArgument("foundation_pid", default_value="0"),
             *[

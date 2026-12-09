@@ -39,6 +39,7 @@ from state_management import configure_device
 from std_msgs.msg import String
 from tuning import validate_tuning
 
+from catbot_description import foundation_config, profile_hash, resolve_profile
 from catbot_interfaces.msg import (
     ActuatorErrorState,
     ActuatorKinematicState,
@@ -74,10 +75,13 @@ class BodyControlNode(Node):
         super().__init__("foundation_node")
         config_path = self.declare_parameter(
             "hardware_config_file",
-            os.path.join(os.path.dirname(__file__), "pinconfig.json"),
+            "",
             ParameterDescriptor(read_only=True),
         ).value
-        configure_device(os.path.expanduser(config_path))
+        description = self.declare_parameter(
+            "robot_description", "", ParameterDescriptor(read_only=True)
+        ).value
+        self._configure_hardware(config_path, description)
 
         self.actuator_names = actuator_actions.get_names()
         self.motion_inhibited = False
@@ -201,6 +205,28 @@ class BodyControlNode(Node):
             + (os.path.expanduser(log_path) if log_path else "disabled")
         )
         self.create_timer(self.state_check_period_seconds, self._update_error_state)
+
+    def _configure_hardware(self, config_path, description):
+        if description:
+            profile = resolve_profile(resolved=description)
+            base = {}
+            if config_path:
+                with open(os.path.expanduser(config_path)) as source:
+                    base = json.load(source)
+            hardware = foundation_config(base, profile)
+            configure_device(file_kv_generator=lambda _: hardware.items())
+            self.description_pub = self.create_publisher(
+                String,
+                "/body/description",
+                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+            )
+            self.description_pub.publish(String(data=profile_hash(profile)))
+        else:
+            configure_device(
+                os.path.expanduser(config_path)
+                if config_path
+                else os.path.join(os.path.dirname(__file__), "pinconfig.json")
+            )
 
     def _configure_operational_limits(self):
         defaults = FOUNDATION_DEFAULTS

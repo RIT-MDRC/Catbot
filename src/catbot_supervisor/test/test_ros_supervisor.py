@@ -1677,3 +1677,57 @@ def test_run_job_start_failure_fails_closed():
         assert not future.result().success
         assert "Preflight failed: rig" in future.result().message
         assert rig.pi.gate.mode == Mode.HOLDING and not rig.received
+
+
+def test_pi_launch_passes_profile_to_foundation_and_uses_its_axis_order(monkeypatch):
+    import importlib.util
+
+    from catbot_supervisor.rpi_configuration import RPI_DEFAULTS
+    from foundation.configuration import FOUNDATION_DEFAULTS
+    from launch import LaunchContext
+    from mapping_fixture import profile_values
+
+    from catbot_description import ACTION_NAMES, load_profile, to_mapping
+
+    profile = profile_values()
+    profile["foundation"] = {
+        "can_bus": {joint["mc"]["bus"]: {} for joint in profile["joints"].values()}
+    }
+    for i, joint in enumerate(profile["joints"].values()):
+        joint["mc"]["axisID"] = i + 20
+        joint["mc"]["controller_reboot_axis"] = (i // 2) * 2 + 20
+    profile = load_profile(profile)
+    description = json.dumps(profile)
+    spec = importlib.util.spec_from_file_location(
+        "pi_profile_launch", Path(__file__).parents[1] / "launch/rpi.launch.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "Node", lambda **kwargs: kwargs)
+    context = LaunchContext()
+    context.launch_configurations.update(
+        {
+            key: str(value)
+            for key, value in {**RPI_DEFAULTS, **FOUNDATION_DEFAULTS}.items()
+        }
+    )
+    context.launch_configurations.update(
+        robot_description=description,
+        mapping_file="/must-not-read-legacy-mapping.json",
+        hardware_config_file="",
+        protocol_config_file="",
+        network_interface="eth0",
+        foundation_pid="0",
+    )
+    foundation, supervisor = module.nodes(context)
+    parameters = foundation["parameters"][0]
+    assert parameters["robot_description"].evaluate(context) == description
+    assert parameters["hardware_config_file"] == ""
+    parameters = supervisor["parameters"][0]
+    assert parameters["actuator_names"] == to_mapping(profile)["actuator_names"]
+    assert parameters["actuator_axis_ids"] == [
+        profile["joints"][name]["mc"]["axisID"] for name in ACTION_NAMES
+    ]
+    assert parameters["controller_reboot_axes"] == [
+        profile["joints"][name]["mc"]["controller_reboot_axis"] for name in ACTION_NAMES
+    ]
