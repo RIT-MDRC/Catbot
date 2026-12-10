@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 import torch
 from mapping_fixture import write_mapping
 
@@ -26,6 +27,29 @@ from catbot_policy.runtime import (
 class ConstantActor(torch.nn.Module):
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
         return torch.ones_like(obs[:, :12]) * 2
+
+
+class ProfilingActor:
+    """Model a first profiling call followed by lazy optimized-graph setup."""
+
+    def __init__(self, invalid_optimized=False):
+        self.calls = 0
+        self.live = False
+        self.optimized = False
+        self.invalid_optimized = invalid_optimized
+
+    def eval(self):
+        return self
+
+    def __call__(self, observation):
+        if self.live and not self.optimized:
+            raise RuntimeError("Lazy graph preparation reached live policy control")
+        self.calls += 1
+        if self.calls >= 2:
+            self.optimized = True
+        if self.optimized and self.invalid_optimized:
+            return torch.full_like(observation[:, :12], math.nan)
+        return torch.zeros_like(observation[:, :12])
 
 
 def make_bundle(root: Path, settings: dict | None = None) -> Path:
@@ -420,3 +444,38 @@ def test_conditioned_actor_receives_hardware_after_unchanged_base_observations(
         with pytest.raises(ValueError):
             runtime.update_feedback({**feedback, "hardware": bad}, 1)
         assert runtime.feedback is None
+
+
+def test_lazy_graph_preparation_finishes_before_startup_hold_release(
+    tmp_path, monkeypatch
+):
+    bundle = make_bundle(tmp_path)
+    actor = ProfilingActor()
+    monkeypatch.setattr(torch.jit, "load", lambda *args, **kwargs: actor)
+    runtime = PolicyRuntime(bundle, mapping=write_mapping(tmp_path))
+    # Preparation must not consume feedback, publish targets, or advance an episode.
+    assert runtime.feedback is None and runtime.gait_phase == 0.0
+    torch.testing.assert_close(runtime.previous_action, torch.zeros(12))
+    torch.testing.assert_close(runtime.previous_action_delta, torch.zeros(12))
+    actor.live = True
+    runtime.prepare_activation(1.0)
+    feedback = feedback_values()
+    feedback["joint_positions"] = [0.0, 0.0, -math.pi / 2] * 4
+    commands = []
+    publish = lambda names, targets: commands.append((names, targets))
+    runtime.update_feedback(feedback, 0.0)
+    assert runtime.step(0.0, publish)
+    assert runtime.gait_phase == 0.0 and len(commands) == 1
+    # This is the first real inference after Pi acknowledges the held pose.
+    runtime.startup_hold = False
+    runtime.update_feedback(feedback, runtime.dt)
+    assert runtime.step(runtime.dt, publish)
+    assert len(commands) == 2
+
+
+def test_invalid_optimized_actor_is_rejected_during_preparation(tmp_path, monkeypatch):
+    bundle = make_bundle(tmp_path)
+    actor = ProfilingActor(invalid_optimized=True)
+    monkeypatch.setattr(torch.jit, "load", lambda *args, **kwargs: actor)
+    with pytest.raises(ValueError, match="finite actions"):
+        PolicyRuntime(bundle, mapping=write_mapping(tmp_path))

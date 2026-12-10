@@ -263,11 +263,15 @@ class PolicyRuntime:
         self.feedback_received = float("-inf")
         self.feedback_timeout = feedback_timeout
         with torch.inference_mode():
-            validate_action(
-                self.actor(
-                    torch.zeros(1, self.observation_dimension, device=self.device)
-                )
-            )
+            # TorchScript profiles its first call, then lazily compiles the
+            # optimized graph on the second. Exercise that graph once more
+            # before the worker announces readiness: the first live inference
+            # after a forwarded startup hold must not pay compilation latency.
+            observation = torch.zeros(1, self.observation_dimension, device=self.device)
+            for _ in range(3):
+                validate_action(self.actor(observation))
+            if self.device.type == "cuda":
+                torch.cuda.synchronize(self.device)
 
     def set_command(self, values) -> None:
         command = finite_tensor(values, 3, "velocity command")
