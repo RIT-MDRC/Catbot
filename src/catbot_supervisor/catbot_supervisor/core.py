@@ -18,11 +18,11 @@ class Mode(str, Enum):
 
 @dataclass(frozen=True)
 class Limits:
-    action_age: float = 0.25
-    heartbeat_age: float = 0.5
+    action_age: float = 0.5
+    heartbeat_age: float = 1.0
     max_rtt: float = 0.15
     max_jitter: float = 0.05
-    future_tolerance: float = 0.02
+    future_tolerance: float = 0.05
 
     def __post_init__(self):
         if any(not math.isfinite(v) or v <= 0 for v in vars(self).values()):

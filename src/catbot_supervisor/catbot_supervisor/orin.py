@@ -83,14 +83,20 @@ class OrinSupervisor(Node):
             self.ground_status,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
-        self.timeout = float(param("action_timeout", 0.25))
-        self.lease_timeout = float(param("pi_lease_timeout", 0.5))
+        self.timeout = float(param("action_timeout", 0.5))
+        self.lease_timeout = float(param("pi_lease_timeout", 1.0))
+        self.start_wait_timeout = float(param("policy_start_wait_timeout", 5.0))
         self.max_temperature = float(param("max_temperature_c", 80.0))
         self.min_disk = int(param("min_disk_free_bytes", 1073741824))
         if (
             not all(
                 math.isfinite(v) and v > 0
-                for v in (self.timeout, self.lease_timeout, self.max_temperature)
+                for v in (
+                    self.timeout,
+                    self.lease_timeout,
+                    self.max_temperature,
+                    self.start_wait_timeout,
+                )
             )
             or self.min_disk < 0
         ):
