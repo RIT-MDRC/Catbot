@@ -87,3 +87,13 @@ def test_stop_service_has_the_full_policy_cleanup_budget():
 
     settings = OperationalSettings(policy_stop_timeout_seconds=11)
     assert settings.step(Step("job_stop", "policy")).timeout == 11
+
+
+def test_startup_job_call_uses_start_restart_budget_instead_of_generic_step_timeout():
+    settings = OperationalSettings(
+        script_step_timeout_seconds=0.2, job_restart_timeout_seconds=8.0
+    )
+    startup = registry(settings)["startup"](NAMES)
+    job = next(step for step in startup if step.kind == "job_start")
+    assert job.timeout == settings.job_restart_timeout_seconds
+    assert job.timeout > 5.0  # Orin's default bounded readiness wait.
