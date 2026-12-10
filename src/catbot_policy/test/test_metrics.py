@@ -254,3 +254,28 @@ def test_inference_requests_obey_the_control_period(adapter):
     tick(node)
     node.worker.send.assert_called_once()
     assert node.pending["id"] == 1
+
+
+def test_conditioned_provider_hardware_reaches_the_inference_feedback(adapter):
+    report, node = adapter
+    methods = report.__globals__["PolicyNode"]
+    fixture = json.loads(
+        (Path(__file__).parents[3] / "tests/fixtures/contract.json").read_text()
+    )
+    node.requires_contract = True
+    node.metadata = fixture["metadata"]
+    node.metadata["policy_contract"]["version"] = 6
+    node.mapping = fixture["mapping"]
+    provider = fixture["rollout"]["contract"]
+    provider.update(
+        mapping=node.mapping,
+        policy_contract=node.metadata["policy_contract"],
+        hardware=[i / 34 for i in range(34)],
+    )
+    node._publish_ready = Mock()
+    methods.contract_callback(node, SimpleNamespace(data=json.dumps(provider)))
+    node.pending = object()
+    node.get_logger = Mock()
+    node.journal = None
+    methods.feedback_callback(node, SimpleNamespace(**fixture["feedback"]))
+    assert node.feedback["hardware"] == provider["hardware"]

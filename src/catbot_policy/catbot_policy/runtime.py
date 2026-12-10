@@ -16,8 +16,9 @@ from catbot_policy.mapping import actuator_to_joint_radians, joint_to_actuator_d
 from catbot_policy.protocol import (
     ACTION_NAMES,
     FEEDBACK_FIELDS,
-    OBSERVATION_DIMENSION,
-    OBSERVATION_FIELDS,
+    OBSERVATION_FIELDS,  # noqa: F401 - public compatibility export
+    hardware_values,
+    observation_fields,
 )
 
 
@@ -114,12 +115,11 @@ def _validate_metadata(
         except ValueError as error:
             raise ValueError(f"Invalid {key}") from error
     contract = metadata["policy_contract"]
+    fields = observation_fields(contract)
     expected = {
-        "version": 3,
-        "observations": [
-            {"name": name, "size": size} for name, size in OBSERVATION_FIELDS
-        ],
-        "observation_dimension": OBSERVATION_DIMENSION,
+        "version": contract["version"],
+        "observations": [{"name": name, "size": size} for name, size in fields],
+        "observation_dimension": sum(size for _, size in fields),
         "actions": ACTION_NAMES,
         "joint_order": ["base_free", *ACTION_NAMES],
         "nq": 19,
@@ -238,12 +238,14 @@ class PolicyRuntime:
         self.half_range = (ranges[:, 1] - ranges[:, 0]) / 2
         self.command = torch.zeros(3, device=self.device)
         self.command_values = (0.0, 0.0, 0.0)
+        self.observation_fields = observation_fields(self.contract)
+        self.observation_dimension = self.contract["observation_dimension"]
         self.observation_buffer = torch.empty(
-            1, OBSERVATION_DIMENSION, device=self.device
+            1, self.observation_dimension, device=self.device
         )
         self.observation_slices = {}
         offset = 0
-        for name, size in OBSERVATION_FIELDS:
+        for name, size in self.observation_fields:
             self.observation_slices[name] = slice(offset, offset + size)
             offset += size
         self.previous_action = torch.zeros(12, device=self.device)
@@ -262,7 +264,9 @@ class PolicyRuntime:
         self.feedback_timeout = feedback_timeout
         with torch.inference_mode():
             validate_action(
-                self.actor(torch.zeros(1, OBSERVATION_DIMENSION, device=self.device))
+                self.actor(
+                    torch.zeros(1, self.observation_dimension, device=self.device)
+                )
             )
 
     def set_command(self, values) -> None:
@@ -282,6 +286,13 @@ class PolicyRuntime:
                 name,
                 device=self.device,
                 allow_bool=name in ("previous_contact", "has_stance"),
+            )
+        if self.contract["version"] == 6:
+            blocks["hardware"] = finite_tensor(
+                hardware_values(values.get("hardware")),
+                34,
+                "hardware",
+                device=self.device,
             )
         self.feedback = blocks
         self.feedback_received = now

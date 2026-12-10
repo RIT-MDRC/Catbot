@@ -113,3 +113,30 @@ def test_fake_rollout_reports_supplied_profile(provider, configured):
     value = json.loads(result.stdout)["contract"]
     validate_provider_contract(value, metadata, mapping, description)
     assert value["robot_profile_sha256"] == profile_hash(description)
+
+
+@pytest.mark.parametrize(
+    "hardware", [None, [], [0.0] * 33, [1.1] * 34, [float("nan")] * 34]
+)
+def test_conditioned_provider_requires_valid_hardware(provider, hardware):
+    value, metadata, mapping, description = provider
+    metadata["policy_contract"]["version"] = 6
+    value["policy_contract"] = copy.deepcopy(metadata["policy_contract"])
+    value["hardware"] = hardware
+    with pytest.raises(ValueError, match="hardware|Hardware"):
+        validate_provider_contract(value, metadata, mapping, description)
+
+
+def test_conditioned_provider_hardware_survives_feedback_validation(provider):
+    from catbot_policy.protocol import validate_feedback
+
+    value, metadata, mapping, description = provider
+    metadata["policy_contract"]["version"] = 6
+    value["policy_contract"] = copy.deepcopy(metadata["policy_contract"])
+    value["hardware"] = [i / 34 for i in range(34)]
+    validate_provider_contract(value, metadata, mapping, description)
+    fixture = json.loads(
+        (Path(__file__).parents[3] / "tests/fixtures/contract.json").read_text()
+    )
+    feedback = {**fixture["feedback"], "hardware": value["hardware"]}
+    assert validate_feedback(feedback)["hardware"] == value["hardware"]

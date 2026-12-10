@@ -401,3 +401,21 @@ roots use `policy_artifacts_directory` / `remote_policy_artifacts_directory`;
 `policy_entity` and `policy_project` override the launch's default project.
 Existing explicit `run_directory` / `policy_bundle` paths remain supported when
 `run_id` and `checkpoint` are omitted. CUDA/CPU environment selection is unchanged.
+
+
+### Hardware-conditioned policies
+
+Deployment supports the original version-3 policy (90 observations) and version-6
+hardware-conditioned policy (124 observations, 12 actions). Export preserves the
+actor's learned observation normalization at either input width. Versions 4 and 5
+use different hardware layouts and remain incompatible.
+
+For version 6 the provider contract must include 34 finite hardware observations
+normalized to [0, 1]. The ROS adapter appends that vector after the original 90
+observations before inference; it never pads missing hardware with zeros. A
+provider contract is mandatory, including for physical deployment.
+The rollout provider uses the selected training revision's hardware field order
+and the saved run's randomization ranges, even with randomization disabled. Its
+configured geometry scales are relative to the saved robot model. Complete model
+profiles are required for geometry overrides; independently scaled servo families
+cannot be represented by this shared-scale hardware layout and are refused.

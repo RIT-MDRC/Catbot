@@ -223,6 +223,34 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(source["run"], "team/catbot/run1")
         self.assertEqual(source["checkpoint"], "model_100.pt")
 
+    def test_version6_export_keeps_124_input_normalization_and_actor_parity(self):
+        from rsl_rl.models import MLPModel
+        from tensordict import TensorDict
+
+        contract = self.manifest["policy_contract"]
+        contract["version"] = 6
+        contract["observations"].append({"name": "hardware", "size": 34})
+        contract["observation_dimension"] = 124
+        self.save_manifest()
+        options = copy.deepcopy(self.actor_config)
+        options.pop("class_name")
+        samples = (
+            torch.randn(128, 124, generator=torch.Generator().manual_seed(4)) * 3 + 2
+        )
+        observations = TensorDict({"actor": samples}, batch_size=[128])
+        actor = MLPModel(observations, {"actor": ["actor"]}, "actor", 12, **options)
+        actor.train()
+        actor.update_normalization(observations)
+        actor.eval()
+        torch.save({"actor_state_dict": actor.state_dict()}, self.checkpoint)
+        bundle = self.prepare()
+        runtime = PolicyRuntime(bundle)
+        with torch.inference_mode():
+            inputs = samples[:1]
+            expected = actor(TensorDict({"actor": inputs}, batch_size=[1]))
+            torch.testing.assert_close(runtime.actor(inputs), expected)
+        self.assertEqual(runtime.observation_dimension, 124)
+
     def test_repeat_refreshes_downloads_and_reuses_valid_bundle(self):
         first = self.prepare()
         with patch("catbot_policy.deployment.export_checkpoint") as export:
