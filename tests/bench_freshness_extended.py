@@ -44,21 +44,26 @@ for index, arg in enumerate(sys.argv):
 sys.argv = [sys.argv[0], str(ROOT)]
 
 sys.path.insert(0, str(Path(__file__).parent))
-for package in ("catbot_supervisor", "catbot_policy", "catbot_description", "foundation"):
+for package in (
+    "catbot_supervisor",
+    "catbot_policy",
+    "catbot_description",
+    "foundation",
+):
     sys.path.insert(0, str(ROOT / "src" / package))
 
 import bench_supervisor_freshness as base
-
-from catbot_supervisor.core import ActionGate, Limits, Mode
 from catbot_supervisor.health import compute_warning, health_reason
 from catbot_supervisor.homing import ERROR_FIELDS, fault_reason, readiness_reason
-from catbot_supervisor.preflight import ClockMonitor, pi_link_status, verdict
+from catbot_supervisor.preflight import ClockMonitor, verdict
 
 SAMPLES = 20000
 
 
 def percentile(sorted_values, q):
-    index = min(len(sorted_values) - 1, max(0, math.ceil(q / 100 * len(sorted_values)) - 1))
+    index = min(
+        len(sorted_values) - 1, max(0, math.ceil(q / 100 * len(sorted_values)) - 1)
+    )
     return sorted_values[index]
 
 
@@ -141,7 +146,7 @@ def load_orin_module():
         module.__dict__.update(attrs)
         sys.modules[name] = module
     try:
-        import catbot_supervisor.orin as orin
+        from catbot_supervisor import orin
     finally:
         for name, previous in saved.items():
             if previous is None:
@@ -173,7 +178,10 @@ def orin_section():
     describe("preflight verdict() composition", values, note)
     try:
         orin = load_orin_module()
-    except Exception as error:  # baseline trees may import differently
+    except (
+        ImportError,
+        AttributeError,
+    ) as error:  # baseline trees may import differently
         print(f"orin supervisor methods unavailable: {type(error).__name__}: {error}")
         return
     supervisor = object.__new__(orin.OrinSupervisor)
@@ -255,7 +263,10 @@ def orin_section():
             samples,
             f"({expected_iterations} iterations per call)",
         )
-        samples = [timed_wait(lambda: supervisor.start_gate_refusal("policy")) for _ in range(50)]
+        samples = [
+            timed_wait(lambda: supervisor.start_gate_refusal("policy"))
+            for _ in range(50)
+        ]
         describe(
             "wait_out_refusal per iteration (gate probe)",
             samples,
@@ -281,9 +292,7 @@ def pi_section():
     describe("pi compute_warning (healthy sample)", values, note)
 
     names = tuple(
-        f"{leg}{joint}"
-        for leg in ("fl", "fr", "bl", "br")
-        for joint in ("a", "f", "k")
+        f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
     )
     body = {
         n: SimpleNamespace(
@@ -332,7 +341,9 @@ def json_section():
     }
 
     def encode(message):
-        return (json.dumps({"version": VERSION, **message}, allow_nan=False) + "\n").encode()
+        return (
+            json.dumps({"version": VERSION, **message}, allow_nan=False) + "\n"
+        ).encode()
 
     request_line = encode(request)
     response_line = encode(response)
@@ -395,9 +406,7 @@ def jitter_section():
         gate.check(now)
         work.append((time.perf_counter() - work_start) * 1e6)
     misses = sum(1 for late, busy in zip(lateness, work) if late + busy > period * 1e6)
-    print(
-        f"ticks={len(lateness)} deadline_misses(lateness+work>period)={misses}"
-    )
+    print(f"ticks={len(lateness)} deadline_misses(lateness+work>period)={misses}")
     describe("tick lateness vs schedule", lateness)
     describe("tick work (heartbeat+check)", work)
     describe("inter-tick interval", intervals)

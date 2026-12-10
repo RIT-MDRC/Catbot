@@ -31,8 +31,6 @@ sys.path.insert(0, str(ROOT / "src" / "catbot_policy" / "test"))
 sys.path.insert(0, str(ROOT / "src" / "catbot_description"))
 
 import torch
-from mapping_fixture import write_mapping
-
 from catbot_policy.protocol import validate_feedback
 from catbot_policy.runtime import (
     ACTION_NAMES,
@@ -40,6 +38,7 @@ from catbot_policy.runtime import (
     OBSERVATION_FIELDS,
     PolicyRuntime,
 )
+from mapping_fixture import write_mapping
 
 SAMPLES = 2000
 WARMUP = 200
@@ -117,7 +116,9 @@ def feedback_values(version: int) -> dict:
 
 
 def percentile(sorted_values, q):
-    index = min(len(sorted_values) - 1, max(0, math.ceil(q / 100 * len(sorted_values)) - 1))
+    index = min(
+        len(sorted_values) - 1, max(0, math.ceil(q / 100 * len(sorted_values)) - 1)
+    )
     return sorted_values[index]
 
 
@@ -185,10 +186,7 @@ def bench_runtime(label: str, actor: torch.nn.Module, version: int):
 
 def main():
     print(f"source root: {ROOT}")
-    print(
-        f"torch {torch.__version__}, threads={torch.get_num_threads()}, "
-        f"device=cpu"
-    )
+    print(f"torch {torch.__version__}, threads={torch.get_num_threads()}, device=cpu")
     bench_runtime("v3 90-dim constant actor", ConstantActor(), 3)
     bench_runtime("v3 90-dim MLP [256,128,64]", MlpActor(90), 3)
     bench_runtime("v6 124-dim MLP [256,128,64]", MlpActor(124), 6)
