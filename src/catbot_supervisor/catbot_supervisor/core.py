@@ -119,10 +119,6 @@ class ActionGate:
         self.heartbeat_seen = False
         self.probe_seen = False
 
-    def _note_time(self, now):
-        if self.boot_at is None:
-            self.boot_at = now
-
     def _in_boot_grace(self, now):
         return self.boot_at is not None and now - self.boot_at <= BOOT_GRACE_SECONDS
 
@@ -139,7 +135,8 @@ class ActionGate:
         return False
 
     def probe(self, now):
-        self._note_time(now)
+        if self.boot_at is None:
+            self.boot_at = now
         self.probe_sequence += 1
         self.probes = {
             k: v for k, v in self.probes.items() if now - v <= self.limits.heartbeat_age
@@ -163,7 +160,8 @@ class ActionGate:
         return False
 
     def heartbeat(self, session, sequence, degraded, probe_id, now, reason=""):
-        self._note_time(now)
+        if self.boot_at is None:
+            self.boot_at = now
         if not session or sequence <= 0:
             return self.trip("missing Orin session", now)
         if self.session and session != self.session:
@@ -193,7 +191,8 @@ class ActionGate:
         return self.check(now, require_action=False)
 
     def check(self, now, require_action=True):
-        self._note_time(now)
+        if self.boot_at is None:
+            self.boot_at = now
         if self.heartbeat_at is None:
             if not self.heartbeat_seen and self._in_boot_grace(now):
                 return self._wait("waiting for first Orin heartbeat")
