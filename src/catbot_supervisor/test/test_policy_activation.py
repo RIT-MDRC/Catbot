@@ -166,6 +166,9 @@ def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
     node.pi_status_sample = None
     node.last_start_failure = None
     node.lease_timeout = 0.5
+    node.boot_at = 0.0
+    # No start-gate wait in this fixture: refusals surface immediately.
+    node.start_wait_timeout = 0.0
     node.jobs = SimpleNamespace(validate_name=Mock())
     node.offline = SimpleNamespace(jobs=SimpleNamespace(commands={}))
     status = SimpleNamespace(
@@ -217,6 +220,8 @@ def test_orin_rejects_missing_stale_and_future_status_without_reusing_positions(
     node.simulation_mode = False
     node.pi_status_sample = None
     node.lease_timeout = 0.5
+    # Boot grace long past at the fixture's clock: absence reads stale.
+    node.boot_at = 0.0
     assert node.policy_start_reason() == "Pi hardware readiness stale"
     node.pi_status(
         SimpleNamespace(
@@ -245,3 +250,21 @@ def test_start_service_transport_failure_leaves_a_clearable_closed_gate(adapters
     assert not result.success and "transport failed" in result.message
     assert node.gate.mode == module.Mode.HOLDING
     assert node.policy_enable is None
+
+
+def test_orin_reports_waiting_not_stale_before_first_status(adapters, monkeypatch):
+    _, module = adapters
+    now = [100.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+    node = object.__new__(module.OrinSupervisor)
+    node.simulation_mode = False
+    node.pi_status_sample = None
+    node.lease_timeout = 0.5
+    node.boot_at = 95.0
+    expected = "Pi hardware readiness unavailable: waiting for first Pi status"
+    assert node.policy_start_reason() == expected
+    assert node.pi_hardware_reason == expected
+    # Once the boot grace expires, never-received reads as stale again.
+    now[0] = 111.0
+    assert node.policy_start_reason() == "Pi hardware readiness stale"
+    assert node.pi_hardware_reason == "Pi hardware readiness stale"

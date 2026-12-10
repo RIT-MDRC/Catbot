@@ -228,8 +228,38 @@ def test_link_faults_close_running_gate(fault, reason):
     else:
         gate.jitter = 0.1
     assert not gate.check(now)
+    assert reason in gate.reason
+    if fault == "degraded":
+        # An Orin degraded report without a freshness detail is a hard
+        # fault: it degrades on the first trip, as before.
+        assert gate.mode == Mode.DEGRADED
+        return
+    # Freshness-class faults close the gate on the trip (the check
+    # fails, so nothing forwards) but degrade only once the failure
+    # persists for the whole latch window.
+    assert gate.mode == Mode.RUNNING
+    later = now + gate.freshness_window
+    if fault != "heartbeat":
+        gate.heartbeat_at = later
+    if fault in ("actions", "rtt", "jitter"):
+        gate.probe_at = later
+    assert not gate.check(later)
     assert gate.mode == Mode.DEGRADED
     assert reason in gate.reason
+
+
+def test_transient_heartbeat_gap_never_degrades_a_running_gate():
+    gate = healthy(Mode.RUNNING)
+    assert action(gate)
+    gate.heartbeat_at = gate.probe_at = 9.0
+    assert not gate.check(10.03)
+    assert gate.mode == Mode.RUNNING
+    # The stream recovers inside the latch window: healthy again, and
+    # the gate never left RUNNING.
+    probe = gate.probe(10.5)
+    assert gate.heartbeat("session", 2, False, probe, 10.51)
+    assert gate.mode == Mode.RUNNING
+    assert gate.reason == "healthy"
 
 
 def test_probe_echoes_are_consumed_once_and_expire():
@@ -309,6 +339,129 @@ def test_idle_or_degraded_orin_does_not_interrupt_local_hold():
     # Missing/degraded Orin is irrelevant to local holding; never enters RUNNING.
     gate.heartbeat("session", 2, True, 0, 10.03)
     assert gate.mode == Mode.HOLDING
+
+
+def test_never_seen_heartbeat_is_waiting_during_boot_grace():
+    gate = ActionGate()
+    gate.probe(100.0)
+    assert not gate.check(101.0)
+    assert gate.mode == Mode.BOOT
+    assert gate.reason == "waiting for first Orin heartbeat"
+    assert gate.last_rejection == "waiting for first Orin heartbeat"
+
+
+def test_never_seen_heartbeat_is_lost_after_boot_grace_expires():
+    from catbot_supervisor.core import BOOT_GRACE_SECONDS
+
+    gate = ActionGate()
+    gate.probe(100.0)
+    assert not gate.check(100.0 + BOOT_GRACE_SECONDS + 0.01)
+    assert gate.reason == "Orin heartbeat lost"
+
+
+def test_heartbeat_without_probe_echo_waits_then_trips_after_grace():
+    from catbot_supervisor.core import BOOT_GRACE_SECONDS
+
+    gate = ActionGate()
+    gate.probe(100.0)
+    # Heartbeats arrive but never echo a probe: waiting, not lost.
+    assert not gate.heartbeat("session", 1, False, 999, 100.01)
+    assert gate.reason == "waiting for first Orin probe echo"
+    assert gate.mode == Mode.BOOT
+    # Once the grace has expired the missing echo is a loss again.
+    assert not gate.heartbeat(
+        "session", 2, False, 999, 100.0 + BOOT_GRACE_SECONDS + 0.01
+    )
+    assert gate.reason == "Orin probe echo lost"
+
+
+def test_first_heartbeat_ends_the_wait_and_the_lease_applies():
+    gate = ActionGate()
+    gate.probe(100.0)
+    assert not gate.check(101.0)
+    probe = gate.probe(102.0)
+    assert gate.heartbeat("session", 1, False, probe, 102.01)
+    assert gate.reason == "healthy"
+    # After first receipt the plain lease applies (default age 1.0 s).
+    assert not gate.check(103.02)
+    assert gate.reason == "Orin heartbeat lost"
+
+
+def test_action_stamp_is_only_a_coarse_clock_sanity_check():
+    # healthy() pins action_age=0.25: stamp ages inside the sanity
+    # bound pass even past action_age, because freshness is the
+    # receipt age + sequence, not the cross-machine wall stamp.
+    gate = healthy(Mode.RUNNING)
+    assert action(gate, stamp=99.71, wall_now=100.01)  # 0.30 s old stamp
+    gate = healthy(Mode.RUNNING)
+    assert action(gate, stamp=100.31, wall_now=100.01)  # 0.30 s future stamp
+
+
+@pytest.mark.parametrize("stamp", [99.49, 100.53])
+def test_action_stamp_outside_sanity_bound_is_rejected(stamp):
+    gate = healthy(Mode.RUNNING)
+    assert not action(gate, stamp=stamp, wall_now=100.01)
+    assert "unsynchronized ROS clocks" in gate.reason
+    assert gate.mode == Mode.DEGRADED
+
+
+def test_freshness_reason_classification():
+    from catbot_supervisor.core import is_freshness_reason
+
+    for reason in (
+        "Orin heartbeat lost",
+        "Orin probe echo lost",
+        "Orin RTT or jitter exceeds limit",
+        "Orin action stream stale",
+        "Link or Foundation lost during script: Orin heartbeat lost",
+        "Orin reported degraded: policy action stream unavailable",
+        "Orin reported degraded: Pi unavailable: no supervisor probes received",
+        "Orin reported degraded: clock exchange stale",
+        "Orin reported degraded: Pi hardware readiness stale",
+    ):
+        assert is_freshness_reason(reason), reason
+    for reason in (
+        "Orin reported degraded",
+        "Orin reported degraded: Orin temperature exceeds limit",
+        "Orin reported degraded: policy not ready",
+        "malformed policy action",
+        "action out of sequence",
+        "stale action or unsynchronized ROS clocks",
+        "Foundation state stream stale",
+        "operator emergency",
+    ):
+        assert not is_freshness_reason(reason), reason
+
+
+def test_freshness_latch_ignores_transient_gaps_and_latches_persistent_ones():
+    from catbot_supervisor.core import FreshnessLatch
+
+    latch = FreshnessLatch(window=1.0)
+    assert not latch.due("Orin heartbeat lost", 100.0)
+    assert not latch.due("Orin heartbeat lost", 100.99)
+    latch.clear()
+    # A gap that recovered inside the window starts a fresh window,
+    # and persistence accumulates across freshness reasons.
+    assert not latch.due("Orin heartbeat lost", 200.0)
+    assert not latch.due("Orin action stream stale", 200.5)
+    assert latch.due("Orin heartbeat lost", 201.0)
+
+
+def test_freshness_latch_never_delays_hard_faults():
+    from catbot_supervisor.core import FreshnessLatch
+
+    latch = FreshnessLatch(window=1.0)
+    assert not latch.due("Orin heartbeat lost", 100.0)
+    assert latch.due("malformed policy action", 100.1)
+    # The hard fault also reset the persistence clock.
+    assert not latch.due("Orin heartbeat lost", 100.2)
+
+
+def test_freshness_latch_window_must_be_positive():
+    from catbot_supervisor.core import FreshnessLatch
+
+    with pytest.raises(ValueError):
+        FreshnessLatch(window=0)
 
 
 def test_delayed_queue_never_refreshes_action_watchdog():

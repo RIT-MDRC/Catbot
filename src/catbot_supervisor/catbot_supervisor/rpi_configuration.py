@@ -103,6 +103,7 @@ RPI_DEFAULTS = {
     "min_cpu_headroom_percent": 10.0,
     "max_temperature_c": 80.0,
     "heartbeat_recovery_seconds": 1.0,
+    "freshness_latch_seconds": 1.0,
     "controller_reconnect_timeout": 10.0,
     "manual_drag_timeout": 0.5,
 }

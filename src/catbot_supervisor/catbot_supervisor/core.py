@@ -4,6 +4,20 @@ import math
 from dataclasses import dataclass
 from enum import Enum
 
+# Bounded boot grace: a peer that has not been seen yet is "waiting",
+# not lost, for this long after the gate first observes time. Motion
+# stays blocked either way; only the classification differs, so a cold
+# start is not reported as a heartbeat loss while DDS discovery and the
+# peer supervisor are still coming up.
+BOOT_GRACE_SECONDS = 15.0
+
+# The gate has no estimate of the Orin's wall-clock offset (the clock
+# exchange is measured Orin-side), so an action's ROS stamp is only a
+# coarse clock-sanity check. Freshness is decided by the monotonic
+# receipt age in check() and the strict sequence rule in action(); a
+# tight wall-clock bound false-trips on the known Pi<->Orin offset.
+STAMP_SANITY_SECONDS = 0.5
+
 
 class Mode(str, Enum):
     BOOT = "boot"
@@ -18,11 +32,11 @@ class Mode(str, Enum):
 
 @dataclass(frozen=True)
 class Limits:
-    action_age: float = 0.25
-    heartbeat_age: float = 0.5
+    action_age: float = 0.5
+    heartbeat_age: float = 1.0
     max_rtt: float = 0.15
     max_jitter: float = 0.05
-    future_tolerance: float = 0.02
+    future_tolerance: float = 0.05
 
     def __post_init__(self):
         if any(not math.isfinite(v) or v <= 0 for v in vars(self).values()):
@@ -72,7 +86,7 @@ def status_bool(value):
 
 
 class ActionGate:
-    def __init__(self, limits=None, blend_steps=0):
+    def __init__(self, limits=None, blend_steps=0, freshness_window=1.0):
         if (
             isinstance(blend_steps, bool)
             or not isinstance(blend_steps, int)
@@ -81,6 +95,8 @@ class ActionGate:
             raise ValueError("Blend steps must be a non-negative integer")
         self.limits = limits or Limits()
         self.blend_steps = blend_steps
+        self.freshness_window = freshness_window
+        self.freshness_latch = FreshnessLatch(freshness_window)
         self.blend_origin = None
         self.blend_step = 0
         self.mode = Mode.BOOT
@@ -99,8 +115,28 @@ class ActionGate:
         self.probe_at = None
         self.probes = {}
         self.probe_sequence = 0
+        self.boot_at = None
+        self.heartbeat_seen = False
+        self.probe_seen = False
+
+    def _in_boot_grace(self, now):
+        return self.boot_at is not None and now - self.boot_at <= BOOT_GRACE_SECONDS
+
+    def _wait(self, reason):
+        """Block without declaring a loss: the peer has not been seen yet.
+
+        Mirrors trip()'s reason bookkeeping, but a wait never degrades
+        the mode and never clears a blend: nothing has failed, the
+        stream has simply not begun.
+        """
+        self.last_rejection = reason
+        if self.mode not in (Mode.EMERGENCY, Mode.SHUTDOWN, Mode.HOLDING):
+            self.reason = reason
+        return False
 
     def probe(self, now):
+        if self.boot_at is None:
+            self.boot_at = now
         self.probe_sequence += 1
         self.probes = {
             k: v for k, v in self.probes.items() if now - v <= self.limits.heartbeat_age
@@ -108,34 +144,46 @@ class ActionGate:
         self.probes[self.probe_sequence] = now
         return self.probe_sequence
 
-    def trip(self, reason):
+    def trip(self, reason, now=None):
         self.last_rejection = reason
         self.blend_origin = None
         if self.mode not in (Mode.EMERGENCY, Mode.SHUTDOWN, Mode.HOLDING):
             self.reason = reason
         if self.mode in (Mode.READY, Mode.RUNNING):
+            if now is not None and not self.freshness_latch.due(reason, now):
+                # Freshness-class failure inside its debounce window:
+                # forwarding already stops (check/action fail on the
+                # trip), but the degraded latch waits for persistence,
+                # so a transient gap never strands the gate.
+                return False
             self.mode = Mode.DEGRADED
         return False
 
     def heartbeat(self, session, sequence, degraded, probe_id, now, reason=""):
+        if self.boot_at is None:
+            self.boot_at = now
         if not session or sequence <= 0:
-            return self.trip("missing Orin session")
+            return self.trip("missing Orin session", now)
         if self.session and session != self.session:
             if self.mode in (Mode.READY, Mode.RUNNING, Mode.DEGRADED, Mode.EMERGENCY):
-                return self.trip("Orin session changed; explicit recovery required")
+                return self.trip(
+                    "Orin session changed; explicit recovery required", now
+                )
             self.heartbeat_sequence = -1
             self.action_sequence = self.action_at = self.action_stamp = None
             self.rtt = self.probe_at = None
             self.jitter = 0.0
         if sequence <= self.heartbeat_sequence:
-            return self.trip("replayed Orin heartbeat")
+            return self.trip("replayed Orin heartbeat", now)
         self.session = session
         self.heartbeat_sequence = sequence
         self.heartbeat_at = now
+        self.heartbeat_seen = True
         self.orin_degraded = degraded
         self.orin_degraded_reason = reason.strip() if degraded else ""
         sent = self.probes.pop(probe_id, None)
         if sent is not None:
+            self.probe_seen = True
             sample = now - sent
             if self.rtt is not None:
                 self.jitter = 0.8 * self.jitter + 0.2 * abs(sample - self.rtt)
@@ -143,34 +191,47 @@ class ActionGate:
         return self.check(now, require_action=False)
 
     def check(self, now, require_action=True):
-        if (
-            self.heartbeat_at is None
-            or not 0 <= now - self.heartbeat_at <= self.limits.heartbeat_age
-        ):
-            return self.trip("Orin heartbeat lost")
+        if self.boot_at is None:
+            self.boot_at = now
+        if self.heartbeat_at is None:
+            if not self.heartbeat_seen and self._in_boot_grace(now):
+                return self._wait("waiting for first Orin heartbeat")
+            return self.trip("Orin heartbeat lost", now)
+        if not 0 <= now - self.heartbeat_at <= self.limits.heartbeat_age:
+            return self.trip("Orin heartbeat lost", now)
         if self.orin_degraded:
             detail = self.orin_degraded_reason
             return self.trip(
                 f"Orin reported degraded: {detail}"
                 if detail
-                else "Orin reported degraded"
+                else "Orin reported degraded",
+                now,
             )
         if (
             self.probe_at is None
             or not 0 <= now - self.probe_at <= self.limits.heartbeat_age
         ):
-            return self.trip("Orin probe echo lost")
+            if (
+                self.probe_at is None
+                and not self.probe_seen
+                and self._in_boot_grace(now)
+            ):
+                return self._wait("waiting for first Orin probe echo")
+            return self.trip("Orin probe echo lost", now)
         if (
             self.rtt is None
             or self.rtt > self.limits.max_rtt
             or self.jitter > self.limits.max_jitter
         ):
-            return self.trip("Orin RTT or jitter exceeds limit")
+            if self.rtt is None and not self.probe_seen and self._in_boot_grace(now):
+                return self._wait("waiting for first Orin probe echo")
+            return self.trip("Orin RTT or jitter exceeds limit", now)
         if require_action and (
             self.action_at is None
             or not 0 <= now - self.action_at <= self.limits.action_age
         ):
-            return self.trip("Orin action stream stale")
+            return self.trip("Orin action stream stale", now)
+        self.freshness_latch.clear()
         if self.mode not in (Mode.EMERGENCY, Mode.SHUTDOWN):
             self.reason = "healthy"
         return True
@@ -181,9 +242,9 @@ class ActionGate:
         if not self.check(now, require_action=False):
             return False
         if session != self.session:
-            return self.trip("action session mismatch")
+            return self.trip("action session mismatch", now)
         if sequence <= 0:
-            return self.trip("invalid action sequence")
+            return self.trip("invalid action sequence", now)
         # Resynchronize gaps only while booting or idle; always reject replay.
         if self.action_sequence is not None and (
             sequence <= self.action_sequence
@@ -194,22 +255,22 @@ class ActionGate:
         ):
             if self.mode == Mode.HOLDING:
                 self.action_at = None
-            return self.trip("action out of sequence")
+            return self.trip("action out of sequence", now)
         age = wall_now - stamp
         if (
             not math.isfinite(age)
-            or not -self.limits.future_tolerance <= age <= self.limits.action_age
+            or not -STAMP_SANITY_SECONDS <= age <= STAMP_SANITY_SECONDS
         ):
-            return self.trip("stale action or unsynchronized ROS clocks")
+            return self.trip("stale action or unsynchronized ROS clocks", now)
         if self.action_stamp is not None and stamp < self.action_stamp:
-            return self.trip("action timestamp regressed")
+            return self.trip("action timestamp regressed", now)
         if (
             not names
             or len(names) != len(positions)
             or len(set(names)) != len(names)
             or any(not math.isfinite(v) for v in positions)
         ):
-            return self.trip("malformed policy action")
+            return self.trip("malformed policy action", now)
         self.action_sequence, self.action_at, self.action_stamp = sequence, now, stamp
         return self.mode == Mode.RUNNING
 
@@ -269,7 +330,76 @@ class ActionGate:
         if self.mode != Mode.EMERGENCY:
             raise ValueError("Recovery requires emergency mode")
         probe_sequence = self.probe_sequence
-        self.__init__(self.limits, self.blend_steps)
+        self.__init__(self.limits, self.blend_steps, self.freshness_window)
         self.probe_sequence = probe_sequence
         self.mode = Mode.IDLE
         self.reason = "recovered; explicit startup required"
+
+
+# Failure reasons that describe link freshness rather than a hard
+# fault: the gate's own stream trips, the script-path composite built
+# from one, and the Orin-reported degraded details that are themselves
+# freshness or action-stream staleness. Anything else (actuator
+# faults, malformed or replayed actions, Orin resource/load errors)
+# is a hard fault and latches immediately.
+_FRESHNESS_REASONS = (
+    "Orin heartbeat lost",
+    "Orin probe echo lost",
+    "Orin RTT or jitter exceeds limit",
+    "Orin action stream stale",
+)
+_FRESHNESS_DEGRADED_DETAILS = (
+    "policy action stream unavailable",
+    "Pi unavailable",
+    "Pi hardware readiness",
+    "clock exchange",
+    "Pi clock skew",
+    "invalid clock exchange",
+)
+_SCRIPT_LINK_PREFIX = "Link or Foundation lost during script: "
+
+
+def is_freshness_reason(reason):
+    """Whether a gate failure reason belongs to the freshness class."""
+    if reason.startswith(_SCRIPT_LINK_PREFIX):
+        reason = reason.removeprefix(_SCRIPT_LINK_PREFIX)
+    if reason in _FRESHNESS_REASONS:
+        return True
+    if reason.startswith("Orin reported degraded: "):
+        detail = reason.removeprefix("Orin reported degraded: ")
+        return detail.startswith(_FRESHNESS_DEGRADED_DETAILS)
+    return False
+
+
+class FreshnessLatch:
+    """Delays the emergency latch for freshness-class gate failures.
+
+    Action forwarding already stops on the gate trip itself; this only
+    decides when a continuing failure becomes a latched emergency, so a
+    transient gap shorter than the window never latches. The window
+    mirrors HeartbeatRecovery's stability interval in reverse. Hard
+    faults never pass through here: callers latch those immediately.
+    """
+
+    def __init__(self, window=1.0):
+        if not math.isfinite(window) or window <= 0:
+            raise ValueError("Freshness latch window must be positive and finite")
+        self.window = window
+        self.tripped_at = None
+
+    def due(self, reason, now):
+        """Whether this failure should latch an emergency now.
+
+        Freshness-class failures latch only once the failure has
+        persisted for the full window; any other reason latches at
+        once and resets the persistence clock.
+        """
+        if not is_freshness_reason(reason):
+            self.tripped_at = None
+            return True
+        if self.tripped_at is None:
+            self.tripped_at = now
+        return now - self.tripped_at >= self.window
+
+    def clear(self):
+        self.tripped_at = None
