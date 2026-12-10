@@ -259,6 +259,8 @@ def test_transient_heartbeat_gap_never_degrades_a_running_gate():
     probe = gate.probe(10.5)
     assert gate.heartbeat("session", 2, False, probe, 10.51)
     assert gate.mode == Mode.RUNNING
+    assert gate.reason == "Orin action stream stale"
+    assert action(gate, sequence=2, stamp=100.5, wall_now=100.51, now=10.52)
     assert gate.reason == "healthy"
 
 
@@ -609,3 +611,36 @@ def test_blend_origin_must_be_finite_measured_positions(origin):
 def test_invalid_blend_steps_fail_closed(blend_steps):
     with pytest.raises(ValueError, match="Blend steps"):
         ActionGate(blend_steps=blend_steps)
+
+
+def test_action_loss_persistence_survives_healthy_heartbeat_checks():
+    gate = healthy(Mode.RUNNING)
+    assert action(gate)
+    assert not gate.check(10.30)
+    assert gate.mode == Mode.RUNNING
+    for sequence, now in enumerate((10.50, 10.80, 11.00, 11.31), start=2):
+        probe = gate.probe(now)
+        assert gate.heartbeat("session", sequence, False, probe, now + 0.001)
+        assert gate.reason == "Orin action stream stale"
+        assert not gate.check(now + 0.002)
+        assert gate.mode == (Mode.DEGRADED if now >= 11.30 else Mode.RUNNING)
+
+
+def test_fresh_valid_action_restarts_the_loss_persistence_window():
+    gate = healthy(Mode.RUNNING)
+    assert action(gate)
+    assert not gate.check(10.30)
+    probe = gate.probe(10.40)
+    assert gate.heartbeat("session", 2, False, probe, 10.401)
+    assert action(gate, sequence=2, stamp=100.4, wall_now=100.41, now=10.41)
+    assert not gate.check(10.70)
+    for sequence, now in enumerate((10.90, 11.15, 11.35), start=3):
+        probe = gate.probe(now)
+        assert gate.heartbeat("session", sequence, False, probe, now + 0.001)
+        assert not gate.check(now + 0.002)
+    # More than a second since the first loss, less than one since recovery.
+    assert gate.mode == Mode.RUNNING
+    probe = gate.probe(11.71)
+    assert gate.heartbeat("session", 6, False, probe, 11.711)
+    assert not gate.check(11.712)
+    assert gate.mode == Mode.DEGRADED

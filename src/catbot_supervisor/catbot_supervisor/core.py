@@ -226,14 +226,20 @@ class ActionGate:
             if self.rtt is None and not self.probe_seen and self._in_boot_grace(now):
                 return self._wait("waiting for first Orin probe echo")
             return self.trip("Orin RTT or jitter exceeds limit", now)
-        if require_action and (
-            self.action_at is None
-            or not 0 <= now - self.action_at <= self.limits.action_age
-        ):
+        action_fresh = self.action_at is not None and (
+            0 <= now - self.action_at <= self.limits.action_age
+        )
+        if require_action and not action_fresh:
             return self.trip("Orin action stream stale", now)
-        self.freshness_latch.clear()
+        # A healthy link cannot clear persistence while its action stream
+        # is still expired. Recovery must cover every required stream.
+        if action_fresh:
+            self.freshness_latch.clear()
         if self.mode not in (Mode.EMERGENCY, Mode.SHUTDOWN):
-            self.reason = "healthy"
+            if self.mode in (Mode.READY, Mode.RUNNING) and not action_fresh:
+                self.reason = "Orin action stream stale"
+            elif self.freshness_latch.tripped_at is None:
+                self.reason = "healthy"
         return True
 
     def action(self, session, sequence, stamp, wall_now, now, names, positions):
@@ -272,6 +278,8 @@ class ActionGate:
         ):
             return self.trip("malformed policy action", now)
         self.action_sequence, self.action_at, self.action_stamp = sequence, now, stamp
+        self.freshness_latch.clear()
+        self.reason = "healthy"
         return self.mode == Mode.RUNNING
 
     def start(self, now):

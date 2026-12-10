@@ -366,3 +366,9 @@ def test_recording_auto_start_is_the_supervisor_default():
     from catbot_supervisor.configuration import ORIN_DEFAULTS
 
     assert ORIN_DEFAULTS["recording_auto_start"] is True
+
+
+def test_future_pi_probe_receipt_does_not_keep_lease_alive():
+    from catbot_supervisor.preflight import pi_lease_lost
+
+    assert pi_lease_lost(10.1, 10.0, 1.0, started_at=0.0)

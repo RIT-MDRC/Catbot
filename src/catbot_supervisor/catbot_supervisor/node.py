@@ -43,6 +43,7 @@ from catbot_supervisor.core import (
     ActionGate,
     Limits,
     Mode,
+    is_freshness_reason,
     status_bool,
     status_float,
     status_sequence,
@@ -858,6 +859,19 @@ class RpiSupervisor(Node):
         self.last_compute_warning = warning
 
     def enter_emergency(self, reason, *, hold_healthy=False):
+        if reason in (
+            "waiting for first Orin heartbeat",
+            "waiting for first Orin probe echo",
+        ):
+            # The gate produces these only during its bounded boot grace.
+            # Forwarding is blocked; no previously observed stream was lost.
+            return
+        if is_freshness_reason(reason) and not self.gate.freshness_latch.due(
+            reason, time.monotonic()
+        ):
+            # Gate checks already block forwarding. All paths into emergency,
+            # including timer/script checks, must honor the configured window.
+            return
         if self.policy_enable is not None:
             self.finish_policy_enable(False, reason)
         self.manual.targets.clear()

@@ -28,7 +28,7 @@ def pi_lease_lost(received, now, timeout, started_at, grace=BOOT_GRACE_SECONDS):
     """
     if received is None:
         return now - started_at > grace
-    return now - received > timeout
+    return not 0 <= now - received <= timeout
 
 
 def wait_out_refusal(probe, timeout, *, clock, sleep, interval=0.05):

@@ -268,3 +268,65 @@ def test_orin_reports_waiting_not_stale_before_first_status(adapters, monkeypatc
     now[0] = 111.0
     assert node.policy_start_reason() == "Pi hardware readiness stale"
     assert node.pi_hardware_reason == "Pi hardware readiness stale"
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Orin action stream stale",
+        "Orin heartbeat lost",
+        "Link or Foundation lost during script: Orin probe echo lost",
+    ],
+)
+def test_pi_emergency_entry_honors_freshness_window(adapters, monkeypatch, reason):
+    module, _ = adapters
+    now = [100.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+    node = pi_for_enable(module)
+    node.gate = module.ActionGate(freshness_window=1.0)
+    node.gate.mode = module.Mode.RUNNING
+    node.manual.targets = {"axis": 10.0}
+    node.recovery_generation = 0
+    node.heartbeat_recovery = Mock()
+    node.hold_healthy = False
+    node.emergency_steps = list
+    node.runner.start = Mock()
+    node.enter_emergency(reason)
+    assert node.gate.mode == module.Mode.RUNNING
+    node.stop_policy.assert_not_called()
+    assert node.manual.targets
+    now[0] += 0.99
+    node.enter_emergency(reason)
+    node.stop_policy.assert_not_called()
+    now[0] += 0.02
+    node.enter_emergency(reason)
+    assert node.gate.mode == module.Mode.EMERGENCY
+    node.stop_policy.assert_called_once()
+    assert not node.manual.targets
+
+
+def test_pi_hardware_fault_never_waits_for_freshness_window(adapters):
+    module, _ = adapters
+    node = pi_for_enable(module)
+    node.gate = module.ActionGate(freshness_window=1.0)
+    node.gate.mode = module.Mode.RUNNING
+    node.manual.targets = {"axis": 10.0}
+    node.recovery_generation = 0
+    node.heartbeat_recovery = Mock()
+    node.hold_healthy = False
+    node.emergency_steps = list
+    node.runner.start = Mock()
+    node.enter_emergency("Foundation actuator fault: axis")
+    assert node.gate.mode == module.Mode.EMERGENCY
+    node.stop_policy.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "reason", ["waiting for first Orin heartbeat", "waiting for first Orin probe echo"]
+)
+def test_pi_boot_waiting_does_not_become_a_false_emergency(adapters, reason):
+    module, _ = adapters
+    node = pi_for_enable(module)
+    node.enter_emergency(reason)
+    assert node.gate.mode == module.Mode.HOLDING
+    node.stop_policy.assert_not_called()

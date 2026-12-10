@@ -217,10 +217,19 @@ holding, and running require consecutive action sequences; a gap while ready or
 running triggers the existing fail-latched emergency path. A gap while holding
 invalidates action freshness, so a run request cannot use the prior action.
 
-The watchdog remains fail-latched. There is no automatic policy restart. A stale
-250 ms action stream is reported as degraded; the Pi owns sequence verdicts and
-emergency/recovery. Losing the Pi's probes for 500 ms cancels queued restarts and
-stops every registered job.
+There is no automatic policy restart. Pi action/heartbeat freshness defaults are
+500 ms and 1 second; explicit launch settings take precedence. A freshness
+violation blocks forwarding immediately and latches emergency if it persists for
+`freshness_latch_seconds` (default 1 second). A recovered heartbeat cannot clear
+an ongoing action-stream failure. Fresh valid actions must pass all gate checks;
+hardware faults, malformed/replayed actions, and sequence faults still latch
+immediately. Before a peer is first observed, bounded boot grace reports waiting
+with motion blocked. Orin's default Pi probe lease is 1 second after first receipt.
+
+The worker warms TorchScript's profiling and optimized execution paths and
+synchronizes CUDA before reporting ready. Preparation publishes no targets and
+does not advance episode history. Policy actions are stamped when published;
+feedback age remains checked separately before publication.
 
 `SupervisorJob` keeps the legacy `name` + `start` fields. Its new `operation`
 field accepts `start`, `stop`, or `restart`; empty uses the legacy bool. Restart
