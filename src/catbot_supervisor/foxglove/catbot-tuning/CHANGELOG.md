@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.6
+
+- Make both actuator panels (tuning and positions) scrollable. Foxglove
+  does not scroll extension panels natively, so content taller than the
+  panel was cut off; each panel now renders into an explicit scroll
+  region (src/scroll.ts) that owns the panel area, handles wheel events
+  itself (pixel and line deltas, consumed so the app never sees them),
+  and keeps native touch scrolling via touch-action: pan-y.
+
 ## 0.1.5
 
 - Raise the speed sliders' maximum from 20 to 50 motor turns/second

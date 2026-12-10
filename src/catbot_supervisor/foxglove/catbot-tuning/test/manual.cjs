@@ -122,6 +122,28 @@ function panel(options = {}) {
   };
 }
 
+test("positions content lives in a scroll region that handles wheel events itself", () => {
+  const p = panel();
+  const root = p.slider.closest("[data-scroll-region]")?.parentElement;
+  const scroller = root?.querySelector("[data-scroll-region]");
+  assert.ok(scroller, "scroll region exists (Foxglove does not scroll panels natively)");
+  assert.equal(root.style.overflow, "hidden");
+  assert.equal(scroller.style.overflowY, "auto");
+  assert.ok(scroller.contains(p.slider), "joint rows render inside the scroll region");
+  let assigned;
+  Object.defineProperty(scroller, "scrollTop", {
+    configurable: true,
+    get: () => assigned ?? 0,
+    set: (v) => { assigned = v; },
+  });
+  const WheelEvent = scroller.ownerDocument.defaultView.WheelEvent;
+  const event = new WheelEvent("wheel", { deltaY: 90, bubbles: true, cancelable: true });
+  scroller.dispatchEvent(event);
+  assert.equal(assigned, 90, "wheel delta scrolls the region");
+  assert.equal(event.defaultPrevented, true, "wheel is consumed so the app never sees it");
+  p.close();
+});
+
 test("manual controls use live bounds, stream latest targets, and lock for policy", () => {
   const p = panel();
   try {

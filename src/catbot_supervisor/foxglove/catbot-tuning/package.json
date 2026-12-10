@@ -4,7 +4,7 @@
   "description": "Actuator speed and acceleration controls",
   "publisher": "rit-mdrc",
   "homepage": "",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "license": "UNLICENSED",
   "main": "./dist/extension.js",
   "keywords": [],

@@ -1,5 +1,7 @@
 import { PanelExtensionContext } from "@foxglove/extension";
 
+import { makeScrollRegion } from "./scroll";
+
 const names = [
   "fla",
   "flf",
@@ -36,8 +38,8 @@ type Row = {
 };
 export function initPositions(context: PanelExtensionContext): () => void {
   const root = context.panelElement;
-  root.style.cssText =
-    "padding:10px;overflow:auto;font:12px system-ui,sans-serif;color:inherit";
+  root.style.cssText = "font:12px system-ui,sans-serif;color:inherit";
+  const scroller = makeScrollRegion(root, "10px");
   const mode = document.createElement("select");
   mode.setAttribute("aria-label", "Command mode");
   for (const [value, label] of [
@@ -239,7 +241,7 @@ export function initPositions(context: PanelExtensionContext): () => void {
     target.style.cssText = "display:block;margin-left:38px;opacity:0.5";
     line.append(label, slider, measured);
     section.append(line, target);
-    root.append(section);
+    scroller.append(section);
     const row: Row = {
       slider,
       measured,
@@ -278,7 +280,7 @@ export function initPositions(context: PanelExtensionContext): () => void {
       row.dragging = false;
     });
   }
-  root.append(details);
+  scroller.append(details);
   if (context.updatePanelSettingsEditor) {
     const updateSettings = () => context.updatePanelSettingsEditor({
       nodes: { general: { label: "General", fields: { commandMode: {
@@ -299,7 +301,7 @@ export function initPositions(context: PanelExtensionContext): () => void {
     });
     updateSettings();
   } else {
-    root.append(mode);
+    scroller.append(mode);
   }
   context.subscribe([
     { topic: positionTopic },

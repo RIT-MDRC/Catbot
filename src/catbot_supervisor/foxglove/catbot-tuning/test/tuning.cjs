@@ -47,6 +47,31 @@ function panel(options = {}) {
   };
 }
 
+test("panel content lives in a scroll region that handles wheel events itself", () => {
+  const p = panel();
+  const scroller = p.element.querySelector("[data-scroll-region]");
+  assert.ok(scroller, "scroll region exists (Foxglove does not scroll panels natively)");
+  assert.equal(p.element.style.overflow, "hidden");
+  assert.equal(scroller.style.overflowY, "auto");
+  assert.ok(scroller.contains(p.row("Abduction speed").section), "rows render inside the scroll region");
+  // jsdom stores no layout scroll offset; capture assignments instead.
+  let assigned;
+  Object.defineProperty(scroller, "scrollTop", {
+    configurable: true,
+    get: () => assigned ?? 0,
+    set: (v) => { assigned = v; },
+  });
+  const WheelEvent = p.element.ownerDocument.defaultView.WheelEvent;
+  const pixels = new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true });
+  scroller.dispatchEvent(pixels);
+  assert.equal(assigned, 120, "pixel wheel delta scrolls the region");
+  assert.equal(pixels.defaultPrevented, true, "wheel is consumed so the app never sees it");
+  const lines = new WheelEvent("wheel", { deltaY: 3, deltaMode: 1, bubbles: true, cancelable: true });
+  scroller.dispatchEvent(lines);
+  assert.equal(assigned, 120 + 3 * 16, "line wheel delta is converted to pixels");
+  p.close();
+});
+
 test("all speed and acceleration controls display a 1 ROS report without warnings or writes", () => {
   const p = panel();
   try {
