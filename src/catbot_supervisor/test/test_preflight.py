@@ -172,6 +172,135 @@ def test_policy_pending_restart_counts_as_present_but_not_active():
     assert restarting["fault"] == ""
 
 
+def test_pi_lease_boot_grace():
+    from catbot_supervisor.preflight import pi_lease_lost
+
+    # Never received: not lost inside the boot grace, lost after it.
+    assert not pi_lease_lost(None, 10.0, 0.5, started_at=0.0)
+    assert not pi_lease_lost(None, 15.0, 0.5, started_at=0.0)
+    assert pi_lease_lost(None, 15.01, 0.5, started_at=0.0)
+    # Received: the plain lease applies regardless of the grace.
+    assert not pi_lease_lost(9.9, 10.0, 0.5, started_at=0.0)
+    assert pi_lease_lost(9.4, 10.0, 0.5, started_at=0.0)
+
+
+def test_wait_out_refusal_returns_as_soon_as_the_probe_clears():
+    from catbot_supervisor.preflight import wait_out_refusal
+
+    clock = {"now": 0.0}
+    answers = iter(["busy", "busy", ""])
+    result = wait_out_refusal(
+        lambda: next(answers),
+        5.0,
+        clock=lambda: clock["now"],
+        sleep=lambda seconds: clock.__setitem__("now", clock["now"] + seconds),
+    )
+    assert result == ""
+    assert clock["now"] == pytest.approx(0.1)
+
+
+def test_wait_out_refusal_surfaces_the_final_refusal_at_the_deadline():
+    from catbot_supervisor.preflight import wait_out_refusal
+
+    clock = {"now": 0.0}
+    calls = {"count": 0}
+
+    def probe():
+        calls["count"] += 1
+        return f"refusal {calls['count']}"
+
+    result = wait_out_refusal(
+        probe,
+        0.2,
+        clock=lambda: clock["now"],
+        sleep=lambda seconds: clock.__setitem__("now", clock["now"] + seconds),
+    )
+    # The refusal from the last sample at the deadline, not the first.
+    assert result == "refusal 5"
+    assert clock["now"] == pytest.approx(0.2)
+
+
+def _fault_lifecycle(fault):
+    return {
+        "state": "awaiting_action",
+        "active": False,
+        "present": True,
+        "fault": fault,
+        "detail": fault,
+    }
+
+
+def test_ground_acquisition_is_named_behind_an_unavailable_stream():
+    from catbot_supervisor.preflight import name_ground_acquisition
+
+    ground = {
+        "enabled": True,
+        "state": "starting",
+        "source_age_seconds": 0.3,
+        "detail": "Waiting for depth ground reference",
+        "error": "",
+    }
+    result = name_ground_acquisition(
+        _fault_lifecycle("policy action stream unavailable"), ground
+    )
+    assert "ground acquiring" in result["fault"]
+    assert "Waiting for depth ground reference" in result["fault"]
+    assert result["detail"] == result["fault"]
+    # Only the naming changes: state and activity are untouched.
+    assert result["state"] == "awaiting_action"
+    assert result["active"] is False
+
+
+@pytest.mark.parametrize(
+    "ground",
+    [
+        {
+            "enabled": False,
+            "state": "starting",
+            "source_age_seconds": 0.1,
+            "detail": "x",
+        },
+        {
+            "enabled": True,
+            "state": "active",
+            "source_age_seconds": 0.1,
+            "detail": "Tracking floor",
+        },
+        {
+            "enabled": True,
+            "state": "starting",
+            "source_age_seconds": None,
+            "detail": "x",
+        },
+        {
+            "enabled": True,
+            "state": "starting",
+            "source_age_seconds": 3.0,
+            "detail": "x",
+        },
+        {"enabled": True, "state": "error", "source_age_seconds": 0.1, "detail": "x"},
+    ],
+)
+def test_ground_acquisition_naming_requires_fresh_acquiring_status(ground):
+    from catbot_supervisor.preflight import name_ground_acquisition
+
+    lifecycle = _fault_lifecycle("policy action stream unavailable")
+    assert name_ground_acquisition(lifecycle, ground) is lifecycle
+
+
+def test_ground_acquisition_naming_ignores_other_faults():
+    from catbot_supervisor.preflight import name_ground_acquisition
+
+    ground = {
+        "enabled": True,
+        "state": "starting",
+        "source_age_seconds": 0.1,
+        "detail": "x",
+    }
+    lifecycle = _fault_lifecycle("policy not ready")
+    assert name_ground_acquisition(lifecycle, ground) is lifecycle
+
+
 @pytest.mark.parametrize(
     "received,now,state",
     [(None, 10, "waiting"), (9, 10, "lost"), (11, 10, "lost"), (9.9, 10, "connected")],

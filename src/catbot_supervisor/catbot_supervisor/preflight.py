@@ -12,6 +12,62 @@ from pathlib import Path
 from catbot_policy.configuration import inference_python
 from catbot_policy.worker_launch import WorkerLaunchSpec
 
+# Bounded boot grace shared by the Orin supervisor's Pi lease decisions:
+# before the first probe has ever been received, an unseen Pi is waiting,
+# not lost, for this long after supervisor start. Job starts stay blocked
+# throughout by the waiting readiness/preflight reasons; only the loss
+# declaration waits for the grace to expire.
+BOOT_GRACE_SECONDS = 15.0
+
+
+def pi_lease_lost(received, now, timeout, started_at, grace=BOOT_GRACE_SECONDS):
+    """Whether the Pi probe lease counts as lost.
+
+    A probe that has never arrived cannot be lost until the boot grace
+    expires; after the first receipt the plain lease applies.
+    """
+    if received is None:
+        return now - started_at > grace
+    return now - received > timeout
+
+
+def wait_out_refusal(probe, timeout, *, clock, sleep, interval=0.05):
+    """Re-check a start-gate refusal probe for a bounded wait.
+
+    Returns "" as soon as the probe clears; otherwise the probe's
+    refusal from the final sample at the deadline, so the surfaced
+    reason is the same one an instantaneous check would have raised.
+    """
+    deadline = clock() + timeout
+    while True:
+        reason = probe()
+        if not reason:
+            return ""
+        if clock() >= deadline:
+            return reason
+        sleep(interval)
+
+
+def name_ground_acquisition(lifecycle, ground):
+    """Surface ground acquisition behind an unavailable action stream.
+
+    The hardware bridge withholds policy feedback until the depth
+    ground estimate first acquires, so the policy publishes nothing
+    and the lifecycle fault reads as a dead stream. When the ground
+    tracker is still in first acquisition, name it instead; the fault
+    itself, its timing, and the state are unchanged.
+    """
+    if lifecycle["fault"] != "policy action stream unavailable":
+        return lifecycle
+    if not ground or not ground.get("enabled") or ground.get("state") != "starting":
+        return lifecycle
+    age = ground.get("source_age_seconds")
+    if age is None or not 0 <= age <= 2.0:
+        return lifecycle
+    detail = ground.get("detail") or "waiting for depth ground reference"
+    reason = f"policy action stream unavailable: ground acquiring ({detail})"
+    return {**lifecycle, "fault": reason, "detail": reason}
+
 
 def pi_link_status(received, now, timeout):
     """Report observed supervisor availability without guessing physical power state."""

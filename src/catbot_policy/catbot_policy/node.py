@@ -357,7 +357,6 @@ class PolicyNode(Node):
             "epoch": self.epoch,
             "accepted": False,
             "action_seen": False,
-            "stamp": self.get_clock().now().to_msg(),
         }
         # A command whose operator stream has gone quiet must not drive
         # the policy forever: past the command timeout the step runs on a
@@ -469,7 +468,11 @@ class PolicyNode(Node):
                         self.action_sequence += 1
                         self.publisher.publish(
                             PolicyAction(
-                                stamp=pending["stamp"],
+                                # Stamp at publish, not at step send: the
+                                # Pi gate's stamp-age budget must not be
+                                # spent on inference and transport time
+                                # during which the action did not exist.
+                                stamp=self.get_clock().now().to_msg(),
                                 session=self.action_session,
                                 sequence=self.action_sequence,
                                 startup_hold=self.startup_hold,

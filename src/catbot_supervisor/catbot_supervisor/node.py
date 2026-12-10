@@ -102,6 +102,7 @@ class RpiSupervisor(Node):
                 self.settings.policy_enable_blend_seconds
                 / self.settings.tick_period_seconds
             ),
+            freshness_window=float(param("freshness_latch_seconds", 1.0)),
         )
         self.gate.probe_sequence = time.monotonic_ns()
         self.body_timeout = float(param("body_timeout", 0.5))

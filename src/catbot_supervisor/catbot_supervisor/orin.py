@@ -35,14 +35,18 @@ from catbot_supervisor.ground_status import GroundStatus
 from catbot_supervisor.jobs import STOP_ESCALATION_TIMEOUT, Jobs
 from catbot_supervisor.offline import OfflineQueue
 from catbot_supervisor.preflight import (
+    BOOT_GRACE_SECONDS,
     ClockMonitor,
     ComputeProbe,
     compute_warning,
+    name_ground_acquisition,
+    pi_lease_lost,
     pi_link_status,
     policy_lifecycle,
     recording_auto_start_reason,
     seconds,
     verdict,
+    wait_out_refusal,
 )
 from catbot_supervisor.system_control import (
     ACTION_DELAY,
@@ -60,6 +64,10 @@ POLICY_STOP_TIMEOUT = STOP_ESCALATION_TIMEOUT + 3.0
 class OrinSupervisor(Node):
     def __init__(self):
         super().__init__("orin_supervisor")
+        # Boot-grace reference for the Pi lease: before the first probe
+        # or status arrives, the Pi is waiting, not lost, until this
+        # much time has passed since supervisor start.
+        self.boot_at = time.monotonic()
 
         def param(name, default):
             return self.declare_parameter(name, ORIN_DEFAULTS.get(name, default)).value
@@ -295,11 +303,20 @@ class OrinSupervisor(Node):
             self.min_disk,
         )
 
+    def pi_status_waiting(self):
+        """No Pi status has ever arrived and the boot grace is running."""
+        return (
+            self.pi_status_sample is None
+            and time.monotonic() - self.boot_at <= BOOT_GRACE_SECONDS
+        )
+
     def policy_start_reason(self):
         if self.simulation_mode:
             return ""
         message = self.current_pi_status()
         if message is None:
+            if self.pi_status_waiting():
+                return "Pi hardware readiness unavailable: waiting for first Pi status"
             return "Pi hardware readiness stale"
         if not message.hardware_ready:
             return message.hardware_readiness_reason or "Pi hardware not ready"
@@ -348,6 +365,43 @@ class OrinSupervisor(Node):
         if reason:
             raise ValueError(reason)
 
+    def start_gate_refusal(self, name):
+        """The refusal a job start would raise right now, or "" to allow it.
+
+        Gate order and message forms match the checks this replaces:
+        the policy-start and lease reasons verbatim, the preflight
+        reason prefixed.
+        """
+        if name == "policy":
+            reason = self.policy_start_reason()
+            if reason:
+                return reason
+        reason = self.preflight_reason()
+        if reason:
+            return "Preflight failed: " + reason
+        if pi_lease_lost(
+            self.probe_at, time.monotonic(), self.lease_timeout, self.boot_at
+        ):
+            return self.pi_status_snapshot()["reason"]
+        return ""
+
+    def wait_for_start_gates(self, name):
+        """Re-sample the start gates briefly before refusing a job start.
+
+        Startup races (DDS discovery, the first Pi probe/status, the
+        clock exchange) resolve in seconds, and the Pi's start script
+        already budgets far longer for the call, so the job service
+        waits out the transient instead of failing on the first
+        instantaneous sample. Instantaneous checks still guard the
+        paths that cannot block (before_start, the tick).
+        """
+        return wait_out_refusal(
+            lambda: self.start_gate_refusal(name),
+            self.start_wait_timeout,
+            clock=time.monotonic,
+            sleep=time.sleep,
+        )
+
     def before_start(self, name):
         now = time.monotonic()
         if name == "policy":
@@ -355,7 +409,7 @@ class OrinSupervisor(Node):
             self.offline.tick(now, idle=False)
             if self.offline.jobs.children:
                 raise ValueError("Offline processes are stopping; retry after cleanup")
-        if self.probe_at is None or now - self.probe_at > self.lease_timeout:
+        if pi_lease_lost(self.probe_at, now, self.lease_timeout, self.boot_at):
             raise ValueError(self.pi_status_snapshot()["reason"])
         reason = self.preflight_reason()
         if reason:
@@ -428,6 +482,8 @@ class OrinSupervisor(Node):
     def pi_hardware_reason(self):
         message = self.current_pi_status()
         if message is None:
+            if self.pi_status_waiting():
+                return "Pi hardware readiness unavailable: waiting for first Pi status"
             return "Pi hardware readiness stale"
         return (
             ""
@@ -535,6 +591,11 @@ class OrinSupervisor(Node):
 
     def current_policy_lifecycle(self, now):
         """The single lifecycle derivation behind heartbeat and get_status."""
+        return name_ground_acquisition(
+            self._policy_lifecycle(now), self.ground.status(now)
+        )
+
+    def _policy_lifecycle(self, now):
         return policy_lifecycle(
             present="policy" in self.jobs.children or "policy" in self.jobs.pending,
             stopping="policy" in self.jobs.stopping,
@@ -575,16 +636,9 @@ class OrinSupervisor(Node):
                 return response
             self.jobs.validate_name(request.name)
             if operation != "stop":
-                if request.name == "policy":
-                    self.require_policy_start()
-                reason = self.preflight_reason()
-                if reason:
-                    raise ValueError("Preflight failed: " + reason)
-                if (
-                    self.probe_at is None
-                    or time.monotonic() - self.probe_at > self.lease_timeout
-                ):
-                    raise ValueError(self.pi_status_snapshot()["reason"])
+                refusal = self.wait_for_start_gates(request.name)
+                if refusal:
+                    raise ValueError(refusal)
             if request.name == "policy" and operation == "stop":
                 # The stop call ends when the policy has actually stopped:
                 # wait_stopped drives the escalation/reaping tick from
@@ -769,7 +823,7 @@ class OrinSupervisor(Node):
             self.get_logger().warning("Compute advisory: " + warning)
             self.compute_warning_at = now
         self.last_compute_warning = warning
-        lease_lost = self.probe_at is None or now - self.probe_at > self.lease_timeout
+        lease_lost = pi_lease_lost(self.probe_at, now, self.lease_timeout, self.boot_at)
         if lease_lost:
             for name in self.jobs.commands:
                 self.jobs.stop(name, now)
