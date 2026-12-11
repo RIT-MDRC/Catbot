@@ -170,16 +170,29 @@ class PolicyNode(Node):
 
     def initialize(self):
         directory = str(self.declare_parameter("recording_directory", "").value)
+        # The supervisor mints one capture session folder per run and
+        # passes it here so the journal and the MCAP bag share it; the
+        # supervisor owns the session metadata and completion marker.
+        # Without it (standalone policy) the journal mints its own
+        # session under recording_directory as before.
+        session_directory = str(
+            self.declare_parameter("recording_session_directory", "").value
+        )
         self.journal = (
             SourceJournal(
-                directory,
+                directory or str(Path(session_directory).parent),
                 {
                     "session": self.action_session,
                     "worker": self.worker.ready,
                     "parameters": self.policy_parameters,
                 },
+                path=session_directory or None,
+                metadata_name=(
+                    "journal-metadata.json" if session_directory else "metadata.json"
+                ),
+                complete_on_close=not session_directory,
             )
-            if directory
+            if directory or session_directory
             else None
         )
         self.recording_status = self.create_publisher(

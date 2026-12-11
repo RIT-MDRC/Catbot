@@ -624,18 +624,29 @@ Foxglove reference: [Service Call panel](https://docs.foxglove.dev/docs/visualiz
 Orin's `/orin/supervisor/job` service reserves `recording` for primary rosbag2
 MCAP capture (`start` / `stop`). Install `ros-humble-rosbag2-storage-mcap` on
 Humble. Bags split every 60 seconds or 256 MiB. `recording_directory` defaults to
-`~/.local/share/catbot/recordings`; metadata includes configuration, run/scenario,
-operator, git revision, bundle identity, and measured clock status. Explicit
-`recording_topics` include policy feedback/actions, state, supervisor status and
-parameter changes. Disk-reserve exhaustion stops the managed bag process.
-Completed sessions rotate to retain ten; active/incomplete captures are preserved.
+`~/.local/share/catbot/recordings`. The supervisor owns one capture session
+folder per run under that root, claimed by both the policy job and the
+recording job: whichever starts first mints the folder, the other attaches to
+it, and it is marked `complete` only once both have stopped. The folder holds
+`metadata.json` (configuration, run/scenario, operator, git revision, bundle
+identity, and measured clock status), the policy journal (below), and the MCAP
+bag under `mcap/` — a recording restarted within the same session writes
+`mcap-2/`, and so on, since rosbag2 refuses an existing output directory.
+Explicit `recording_topics` include policy feedback/actions, state, supervisor
+status and parameter changes. Disk-reserve exhaustion stops the managed bag
+process. Completed sessions rotate to retain ten; active/incomplete captures
+are preserved. The live session folder and its claims are reported as
+`capture` in the supervisor `get_status` response.
 
-The supervised policy also writes a segmented source JSONL backup in this root.
-It freezes feedback/actions before ROS delivery and records gate acknowledgements.
-A bounded writer thread keeps filesystem I/O off control callbacks. Overflow and
-write errors are reported; capture is not claimed lossless under arbitrary disk
-stalls. Segments contain ordered complete lines and both wall and monotonic times;
-an interrupted final partial line can be discarded during recovery.
+The supervised policy writes its segmented source JSONL backup into that same
+session folder (`source-*.jsonl`, with its own `journal-metadata.json`); a
+restarted policy continues the segment numbering rather than appending to the
+previous journal. It freezes feedback/actions before ROS delivery and records
+gate acknowledgements. A bounded writer thread keeps filesystem I/O off
+control callbacks. Overflow and write errors are reported; capture is not
+claimed lossless under arbitrary disk stalls. Segments contain ordered
+complete lines and both wall and monotonic times; an interrupted final partial
+line can be discarded during recovery.
 
 `offline_jobs_json` is a name-to-argv allowlist for rollout/evaluation/replay
 commands. Submit these names through the same job service. Requests coalesce in

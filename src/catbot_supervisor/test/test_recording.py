@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from catbot_policy.recording import SessionRecorder
+from catbot_policy.recording import SessionRecorder, SharedCapture, SourceJournal
 
 
 def test_segment_order_metadata_and_completed_rotation(tmp_path):
@@ -37,7 +37,6 @@ def test_disk_reserve_and_mcap_selection(tmp_path):
 
 
 def test_source_journal_freezes_payload_and_finishes_with_capture_status(tmp_path):
-    from catbot_policy.recording import SourceJournal
 
     journal = SourceJournal(tmp_path, {"session": "test"})
     journal.recorder.min_free_bytes = 0
@@ -93,3 +92,95 @@ def test_stalled_writer_has_bounded_close_and_source_timestamps(tmp_path, monkey
         for line in p.read_text().splitlines()
     ]
     assert [row["wall_ns"] for row in rows[:2]] == [123, 123]
+
+
+def test_shared_capture_one_folder_for_journal_and_mcap(tmp_path):
+    capture = SharedCapture(tmp_path)
+    # Policy claims first and mints the session; recording attaches.
+    session = capture.claim("policy", {"operator": "hiro", "configuration": {}})
+    journal = SourceJournal(
+        tmp_path,
+        {"session": "abc", "worker": {}, "parameters": {}},
+        path=session.path,
+        metadata_name="journal-metadata.json",
+        complete_on_close=False,
+    )
+    journal.recorder.min_free_bytes = 0
+    assert journal.submit("action", {"value": 1})
+    recorder = capture.claim(
+        "recording", {"policy_bundle_id": "bundle-1", "clock": {"offset": 0}}
+    )
+    assert recorder.path == session.path == journal.recorder.path
+    command = recorder.mcap_command(["/policy/action"])
+    assert command[command.index("-o") + 1] == str(session.path / "mcap")
+    # One session folder total, holding both metadata files.
+    assert [p for p in tmp_path.iterdir() if p.is_dir()] == [session.path]
+    metadata = json.loads((session.path / "metadata.json").read_text())
+    assert metadata["operator"] == "hiro"
+    assert metadata["policy_bundle_id"] == "bundle-1"
+    journal_metadata = json.loads((session.path / "journal-metadata.json").read_text())
+    assert journal_metadata["session"] == "abc"
+    journal.close()
+    # Journal close alone does not complete the shared session.
+    assert not (session.path / "complete").exists()
+    assert list(session.path.glob("source-*.jsonl"))
+    capture.release("recording")
+    assert not (session.path / "complete").exists()
+    capture.release("policy")
+    assert (session.path / "complete").exists()
+    assert capture.path is None
+
+
+def test_shared_capture_recording_first_then_policy_reuses(tmp_path):
+    capture = SharedCapture(tmp_path)
+    recorder = capture.claim("recording", {"policy_bundle_id": "bundle-1"})
+    session = capture.claim("policy", {"operator": "hiro"})
+    assert session.path == recorder.path
+    metadata = json.loads((session.path / "metadata.json").read_text())
+    assert metadata == {"policy_bundle_id": "bundle-1", "operator": "hiro"}
+    capture.release("policy")
+    capture.release("recording")
+    # The next run mints a fresh session instead of reusing the old one.
+    assert capture.claim("policy", {}).path != session.path
+    capture.close()
+
+
+def test_mcap_restart_in_shared_session_takes_next_name(tmp_path):
+    capture = SharedCapture(tmp_path)
+    recorder = capture.claim("recording", {})
+    first = recorder.mcap_command(["/policy/action"])
+    (recorder.path / "mcap").mkdir()  # rosbag2 creates its output dir
+    second = recorder.mcap_command(["/policy/action"])
+    assert first[first.index("-o") + 1].endswith("/mcap")
+    assert second[second.index("-o") + 1].endswith("/mcap-2")
+    capture.close()
+
+
+def test_attached_journal_continues_segment_numbering(tmp_path):
+    capture = SharedCapture(tmp_path)
+    session = capture.claim("policy", {})
+    first = SourceJournal(
+        tmp_path,
+        {},
+        path=session.path,
+        metadata_name="journal-metadata.json",
+        complete_on_close=False,
+    )
+    first.recorder.min_free_bytes = 0
+    assert first.submit("action", {"value": 1})
+    first.close()
+    # A restarted policy attaches to the same folder and writes a new
+    # segment instead of appending its restarted sequence to the old one.
+    second = SourceJournal(
+        tmp_path,
+        {},
+        path=session.path,
+        metadata_name="journal-metadata.json",
+        complete_on_close=False,
+    )
+    second.recorder.min_free_bytes = 0
+    assert second.submit("action", {"value": 2})
+    second.close()
+    segments = sorted(p.name for p in session.path.glob("source-*.jsonl"))
+    assert segments == ["source-000000.jsonl", "source-000001.jsonl"]
+    capture.close()

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import rclpy
 from catbot_policy.configuration import POLICY_DEFAULTS
-from catbot_policy.recording import SessionRecorder
+from catbot_policy.recording import SharedCapture
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
@@ -197,7 +197,9 @@ class OrinSupervisor(Node):
                 ],
             )
         )
-        self.recording = None
+        # One capture session folder per run, claimed by the policy job
+        # (source journal) and the recording job (MCAP bag) alike.
+        self.capture = SharedCapture(self.recording_root)
         self.recording_auto_start = bool(param("recording_auto_start", True))
         self.recording_auto_suppressed = False
         self.recording_attempt_at = float("-inf")
@@ -265,6 +267,9 @@ class OrinSupervisor(Node):
             **self.policy_parameters,
             "action_session": self.session,
             "recording_directory": self.recording_root,
+            "recording_session_directory": (
+                str(self.capture.path) if self.capture.path is not None else ""
+            ),
             "simulation_mode": self.simulation_mode,
             "supervised_actions": True,
             "require_provider_contract": True,
@@ -415,10 +420,8 @@ class OrinSupervisor(Node):
         if reason:
             raise ValueError("Preflight failed: " + reason)
         if name == "recording":
-            if self.recording is not None:
-                self.recording.close()
-            self.recording = SessionRecorder(
-                self.recording_root,
+            recorder = self.capture.claim(
+                "recording",
                 {
                     **self.tags,
                     "operator": self.operator,
@@ -427,10 +430,21 @@ class OrinSupervisor(Node):
                     "clock": self.clock.status(now),
                 },
             )
-            self.jobs.commands[name] = self.recording.mcap_command(
-                self.recording_topics
-            )
+            self.jobs.commands[name] = recorder.mcap_command(self.recording_topics)
         if name == "policy":
+            # Claim (or mint) the shared capture session before building
+            # the policy command so the journal attaches to the same
+            # folder the recording job writes its MCAP bag into. The
+            # bundle id is not known yet; the recording claim merges it
+            # into the session metadata when it starts.
+            self.capture.claim(
+                "policy",
+                {
+                    **self.tags,
+                    "operator": self.operator,
+                    "configuration": self.policy_parameters,
+                },
+            )
             self.session = uuid.uuid4().hex
             self.sequence = self.action_sequence = 0
             self.action_at = None
@@ -722,6 +736,12 @@ class OrinSupervisor(Node):
                     "last_start_failure": self.last_start_failure,
                     "hardware_readiness_reason": self.pi_hardware_reason,
                 },
+                "capture": {
+                    "directory": (
+                        str(self.capture.path) if self.capture.path is not None else ""
+                    ),
+                    "claims": sorted(self.capture.claims),
+                },
                 "preflight": {
                     "passed": not self.preflight_reason(),
                     "reason": self.preflight_reason(),
@@ -827,13 +847,19 @@ class OrinSupervisor(Node):
         if lease_lost:
             for name in self.jobs.commands:
                 self.jobs.stop(name, now)
-        if self.recording is not None:
-            if shutil.disk_usage(self.recording.path).free < self.min_disk:
-                self.jobs.stop("recording", now)
-            if "recording" not in self.jobs.children:
-                self.recording.close()
-                self.recording = None
+        if (
+            "recording" in self.capture.claims
+            and self.capture.path is not None
+            and shutil.disk_usage(self.capture.path).free < self.min_disk
+        ):
+            self.jobs.stop("recording", now)
         self.jobs.tick(now)
+        # Release each capture claim once its job has actually stopped
+        # (a pending restart keeps its claim); the session folder is
+        # marked complete when the last claim goes.
+        for name in ("policy", "recording"):
+            if name in self.capture.claims and self.jobs.is_stopped(name):
+                self.capture.release(name)
         pi = self.current_pi_status()
         self.offline.tick(
             now,
@@ -848,7 +874,7 @@ class OrinSupervisor(Node):
         if not recording_auto_start_reason(
             enabled=self.recording_auto_start,
             suppressed=self.recording_auto_suppressed,
-            active=self.recording is not None
+            active="recording" in self.capture.claims
             or "recording" in self.jobs.children
             or "recording" in self.jobs.pending,
             policy_active="policy" in self.jobs.children,
@@ -898,8 +924,7 @@ class OrinSupervisor(Node):
         self.compute.close()
         self.offline.close()
         self.jobs.close()
-        if self.recording is not None:
-            self.recording.close()
+        self.capture.close()
         return super().destroy_node()
 
 

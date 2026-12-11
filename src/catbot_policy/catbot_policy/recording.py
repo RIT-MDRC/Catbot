@@ -12,6 +12,18 @@ from pathlib import Path
 
 
 class SessionRecorder:
+    """One capture session folder under a recordings root.
+
+    By default each recorder mints its own ``<timestamp>-<uuid>`` folder.
+    Passing ``path`` attaches to a folder another recorder already minted,
+    so the policy source journal and the supervisor MCAP bag for one run
+    share a single session directory instead of creating lookalike
+    siblings. Attaching writers use their own ``metadata_name`` and leave
+    the ``complete`` marker to the session owner
+    (``complete_on_close=False``); retention rotation runs only when a
+    session is minted, once per session.
+    """
+
     def __init__(
         self,
         root,
@@ -20,6 +32,9 @@ class SessionRecorder:
         segment_bytes=16777216,
         min_free_bytes=1073741824,
         retain=10,
+        path=None,
+        metadata_name="metadata.json",
+        complete_on_close=True,
     ):
         if (
             any(
@@ -31,22 +46,58 @@ class SessionRecorder:
             or retain < 1
         ):
             raise ValueError("invalid recording limits")
+        if Path(metadata_name).name != metadata_name or not metadata_name:
+            raise ValueError("metadata_name must be a plain file name")
         encoded_metadata = json.dumps(metadata, allow_nan=False, indent=2)
         self.root = Path(root).expanduser()
         self.root.mkdir(parents=True, exist_ok=True)
         self.segment_bytes, self.min_free_bytes = segment_bytes, min_free_bytes
-        self.path = self.root / (
-            time.strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex
-        )
-        self.path.mkdir()
+        self.complete_on_close = complete_on_close
+        minted = path is None
+        if minted:
+            self.path = self.root / (
+                time.strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex
+            )
+            self.path.mkdir()
+        else:
+            self.path = Path(path).expanduser()
+            self.path.mkdir(parents=True, exist_ok=True)
+            # A session being written again is not complete, whatever a
+            # previous owner left behind; retention must not reap it.
+            (self.path / "complete").unlink(missing_ok=True)
         self.stream = None
-        self.index = self.sequence = 0
-        (self.path / "metadata.json").write_text(encoded_metadata)
-        completed = sorted(
-            p for p in self.root.iterdir() if p.is_dir() and (p / "complete").is_file()
-        )
-        for old in completed[: max(0, len(completed) - retain + 1)]:
-            shutil.rmtree(old)
+        # Continue after any journal segments already in a shared folder
+        # rather than appending a restarted sequence to the last one.
+        existing = [
+            int(segment.name[7:13])
+            for segment in self.path.glob("source-??????.jsonl")
+            if segment.name[7:13].isdigit()
+        ]
+        self.index = max(existing, default=-1) + 1
+        self.sequence = 0
+        (self.path / metadata_name).write_text(encoded_metadata)
+        if minted:
+            completed = sorted(
+                p
+                for p in self.root.iterdir()
+                if p.is_dir() and (p / "complete").is_file()
+            )
+            for old in completed[: max(0, len(completed) - retain + 1)]:
+                shutil.rmtree(old)
+
+    def update_metadata(self, metadata):
+        """Merge fields into the session metadata.json in place."""
+        target = self.path / "metadata.json"
+        merged = {}
+        if target.is_file():
+            try:
+                existing = json.loads(target.read_text())
+            except ValueError:
+                existing = {}
+            if isinstance(existing, dict):
+                merged = existing
+        merged.update(metadata)
+        target.write_text(json.dumps(merged, allow_nan=False, indent=2))
 
     def append(self, kind, payload):
         self.append_encoded(encode_event(kind, payload, self.sequence))
@@ -72,7 +123,8 @@ class SessionRecorder:
 
     def close(self):
         self._close_segment()
-        (self.path / "complete").touch()
+        if self.complete_on_close:
+            (self.path / "complete").touch()
 
     def mcap_command(self, topics, *, duration=60, size=268435456):
         if not topics or any(
@@ -81,6 +133,13 @@ class SessionRecorder:
             raise ValueError("explicit absolute recording topics required")
         if duration <= 0 or size <= 0:
             raise ValueError("positive split limits required")
+        # rosbag2 refuses an existing output directory, so a recording
+        # restarted inside a shared session takes the next free name.
+        output = self.path / "mcap"
+        suffix = 2
+        while output.exists():
+            output = self.path / f"mcap-{suffix}"
+            suffix += 1
         return [
             "ros2",
             "bag",
@@ -88,13 +147,54 @@ class SessionRecorder:
             "-s",
             "mcap",
             "-o",
-            str(self.path / "mcap"),
+            str(output),
             "--max-bag-duration",
             str(duration),
             "--max-bag-size",
             str(size),
             *topics,
         ]
+
+
+class SharedCapture:
+    """The supervisor-owned capture session shared by policy and recording.
+
+    The first claimant (policy start or a manual recording start) mints
+    the session folder; the other attaches to the same folder. The
+    session is marked complete only once every claim is released, so a
+    recording that stops mid-run, or a policy that stops while a manual
+    recording continues, does not complete (and expose to retention) a
+    folder still being written.
+    """
+
+    def __init__(self, root):
+        self.root = root
+        self.recorder = None
+        self.claims = set()
+
+    @property
+    def path(self):
+        return self.recorder.path if self.recorder is not None else None
+
+    def claim(self, name, metadata):
+        if self.recorder is None:
+            self.recorder = SessionRecorder(self.root, metadata)
+        else:
+            self.recorder.update_metadata(metadata)
+        self.claims.add(name)
+        return self.recorder
+
+    def release(self, name):
+        self.claims.discard(name)
+        if self.recorder is not None and not self.claims:
+            self.recorder.close()
+            self.recorder = None
+
+    def close(self):
+        self.claims.clear()
+        if self.recorder is not None:
+            self.recorder.close()
+            self.recorder = None
 
 
 def encode_event(kind, payload, sequence):
@@ -118,11 +218,26 @@ def encode_event(kind, payload, sequence):
 class SourceJournal:
     """Single-producer capture with bounded memory and bounded shutdown waiting."""
 
-    def __init__(self, root, metadata, capacity=1024):
+    def __init__(
+        self,
+        root,
+        metadata,
+        capacity=1024,
+        *,
+        path=None,
+        metadata_name="metadata.json",
+        complete_on_close=True,
+    ):
         if type(capacity) is not int or capacity < 1:
             raise ValueError("journal capacity must be positive")
         self.queue = queue.Queue(maxsize=capacity)
-        self.recorder = SessionRecorder(root, metadata)
+        self.recorder = SessionRecorder(
+            root,
+            metadata,
+            path=path,
+            metadata_name=metadata_name,
+            complete_on_close=complete_on_close,
+        )
         self.dropped = 0
         self.error = ""
         self.closed = False
