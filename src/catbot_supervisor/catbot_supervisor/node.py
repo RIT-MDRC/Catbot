@@ -175,6 +175,7 @@ class RpiSupervisor(Node):
         self.orin_load_error = ""
         self.orin_bundle_id = ""
         self.policy_enable = None
+        self.policy_startup_error = ""
         self.remote_stop_at = float("-inf")
         self.emergency_attempt = float("-inf")
         self.hold_healthy = False
@@ -1196,7 +1197,7 @@ class RpiSupervisor(Node):
                 actuator_positions=list(self.positions.values()),
                 hardware_ready=not bool(hardware_reason),
                 hardware_readiness_reason=hardware_reason,
-                policy_startup_error="",
+                policy_startup_error=status_string(self.policy_startup_error),
                 operator_prompt=SupervisorOperatorPrompt(
                     id=status_string("" if prompt is None else prompt.get("id", "")),
                     text=status_string(
@@ -1293,6 +1294,7 @@ class RpiSupervisor(Node):
 
     def finish_policy_enable(self, success, reason):
         pending, self.policy_enable = self.policy_enable, None
+        self.policy_startup_error = "" if success else reason
         if not success:
             self.get_logger().error("Policy enable failed: " + reason)
             if self.gate.mode not in (Mode.EMERGENCY, Mode.SHUTDOWN):
@@ -1327,6 +1329,20 @@ class RpiSupervisor(Node):
                 "Policy enable timed out waiting for fresh measured-pose action: "
                 + self.gate.last_rejection
             )
+        elif pending["job"] is None:
+            if not pending["profile"].done():
+                return
+            try:
+                result = pending["profile"].result()
+                if result is None or not result.success:
+                    raise ValueError(
+                        getattr(result, "message", "Profile limits failed")
+                    )
+                pending["job"] = self.jobs.call_async(
+                    SupervisorJob.Request(name="policy", operation="restart")
+                )
+            except (ValueError, RuntimeError, OSError) as error:
+                self.fail_policy_enable(str(error))
         elif pending["job"].done() and not pending["accepted"]:
             try:
                 result = pending["job"].result()
@@ -1358,6 +1374,8 @@ class RpiSupervisor(Node):
                 raise ValueError(reason)
             if not self.jobs.service_is_ready():
                 raise ValueError("Orin job service unavailable")
+            if not self.motor.service_is_ready():
+                raise ValueError("Foundation motor service unavailable")
             now = time.monotonic()
             pending = {
                 "previous_session": self.gate.session,
@@ -1370,13 +1388,18 @@ class RpiSupervisor(Node):
             preparing = True
             self.script_link_required = False
             self.gate.reason = "preparing policy enable; forwarding disabled"
-            pending["job"] = self.jobs.call_async(
-                SupervisorJob.Request(name="policy", operation="restart")
+            self.policy_startup_error = ""
+            pending["job"] = None
+            pending["profile"] = self.motor.call_async(
+                MotorCommand.Request(
+                    actuator_names=list(self.names), operation="trajectory_default"
+                )
             )
             self.policy_enable = pending
             await pending["done"]
             response.success, response.message = pending["result"]
         except (ValueError, RuntimeError, OSError) as error:
+            self.policy_startup_error = str(error)
             self.get_logger().error("Policy enable rejected: " + str(error))
             if preparing and self.policy_enable is None:
                 self.gate.mode = Mode.HOLDING

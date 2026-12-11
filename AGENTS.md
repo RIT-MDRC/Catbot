@@ -54,9 +54,9 @@ changes to one do not update the other.
   pitch) applied once, at the drive boundary. Specify and enforce
   trajectory velocity/acceleration limits at the actuation level,
   not in motor turns per second.
-- Policy-side startup/activation rate limiting is done in joint space
-  (per-joint degrees per second). Motor-speed safety is enforced at
-  the drive (trap-traj limits), never by policy-side motor math.
+- Policy startup uses the bundle cosine blend in joint space. Motor-speed
+  safety is enforced at the drive (trap-traj limits), never by policy-side
+  rate limiting or motor math.
 
 ## Required verification
 

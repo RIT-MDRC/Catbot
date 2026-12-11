@@ -85,11 +85,14 @@ def body_io(monkeypatch):
         motion_inhibited=False,
         emergency_disarm=False,
         invalid_kinematics=set(),
+        calibration_capped=set(),
         heartbeat_timeout_seconds=0.4,
         encoder_timeout_seconds=0.2,
         error_request_period_seconds=1.0,
         gain_scale_step=0.05,
     )
+    restore_limits = module.BodyControlNode._restore_calibration_limits
+    node._restore_calibration_limits = lambda: restore_limits(node)
     node._ready_motor_names = lambda **kwargs: (
         module.BodyControlNode._ready_motor_names(node, **kwargs)
     )
@@ -883,3 +886,82 @@ def test_legacy_hardware_file_does_not_claim_profile_agreement(body_io, monkeypa
     module.BodyControlNode._configure_hardware(node, "/hardware/custom.json", "")
     configure.assert_called_once_with("/hardware/custom.json")
     node.create_publisher.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["idle", "emergency", "fault_stop", "recover"])
+def test_stop_restores_all_capped_axes_even_if_recovery_is_rejected(
+    body_io, monkeypatch, operation
+):
+    module, node, _ = body_io
+    node.calibration_capped.update(node.actuator_names)
+    restore = Mock(return_value=True)
+    monkeypatch.setattr(
+        module.actuator_actions, "configure_trajectory_default", restore
+    )
+    command(body_io, operation)
+    assert restore.call_args_list == [call("a"), call("b")]
+    assert not node.calibration_capped
+
+
+def test_restore_failure_is_reported_and_retried(body_io, monkeypatch):
+    module, node, _ = body_io
+    node.calibration_capped.update(node.actuator_names)
+    restore = Mock(side_effect=[False, True, True])
+    monkeypatch.setattr(
+        module.actuator_actions, "configure_trajectory_default", restore
+    )
+    result = command(body_io, "emergency")
+    assert not result.success and "Profile limit restore failed: a" == result.message
+    assert node.calibration_capped == {"a"}
+    assert command(body_io, "emergency").success
+    assert not node.calibration_capped
+
+
+def test_failed_cap_send_still_restores_partially_configured_axes(body_io, monkeypatch):
+    module, node, _ = body_io
+    cap = Mock(side_effect=[False, True])
+    restore = Mock(return_value=True)
+    monkeypatch.setattr(module.actuator_actions, "configure_trajectory_capped", cap)
+    monkeypatch.setattr(
+        module.actuator_actions, "configure_trajectory_default", restore
+    )
+    request = SimpleNamespace(
+        actuator_names=["a", "b"],
+        operation="trajectory_cap",
+        state=0,
+        value=3.0,
+        accel_value=2.0,
+    )
+    result = module.BodyControlNode._motor_command(node, request, SimpleNamespace())
+    assert not result.success
+    assert node.calibration_capped == {"a", "b"}
+    assert command(body_io, "emergency").success
+    assert restore.call_args_list == [call("a"), call("b")]
+
+
+def test_shutdown_restores_caps_before_closing_can(body_io, monkeypatch):
+    module, node, _ = body_io
+    node.calibration_capped.update(node.actuator_names)
+    events = []
+    monkeypatch.setattr(
+        module.motor_actions,
+        "set_axis_state",
+        lambda name, state: events.append(("idle", name)),
+    )
+    monkeypatch.setattr(
+        module.actuator_actions,
+        "configure_trajectory_default",
+        lambda name: events.append(("restore", name)) or True,
+    )
+    monkeypatch.setattr(module.can_actions, "get_names", lambda: ("can0",))
+    monkeypatch.setattr(
+        module.can_actions, "close", lambda name: events.append(("close", name))
+    )
+    module.BodyControlNode.shutdown_hardware(node)
+    assert events == [
+        ("idle", "a"),
+        ("idle", "b"),
+        ("restore", "a"),
+        ("restore", "b"),
+        ("close", "can0"),
+    ]

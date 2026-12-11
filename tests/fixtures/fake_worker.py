@@ -47,7 +47,7 @@ else:
         else {
             "version": 1,
             "type": "ready",
-            "hardware_startup_version": 2,
+            "hardware_startup_version": 3,
             "verified": True,
             "bundle_id": fixture["metadata"]["policy_sha256"],
             "metadata": fixture["metadata"],
@@ -99,26 +99,6 @@ else:
                 "positions_degrees": fixture["degrees"],
                 "inference_seconds": 0.001,
             }
-            if request.get("startup_activation_rate") is not None:
-                import math
-
-                mapping = ready["mapping"]
-                response["positions_degrees"] = [
-                    min(
-                        hi,
-                        max(
-                            lo,
-                            math.degrees((bounds[0] + bounds[1]) / 2) * sign + offset,
-                        ),
-                    )
-                    for bounds, sign, offset, lo, hi in zip(
-                        ready["metadata"]["policy_contract"]["control_ranges"],
-                        mapping["signs"],
-                        mapping["offsets_degrees"],
-                        mapping["minimum_degrees"],
-                        mapping["maximum_degrees"],
-                    )
-                ]
             if request.get("startup_hold"):
                 import math
 

@@ -53,6 +53,7 @@ def adapters(monkeypatch):
 def pi_for_enable(module):
     node = object.__new__(module.RpiSupervisor)
     node.policy_enable = None
+    node.policy_startup_error = ""
     node.get_logger = Mock(return_value=Mock())
     node.manual = SimpleNamespace(active=lambda: False)
     node.runner = SimpleNamespace(active=False)
@@ -61,6 +62,16 @@ def pi_for_enable(module):
     )
     node.local_reason = lambda: ""
     node.stop_policy = Mock()
+    node.names = ("a", "b")
+
+    def profile_sent(request):
+        future = asyncio.Future()
+        future.set_result(SimpleNamespace(success=True))
+        return future
+
+    node.motor = SimpleNamespace(
+        service_is_ready=lambda: True, call_async=Mock(side_effect=profile_sent)
+    )
     node.jobs = SimpleNamespace(service_is_ready=lambda: True, call_async=Mock())
     node.settings = SimpleNamespace(policy_startup_timeout_seconds=3)
     return node
@@ -83,6 +94,7 @@ def test_enable_rechecks_recovered_hardware_on_explicit_retry(adapters):
         node.jobs.call_async.return_value = job
         retry = asyncio.create_task(node.run(None, SimpleNamespace()))
         await asyncio.sleep(0)
+        node.update_policy_enable(module.time.monotonic())
         node.jobs.call_async.assert_called_once()
         assert not retry.done()
         node.finish_policy_enable(True, "running from current measured pose")
@@ -100,6 +112,13 @@ def test_enable_restarts_even_an_existing_policy_and_waits_for_activation(adapte
         node.jobs.call_async.return_value = job
         task = asyncio.create_task(node.run(None, SimpleNamespace()))
         await asyncio.sleep(0)
+        node.jobs.call_async.assert_not_called()
+        profile = node.motor.call_async.call_args.args[0]
+        assert profile.operation == "trajectory_default" and profile.actuator_names == [
+            "a",
+            "b",
+        ]
+        node.update_policy_enable(module.time.monotonic())
         request = node.jobs.call_async.call_args.args[0]
         assert request.name == "policy" and request.operation == "restart"
         assert node.gate.mode == module.Mode.BOOT
@@ -128,6 +147,7 @@ def test_failed_enable_closes_forwarding_and_preserves_specific_reason(
         task = asyncio.create_task(node.run(None, SimpleNamespace()))
         await asyncio.sleep(0)
         now = module.time.monotonic()
+        node.update_policy_enable(now)
         if failure == "service":
             job.set_result(
                 SimpleNamespace(success=False, message="knee outside policy range")
@@ -244,12 +264,19 @@ def test_orin_rejects_missing_stale_and_future_status_without_reusing_positions(
 
 def test_start_service_transport_failure_leaves_a_clearable_closed_gate(adapters):
     module, _ = adapters
-    node = pi_for_enable(module)
-    node.jobs.call_async.side_effect = OSError("Orin transport failed")
-    result = asyncio.run(node.run(None, SimpleNamespace()))
-    assert not result.success and "transport failed" in result.message
-    assert node.gate.mode == module.Mode.HOLDING
-    assert node.policy_enable is None
+
+    async def exercise():
+        node = pi_for_enable(module)
+        node.jobs.call_async.side_effect = OSError("Orin transport failed")
+        task = asyncio.create_task(node.run(None, SimpleNamespace()))
+        await asyncio.sleep(0)
+        node.update_policy_enable(module.time.monotonic())
+        result = await task
+        assert not result.success and "transport failed" in result.message
+        assert node.gate.mode == module.Mode.HOLDING
+        assert node.policy_enable is None
+
+    asyncio.run(exercise())
 
 
 def test_orin_reports_waiting_not_stale_before_first_status(adapters, monkeypatch):
@@ -330,3 +357,35 @@ def test_pi_boot_waiting_does_not_become_a_false_emergency(adapters, reason):
     node.enter_emergency(reason)
     assert node.gate.mode == module.Mode.HOLDING
     node.stop_policy.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["send", "exception"])
+def test_profile_limit_failure_prevents_worker_start_and_surfaces_in_status(
+    adapters, failure
+):
+    module, _ = adapters
+
+    async def exercise():
+        node = pi_for_enable(module)
+        profile = asyncio.Future()
+        node.motor.call_async.side_effect = None
+        node.motor.call_async.return_value = profile
+        task = asyncio.create_task(node.run(None, SimpleNamespace()))
+        await asyncio.sleep(0)
+        node.update_policy_enable(module.time.monotonic())
+        node.jobs.call_async.assert_not_called()
+        if failure == "send":
+            profile.set_result(
+                SimpleNamespace(success=False, message="Send failed: knee")
+            )
+        else:
+            profile.set_exception(RuntimeError("Foundation disconnected"))
+        node.update_policy_enable(module.time.monotonic())
+        result = await task
+        assert not result.success
+        assert node.policy_startup_error == result.message
+        assert node.gate.mode == module.Mode.HOLDING
+        node.jobs.call_async.assert_not_called()
+        node.stop_policy.assert_called_once()
+
+    asyncio.run(exercise())
