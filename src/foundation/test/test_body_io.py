@@ -655,7 +655,7 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
     node.actuator_names = tuple(
         axis for axes in module.JOINT_GROUPS.values() for axis in axes
     )
-    node.tuning = {"policy_gain_scale": 0.1}
+    node.tuning = {"policy_gain_scale": 1.0}
     for group, axes in module.JOINT_GROUPS.items():
         node.tuning[f"{group}.speed_motor_turns_s"] = 2.0
         node.tuning[f"{group}.accel_motor_turns_s2"] = 3.0
@@ -691,7 +691,7 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
     assert {call.args[0] for call in acceleration.call_args_list} == set(
         module.JOINT_GROUPS["knee"]
     )
-    node.applied_gain_scale = 0.1
+    node.applied_gain_scale = 1.0
     node.applied_group_scales = {group: 1.0 for group in module.JOINT_GROUPS}
     module.BodyControlNode._apply_gains(node)
     assert node.applied_group_scales["abduction"] == pytest.approx(0.95)

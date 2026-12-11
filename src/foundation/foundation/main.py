@@ -94,7 +94,9 @@ class BodyControlNode(Node):
         self.trajectory_defaults_attempt_at = float("-inf")
         self.trajectory_defaults_error = ""
 
-        self.tuning = {"policy_gain_scale": 0.1}
+        # Neutral by default: configuring per-axis gain baselines later must
+        # not silently apply baseline x 0.1 (Hiro, 2026-12-10).
+        self.tuning = {"policy_gain_scale": 1.0}
         for name in self.actuator_names:
             self.tuning.update(
                 {
@@ -131,7 +133,7 @@ class BodyControlNode(Node):
         validate_tuning(
             {name: value for name, value in self.tuning.items() if value != -1.0}
         )
-        self.applied_gain_scale = 0.1
+        self.applied_gain_scale = self.tuning["policy_gain_scale"]
         self.applied_group_scales = {group: 1.0 for group in JOINT_GROUPS}
         self.gains_dirty = True
         self.add_on_set_parameters_callback(self._tune)
