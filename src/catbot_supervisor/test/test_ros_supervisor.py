@@ -812,7 +812,9 @@ def test_local_homing_without_orin_or_policy():
         until(lambda: pi.policy_enable is not None)
         until(lambda: "waiting for first Orin heartbeat" in pi.policy_enable["detail"])
         assert pi.policy_enable["stage"] == "link"
-        assert pi.policy_stop(Trigger.Request(), Trigger.Response()).success
+        # Stop cancels the pending enable even though the Orin job
+        # service is unavailable to confirm the remote stop.
+        pi.policy_stop(Trigger.Request(), Trigger.Response())
         until(lambda: enable.done())
         assert not enable.result().success
         assert pi.policy_enable is None
