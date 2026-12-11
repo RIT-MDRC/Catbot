@@ -618,3 +618,216 @@ def test_enable_stage_timeout_names_the_stage(adapters, stage):
         assert node.policy_startup_error == result.message
 
     asyncio.run(exercise())
+
+
+@pytest.fixture
+def enable_ports(adapters, monkeypatch):
+    """Drive public adapter callbacks with real decisions and fake ROS I/O."""
+    from catbot_supervisor.manual import ManualControl
+    from catbot_supervisor.rpi_configuration import OperationalSettings
+    from catbot_supervisor.scripts import ScriptRunner
+
+    module, _ = adapters
+    clock = [100.0]
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    class Service:
+        def __init__(self, *, immediate):
+            self.ready = True
+            self.requests = []
+            self.reply = ConcurrentFuture()
+            if immediate:
+                self.reply.set_result(SimpleNamespace(success=True, message="sent"))
+
+        def service_is_ready(self):
+            return self.ready
+
+        def call_async(self, request):
+            self.requests.append(request)
+            return self.reply
+
+    node = object.__new__(module.RpiSupervisor)
+    node.names = ("left", "right")
+    node.settings = OperationalSettings(
+        policy_startup_timeout_seconds=10,
+        policy_link_timeout_seconds=2,
+        policy_trajectory_timeout_seconds=2,
+        policy_job_timeout_seconds=2,
+    )
+    node.gate = module.ActionGate()
+    node.gate.mode = module.Mode.HOLDING
+    node.manual = ManualControl()
+    node.runner = ScriptRunner(node.dispatch, node.satisfied)
+    node.policy_enable = None
+    node.policy_startup_error = ""
+    node.script_link_required = False
+    node.state_cycle = None
+    node.health_sample = {
+        "errors": [],
+        "interface_state": "up",
+        "temperature_c": 40,
+    }
+    node.min_headroom = 10
+    node.max_temperature = 80
+    node.body_timeout = 0.5
+    node.body, node.positions = {}, {}
+    node.body_at = node.positions_at = float("-inf")
+    node.motor = Service(immediate=True)
+    node.jobs = Service(immediate=False)
+    node.get_logger = lambda: Mock()
+    node.get_clock = lambda: SimpleNamespace(
+        now=lambda: SimpleNamespace(nanoseconds=int(clock[0] * 1e9))
+    )
+    commands, acknowledgements = [], []
+    node.output = SimpleNamespace(publish=commands.append)
+    node.acks = SimpleNamespace(publish=acknowledgements.append)
+    heartbeat_sequence = [0]
+
+    def sample(*, session="old", ready=False):
+        node.body_state(
+            SimpleNamespace(
+                actuators=[
+                    SimpleNamespace(
+                        actuator_name=name,
+                        ready=True,
+                        heartbeat_available=True,
+                        axis_state=8,
+                        axis_error_flags=0,
+                        motor_error_flags=0,
+                        encoder_error_flags=0,
+                        sensorless_error_flags=0,
+                        controller_error_flags=0,
+                    )
+                    for name in node.names
+                ]
+            )
+        )
+        node.position_state(
+            SimpleNamespace(
+                actuators=[
+                    SimpleNamespace(actuator_name=name, valid=True, position_degrees=0)
+                    for name in node.names
+                ]
+            )
+        )
+        heartbeat_sequence[0] += 1
+        probe = node.gate.probe(clock[0])
+        node.heartbeat(
+            SimpleNamespace(
+                session=session,
+                sequence=heartbeat_sequence[0],
+                action_sequence=0,
+                policy_active=ready,
+                policy_present=ready,
+                degraded=False,
+                probe_id=probe,
+                reason="",
+                preflight_passed=True,
+                policy_ready=ready,
+                policy_verified=ready,
+                bundle_id="fixture" if ready else "",
+                load_error="",
+            )
+        )
+
+    def advance(seconds):
+        clock[0] += seconds
+        sample()
+        node.update_policy_enable(clock[0])
+
+    sample()
+    return SimpleNamespace(
+        node=node,
+        clock=clock,
+        sample=sample,
+        advance=advance,
+        commands=commands,
+        acknowledgements=acknowledgements,
+    )
+
+
+def test_run_rejects_job_reply_received_after_its_stage_deadline(enable_ports):
+    async def exercise():
+        ports = enable_ports
+        run = asyncio.create_task(ports.node.run(None, SimpleNamespace()))
+        await asyncio.sleep(0)
+        ports.advance(0)
+        ports.clock[0] += 2.01
+        ports.node.jobs.reply.set_result(SimpleNamespace(success=True))
+        ports.advance(0)
+        await asyncio.sleep(0)
+        assert run.done(), "A late job reply must resolve enable as a timeout"
+        result = await run
+        assert not result.success
+        assert "timed out in job stage" in result.message
+        assert not ports.commands
+
+    asyncio.run(exercise())
+
+
+def test_run_rejects_startup_hold_received_after_enable_deadline(enable_ports):
+    async def exercise():
+        ports = enable_ports
+        run = asyncio.create_task(ports.node.run(None, SimpleNamespace()))
+        await asyncio.sleep(0)
+        ports.advance(0)
+        ports.node.jobs.reply.set_result(SimpleNamespace(success=True))
+        ports.advance(0)
+        ports.clock[0] += 10.01
+        ports.sample(session="new", ready=True)
+        ports.node.action(
+            SimpleNamespace(
+                session="new",
+                sequence=1,
+                startup_hold=True,
+                stamp=SimpleNamespace(sec=110, nanosec=10_000_000),
+                command=SimpleNamespace(
+                    actuator_names=["left", "right"], positions_degrees=[0, 0]
+                ),
+            )
+        )
+        ports.node.update_policy_enable(ports.clock[0])
+        result = await run
+        assert not result.success
+        assert "timed out in hold stage" in result.message
+        assert not ports.commands
+        assert ports.acknowledgements[-1].forwarded is False
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("unavailable", ["motor", "jobs"])
+def test_run_waits_for_service_discovery_before_configuring_actuators(
+    enable_ports, unavailable
+):
+    async def exercise():
+        ports = enable_ports
+        service = getattr(ports.node, unavailable)
+        service.ready = False
+        run = asyncio.create_task(ports.node.run(None, SimpleNamespace()))
+        await asyncio.sleep(0)
+        ports.advance(0)
+        assert not ports.node.motor.requests
+        assert not run.done()
+        service.ready = True
+        ports.advance(0)
+        ports.node.jobs.reply.set_result(SimpleNamespace(success=True))
+        ports.advance(0)
+        ports.sample(session="new", ready=True)
+        ports.node.action(
+            SimpleNamespace(
+                session="new",
+                sequence=1,
+                startup_hold=True,
+                stamp=SimpleNamespace(sec=100, nanosec=0),
+                command=SimpleNamespace(
+                    actuator_names=["left", "right"], positions_degrees=[0, 0]
+                ),
+            )
+        )
+        result = await run
+        assert result.success
+        assert ports.commands[-1].positions_degrees == [0, 0]
+        assert ports.acknowledgements[-1].forwarded is True
+
+    asyncio.run(exercise())

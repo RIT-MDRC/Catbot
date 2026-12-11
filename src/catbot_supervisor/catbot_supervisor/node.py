@@ -699,6 +699,9 @@ class RpiSupervisor(Node):
         now = time.monotonic()
         command = message.command
         enabling = self.policy_enable
+        if enabling is not None and now >= enabling["stage_deadline"]:
+            self.fail_policy_enable(self._enable_timeout_reason(enabling))
+            return False
         activate = bool(
             enabling is not None
             and enabling["accepted"]
@@ -1428,6 +1431,10 @@ class RpiSupervisor(Node):
             and self.orin_load_error not in ("loading", "waiting for provider contract")
         ):
             self.fail_policy_enable(self.orin_load_error)
+            return
+        # Expired work cannot acquire a fresh budget by advancing stages.
+        if now >= pending["stage_deadline"]:
+            self.fail_policy_enable(self._enable_timeout_reason(pending))
             return
         # Advance through as many stages as complete this tick; each
         # stage either progresses, waits, or fails the enable.

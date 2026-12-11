@@ -700,3 +700,15 @@ def test_fresh_valid_action_restarts_the_loss_persistence_window():
     assert gate.heartbeat("session", 6, False, probe, 11.711)
     assert not gate.check(11.712)
     assert gate.mode == Mode.DEGRADED
+
+
+def test_replacement_session_requires_its_own_action_before_start():
+    gate = healthy(Mode.HOLDING)
+    assert not action(gate, sequence=7)
+    probe = gate.probe(10.10)
+    assert gate.heartbeat("replacement", 1, False, probe, 10.11)
+    with pytest.raises(ValueError, match="Orin action stream stale"):
+        gate.start(10.12)
+    assert not action(gate, session="replacement", sequence=1, stamp=100.12, now=10.13)
+    gate.start(10.14)
+    assert action(gate, session="replacement", sequence=2, stamp=100.14, now=10.15)

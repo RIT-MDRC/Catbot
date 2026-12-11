@@ -38,6 +38,11 @@ behavior using explicit inputs. Keep the versioned golden fixture for shared
 observation/action compatibility and the ROS tests for real message serialization.
 
 
+CI also publishes `supervisor-coverage.json` with line and branch coverage for
+supervisor behavior. That supplemental run uses the prepared policy-test project
+and a source-directory coverage target so dynamically loaded ROS adapter callbacks
+are included. The root Python 3.10 supervisor suite remains required.
+
 Supervisor checks run in the root Python 3.10 suite:
 
 ```sh
