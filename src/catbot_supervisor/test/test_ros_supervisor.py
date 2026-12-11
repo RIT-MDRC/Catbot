@@ -810,8 +810,8 @@ def test_local_homing_without_orin_or_policy():
         # waiting reason surfaced; operator stop cancels it.
         enable = executor.create_task(pi.run(Trigger.Request(), Trigger.Response()))
         until(lambda: pi.policy_enable is not None)
-        until(lambda: pi.policy_enable["stage"] == "link")
-        assert "waiting for first Orin heartbeat" in pi.policy_enable["detail"]
+        until(lambda: "waiting for first Orin heartbeat" in pi.policy_enable["detail"])
+        assert pi.policy_enable["stage"] == "link"
         assert pi.policy_stop(Trigger.Request(), Trigger.Response()).success
         until(lambda: enable.done())
         assert not enable.result().success
