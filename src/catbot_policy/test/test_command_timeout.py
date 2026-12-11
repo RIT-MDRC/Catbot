@@ -45,7 +45,6 @@ def adapter(monkeypatch):
     node = SimpleNamespace(
         last_tick=None,
         last_step_started=float("-inf"),
-        startup_activation_rate=None,
         startup_hold=False,
         pending=None,
         contract_ready=True,

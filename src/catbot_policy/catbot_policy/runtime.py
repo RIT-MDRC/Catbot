@@ -12,7 +12,7 @@ import torch
 
 from catbot_policy.configuration import REQUIRED_SETTINGS, validate_mapping
 from catbot_policy.files import sha256_file
-from catbot_policy.mapping import actuator_to_joint_radians, joint_to_actuator_degrees
+from catbot_policy.mapping import joint_to_actuator_degrees
 from catbot_policy.protocol import (
     ACTION_NAMES,
     FEEDBACK_FIELDS,
@@ -253,10 +253,9 @@ class PolicyRuntime:
         self.startup_blend_steps = self.settings.get("startup_blend_steps", 0)
         self.startup_action = torch.zeros(12, device=self.device)
         self.startup_step: int | None = None
-        self.startup_limiter = None
         self.startup_hold = False
-        self.startup_targets = None
-        self.startup_published_at = None
+        self.startup_hold_required = False
+        self.startup_hold_published = False
         self.gait_phase = 0.0
         self.gait_blend = 0.0
         self.feedback = None
@@ -337,11 +336,23 @@ class PolicyRuntime:
         self.previous_action_delta = torch.zeros(12, device=self.device)
         self.startup_step = 0
 
-    def prepare_activation(self, rate_degrees_per_second):
-        from catbot_policy.startup import ActivationLimiter
+    def _begin_startup_blend(self, action) -> None:
+        """Explicitly engage the cosine startup blend from a measured pose.
 
-        self.startup_limiter = ActivationLimiter(rate_degrees_per_second)
+        Hiro's decision: keep training's startup blend (deployed bundles
+        carry startup_blend_steps=25; older bundles without the setting
+        default to 0 and blend is a no-op). Engagement is deliberate here,
+        not a side effect of removing the activation limiter, and it does
+        not delay enable: the first policy step is the measured pose and
+        later steps ramp to the smoothed policy action over 25 steps.
+        """
+        self.startup_action = action.clone()
+        self.startup_step = 0 if self.startup_blend_steps > 0 else None
+
+    def require_startup_hold(self):
+        """Require one forwarded measured-pose hold before policy targets."""
         self.startup_hold = True
+        self.startup_hold_required = True
 
     def measured_startup(self):
         from catbot_policy.startup import joint_pose_reason
@@ -379,31 +390,26 @@ class PolicyRuntime:
             or not 0 <= now - self.feedback_received <= self.feedback_timeout
         ):
             return False
-        if (
-            self.startup_limiter is not None
-            and self.startup_limiter.active
-            and not self.startup_hold
-            and self.startup_targets is None
-        ):
-            raise ValueError(
-                "Activation requires a successfully published measured-pose hold"
-            )
-        if (
-            self.startup_limiter is None
-            and self.startup_blend_steps > 0
-            and self.startup_step is None
-        ):
-            self._seed_startup()
-        if self.startup_limiter is not None and self.startup_hold:
+        if self.startup_hold:
             action, targets = self.measured_startup()
             self.last_inference_seconds = 0.0
             publish(list(self.mapping.names), targets)
             self.previous_action = action
             self.previous_action_delta.zero_()
             self.gait_phase = self.gait_blend = 0.0
-            self.startup_targets = targets
-            self.startup_published_at = now
+            self._begin_startup_blend(action)
+            self.startup_hold_published = True
             return True
+        if self.startup_hold_required and not self.startup_hold_published:
+            raise ValueError(
+                "Activation requires a successfully published measured-pose hold"
+            )
+        # Explicit startup blend: deployed bundles carry startup_blend_steps
+        # (25 in current bundles), mirroring training. This is intentionally
+        # independent of any policy-side rate limiting; targets are otherwise
+        # published exactly as the smoothed policy action demands.
+        if self.startup_blend_steps > 0 and self.startup_step is None:
+            self._seed_startup()
         with torch.inference_mode():
             observation = self.observation()
             inference_started = time.perf_counter()
@@ -418,8 +424,7 @@ class PolicyRuntime:
             ].clamp(-1, 1)
             action = action * (self.half_range > 0)
             if (
-                self.startup_limiter is None
-                and self.startup_step is not None
+                self.startup_step is not None
                 and self.startup_step < self.startup_blend_steps
             ):
                 weight = 0.5 - 0.5 * math.cos(
@@ -427,27 +432,7 @@ class PolicyRuntime:
                 )
                 action = torch.lerp(self.startup_action, action, weight)
             targets = self.mapping.convert(self.center + action * self.half_range)
-        startup_clipped = False
-        if self.startup_limiter is not None and self.startup_limiter.active:
-            targets, startup_clipped = self.startup_limiter.limit(
-                self.startup_targets,
-                targets,
-                min(self.dt, max(0.0, now - self.startup_published_at)),
-            )
-            radians = actuator_to_joint_radians(
-                finite_tensor(targets, 12, "startup targets", device=self.device),
-                self.mapping.signs,
-                self.mapping.offsets,
-            )
-            span = torch.where(
-                self.half_range > 0, self.half_range, torch.ones_like(self.half_range)
-            )
-            action = ((radians - self.center) / span) * (self.half_range > 0)
         publish(list(self.mapping.names), targets)
-        if self.startup_limiter is not None:
-            self.startup_targets = targets
-            self.startup_published_at = now
-            self.startup_limiter.active = startup_clipped
         self.previous_action_delta = action - self.previous_action
         self.previous_action = action
         if (

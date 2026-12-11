@@ -77,6 +77,7 @@ def body_io(monkeypatch):
         (module.motor_actions, "hold_current_position"),
         (module.motor_actions, "hold_after_fault"),
         (module.actuator_actions, "configure_trajectory"),
+        (module.actuator_actions, "configure_trajectory_default"),
     ):
         monkeypatch.setattr(owner, name, Mock(return_value=True))
     node = SimpleNamespace(
@@ -96,7 +97,7 @@ def body_io(monkeypatch):
     node._motor_ready = lambda *args, **kwargs: module.BodyControlNode._motor_ready(
         node, *args, **kwargs
     )
-    logger = SimpleNamespace(error=Mock())
+    logger = SimpleNamespace(error=Mock(), info=Mock(), warning=Mock())
     node.get_logger = lambda: logger
     monkeypatch.setattr(module, "kinematic_values", Mock(return_value=(True, 0.0, 0.0)))
     monkeypatch.setattr(
@@ -883,3 +884,46 @@ def test_legacy_hardware_file_does_not_claim_profile_agreement(body_io, monkeypa
     module.BodyControlNode._configure_hardware(node, "/hardware/custom.json", "")
     configure.assert_called_once_with("/hardware/custom.json")
     node.create_publisher.assert_not_called()
+
+
+def test_trajectory_defaults_pushed_once_when_all_axes_fresh_and_idle(body_io):
+    module, node, snapshots = body_io
+    push = module.BodyControlNode._push_trajectory_defaults_once
+    # Stale heartbeat: no push yet.
+    snapshots["b"].last_heartbeat_time = 0.0
+    push(node, snapshots, 10.1)
+    module.actuator_actions.configure_trajectory_default.assert_not_called()
+    snapshots["b"].last_heartbeat_time = 10.0
+    # Calibration state: caps are deliberate, do not overwrite.
+    snapshots["b"].current_state = module.MotorState.FULL_CALIBRATION_SEQUENCE
+    push(node, snapshots, 10.1)
+    module.actuator_actions.configure_trajectory_default.assert_not_called()
+    snapshots["b"].current_state = module.MotorState.IDLE
+    push(node, snapshots, 10.1)
+    assert module.actuator_actions.configure_trajectory_default.call_args_list == [
+        call("a"),
+        call("b"),
+    ]
+    assert node.trajectory_defaults_pushed
+    push(node, snapshots, 11.1)
+    assert module.actuator_actions.configure_trajectory_default.call_count == 2
+
+
+def test_trajectory_defaults_failure_logs_and_retries(body_io):
+    module, node, snapshots = body_io
+    module.actuator_actions.configure_trajectory_default.side_effect = [True, False]
+    push = module.BodyControlNode._push_trajectory_defaults_once
+    push(node, snapshots, 10.1)
+    assert not node.trajectory_defaults_pushed
+    assert "b" in node.trajectory_defaults_error
+    node.get_logger().error.assert_called_once()
+    # Throttled retry, then success clears the error.
+    push(node, snapshots, 10.5)
+    assert module.actuator_actions.configure_trajectory_default.call_count == 2
+    module.actuator_actions.configure_trajectory_default.side_effect = None
+    module.actuator_actions.configure_trajectory_default.return_value = True
+    for motor in snapshots.values():
+        motor.last_heartbeat_time = motor.last_encoder_estimate_time = 11.1
+    push(node, snapshots, 11.2)
+    assert node.trajectory_defaults_pushed
+    assert node.trajectory_defaults_error == ""

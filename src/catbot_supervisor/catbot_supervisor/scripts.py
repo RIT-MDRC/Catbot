@@ -20,6 +20,9 @@ class Step:
     positions: tuple[float, ...] = ()
     value: float = 0.0
     accel_value: float = 0.0
+    # Cleanup steps run after the script succeeds, fails, times out, or is
+    # preempted (carried after the preempting script), like a finally block.
+    cleanup: bool = False
 
 
 def maintenance(names, state=None):
@@ -59,6 +62,7 @@ def registry(settings: OperationalSettings | None = None):
                 Step("wait_policy_stopped", timeout=8.0),
                 Step("wait_preflight", timeout=120.0),
                 *maintenance(names, MotorState.MOTOR_CALIBRATION),
+                Step("motor", "trajectory_default", tuple(names)),
                 Step("job_start", "policy"),
                 Step("wait_policy_ready", timeout=120.0),
                 Step("wait_link", timeout=120.0),
@@ -76,6 +80,7 @@ def registry(settings: OperationalSettings | None = None):
             Step("motor", "idle"),
             Step("wait_state", state=MotorState.IDLE),
             *maintenance(names),
+            Step("motor", "trajectory_default", tuple(names)),
             Step("job_restart", "policy", timeout=8.0),
             Step("wait_policy_ready", timeout=120.0),
             Step("wait_link", timeout=120.0),
@@ -173,8 +178,10 @@ def calibrate_robot(
 
     All calibration motion runs with the trajectory speed capped at
     ``speed_cap_motor_turns_s`` and the trajectory acceleration capped at
-    ``accel_cap_motor_turns_s2``; the final step pushes each drive's profile
-    default speed/acceleration back, so normal operation uses the defaults.
+    ``accel_cap_motor_turns_s2``. Restoring each drive's profile default
+    speed/acceleration is a cleanup step: it runs on success, failure,
+    timeout, and preemption, so calibration caps cannot persist into a
+    policy run. Policy enable also re-asserts the defaults as a backstop.
     """
     if (
         isinstance(speed_cap_motor_turns_s, bool)
@@ -251,7 +258,7 @@ def calibrate_robot(
         Step("wait_position", names=tuple(names), positions=zero, timeout=15.0),
         # Calibration is done and every joint is settled at zero: restore
         # each drive's profile default speed/acceleration for normal use.
-        Step("motor", "trajectory_default", tuple(names)),
+        Step("motor", "trajectory_default", tuple(names), cleanup=True),
     ]
 
 
@@ -308,17 +315,18 @@ def home_robot(names, *, front_flexion_degrees=30.0):
     return steps
 
 
-def enable_policy_steps(*, policy_present):
-    """One-press RUN sequence: start the policy if needed, wait for readiness.
+def enable_policy_steps(names=(), *, policy_present):
+    """One-press RUN sequence: limits, worker, then readiness.
 
-    Opening the gate is deliberately not a step: the Pi node's completion
-    handling for the "enable_policy" script opens it (with the enable
-    blend) only after this sequence finishes, re-checking local health,
-    link state and measured positions at that moment. A policy that is
-    already present (starting or running) is never started again; the
-    wait simply observes it become ready.
+    Profile trap-traj limits are pushed to every drive first, before the
+    policy worker is started; a policy already present is never started
+    again. Opening the gate is deliberately not a step: the Pi node's
+    completion handling opens it only after this sequence finishes,
+    re-checking local health, link state and measured positions then.
     """
-    steps = [] if policy_present else [Step("job_start", "policy")]
+    steps = [Step("motor", "trajectory_default", tuple(names))]
+    if not policy_present:
+        steps.append(Step("job_start", "policy"))
     return steps + [Step("wait_policy_ready")]
 
 
@@ -345,7 +353,14 @@ def prompted_maintenance(names, state):
 
 
 class ScriptRunner:
-    """One step per tick; emergency replacement never waits for an old future."""
+    """One step per tick; emergency replacement never waits for an old future.
+
+    Steps marked ``cleanup`` behave like a finally block: they run after
+    the main steps succeed, fail, or time out, and if another script
+    preempts (emergency/shutdown) they are carried after that script.
+    The original error is preserved and only surfaces once cleanup has
+    run, so the node does not emergency-replace the runner mid-cleanup.
+    """
 
     def __init__(self, dispatch, satisfied, describe_timeout=None):
         self.dispatch, self.satisfied = dispatch, satisfied
@@ -356,15 +371,33 @@ class ScriptRunner:
         self.future = None
         self.error = ""
         self.prompt = None
+        self._cleanup = []
+        self._cleanup_started = False
+        self._pending_error = ""
 
     @property
     def active(self):
         return self.index < len(self.steps) and not self.error
 
+    def _carried_cleanup(self):
+        if self._cleanup_started:
+            return list(self.steps[self.index :])
+        return list(self._cleanup)
+
     def start(self, steps):
-        self.steps, self.index = list(steps), 0
+        carried = self._carried_cleanup()
+        steps = list(steps)
+        main = [step for step in steps if not step.cleanup]
+        cleanup = [step for step in steps if step.cleanup]
+        # Carried cleanup from a preempted script runs after the new
+        # script's main steps, before any cleanup of its own.
+        self.steps = main + carried + cleanup
+        self._cleanup = carried + cleanup
+        self._cleanup_started = not main and bool(self._cleanup)
+        self.index = 0
         self.deadline = self.future = None
         self.error = ""
+        self._pending_error = ""
         self.prompt = None
 
     def respond(self, token, now):
@@ -374,11 +407,38 @@ class ScriptRunner:
             raise ValueError("Operator prompt expired")
         self.index += 1
         self.deadline = self.future = self.prompt = None
+        self._finish_if_done()
+
+    def _finish_if_done(self):
+        if self.index >= len(self.steps) and self._pending_error:
+            self.error, self._pending_error = self._pending_error, ""
+
+    def _fail(self, message):
+        self.prompt = None
+        self.deadline = self.future = None
+        if self._cleanup_started:
+            # Cleanup itself failed; keep the original error primary.
+            self.error = (
+                f"{self._pending_error}; cleanup failed: {message}"
+                if self._pending_error
+                else message
+            )
+            self._pending_error = ""
+            self.index = len(self.steps)
+            return
+        if self._cleanup:
+            self._pending_error = message
+            self._cleanup_started = True
+            self.index = len(self.steps) - len(self._cleanup)
+            return
+        self.error = message
 
     def tick(self, now):
         if not self.active:
             return
         step = self.steps[self.index]
+        if step.cleanup or self._cleanup_started:
+            self._cleanup_started = True
         try:
             if self.deadline is None:
                 self.deadline = now + step.timeout
@@ -386,6 +446,7 @@ class ScriptRunner:
                 if now >= self.deadline:
                     self.index += 1
                     self.deadline = None
+                    self._finish_if_done()
                 return
             if now >= self.deadline:
                 detail = self.describe_timeout(step) if self.describe_timeout else None
@@ -411,6 +472,6 @@ class ScriptRunner:
                     raise RuntimeError(getattr(result, "message", "service failed"))
             self.index += 1
             self.deadline = self.future = None
+            self._finish_if_done()
         except (RuntimeError, ValueError, OSError, KeyError) as error:
-            self.error = str(error)
-            self.prompt = None
+            self._fail(str(error))

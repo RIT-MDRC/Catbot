@@ -1,43 +1,14 @@
-"""Measured-pose startup with joint-space activation limits; no hardware imports.
+"""Measured-pose startup validation; no hardware imports.
 
 The policy commands joint angles only. Motor-space conversion lives at
-the drive side (see AGENTS.md, "Angle and actuation boundary"), so the
-activation limiter bounds joint travel in degrees and never touches
-transmission data.
+the drive side (see AGENTS.md, "Angle and actuation boundary"). Startup
+validation checks that the measured pose is representable; it does not
+rate-limit policy targets.
 """
 
 import math
 
 from catbot_policy.mapping import actuator_to_joint_radians
-
-
-class ActivationLimiter:
-    """Bound per-step joint travel, in degrees, while activation is live."""
-
-    def __init__(self, rate_degrees_per_second):
-        if (
-            isinstance(rate_degrees_per_second, bool)
-            or not isinstance(rate_degrees_per_second, (int, float))
-            or not math.isfinite(rate_degrees_per_second)
-            or rate_degrees_per_second <= 0
-        ):
-            raise ValueError("Invalid startup activation rate")
-        self.rate = float(rate_degrees_per_second)
-        self.active = True
-
-    def limit(self, previous, desired, dt):
-        """Move each joint at most rate * dt degrees toward its target."""
-        budget = self.rate * max(0.0, dt)
-        targets, clipped = [], False
-        for old, new in zip(previous, desired, strict=True):
-            delta = new - old
-            if abs(delta) <= budget:
-                targets.append(new)
-            else:
-                clipped = True
-                targets.append(old + math.copysign(budget, delta))
-        return targets, clipped
-
 
 POLICY_RANGE_TOLERANCE_RAD = 1e-6
 ACTUATOR_RANGE_TOLERANCE_DEG = 1e-5

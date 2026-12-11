@@ -328,7 +328,6 @@ def json_section():
         "feedback": feedback,
         "feedback_received": 100.02,
         "command": [0.1, 0.0, 0.0],
-        "startup_activation_rate": None,
         "startup_hold": False,
     }
     names = [f"joint_{index}" for index in range(12)]

@@ -1327,6 +1327,25 @@ class RpiSupervisor(Node):
                 "Policy enable timed out waiting for fresh measured-pose action: "
                 + self.gate.last_rejection
             )
+        elif pending.get("trajectory") is not None:
+            if pending["trajectory"].done():
+                try:
+                    result = pending["trajectory"].result()
+                    if result is None or not result.success:
+                        raise ValueError(
+                            "Profile trap-traj limits not verified: "
+                            + getattr(
+                                result, "message", "Foundation motor service failed"
+                            )
+                        )
+                except (ValueError, RuntimeError, OSError) as error:
+                    self.fail_policy_enable(str(error))
+                    return
+                pending["trajectory"] = None
+                # Limits verified on every drive; only now roll the worker.
+                pending["job"] = self.jobs.call_async(
+                    SupervisorJob.Request(name="policy", operation="restart")
+                )
         elif pending["job"].done() and not pending["accepted"]:
             try:
                 result = pending["job"].result()
@@ -1358,6 +1377,11 @@ class RpiSupervisor(Node):
                 raise ValueError(reason)
             if not self.jobs.service_is_ready():
                 raise ValueError("Orin job service unavailable")
+            if not self.motor.service_is_ready():
+                raise ValueError(
+                    "Foundation motor service unavailable; "
+                    "profile trap-traj limits cannot be asserted"
+                )
             now = time.monotonic()
             pending = {
                 "previous_session": self.gate.session,
@@ -1370,9 +1394,18 @@ class RpiSupervisor(Node):
             preparing = True
             self.script_link_required = False
             self.gate.reason = "preparing policy enable; forwarding disabled"
-            pending["job"] = self.jobs.call_async(
-                SupervisorJob.Request(name="policy", operation="restart")
+            # Hiro's startup order: profile trap-traj speed/acceleration
+            # limits on every drive first, then roll the policy worker,
+            # then the gate opens on the measured-pose hold. The worker
+            # restart is dispatched from update_policy_enable only after
+            # Foundation verifies the limit sends.
+            pending["trajectory"] = self.motor.call_async(
+                MotorCommand.Request(
+                    actuator_names=list(self.names),
+                    operation="trajectory_default",
+                )
             )
+            pending["job"] = None
             self.policy_enable = pending
             await pending["done"]
             response.success, response.message = pending["result"]

@@ -50,7 +50,13 @@ def test_builtin_arming_never_reconfigures_or_overwrites_motor_targets(name):
         and s.operation
         in ("trajectory", "trajectory_cap", "trajectory_default", "hold")
     ]
-    if name in ("calibrate", "full_calibrate"):
+    if name in ("startup", "restart_policy"):
+        # Profile trap-traj limits are re-asserted once, after arming and
+        # before the policy worker starts; arming itself never reconfigures.
+        assert [s.operation for s in reconfiguring] == ["trajectory_default"]
+        job = next(i for i, s in enumerate(steps) if s.kind.startswith("job_"))
+        assert steps.index(reconfiguring[0]) < job
+    elif name in ("calibrate", "full_calibrate"):
         # Calibration deliberately pushes Foundation's trajectory config as
         # its first step (speed-capped, before any motion) and restores the
         # profile defaults as its last step; arming itself never does.
@@ -277,16 +283,21 @@ def test_buffer_waits_full_duration_without_dispatch_and_can_be_preempted():
     assert dispatch.call_args == call(Step("motor", "idle"))
 
 
-def test_enable_policy_steps_start_a_stopped_policy_then_wait():
-    assert enable_policy_steps(policy_present=False) == [
+def test_enable_policy_steps_set_limits_then_start_a_stopped_policy():
+    assert enable_policy_steps(("a", "b"), policy_present=False) == [
+        Step("motor", "trajectory_default", ("a", "b")),
         Step("job_start", "policy"),
         Step("wait_policy_ready"),
     ]
 
 
 def test_enable_policy_steps_never_restart_a_present_policy():
-    # Present covers starting and running: the wait observes readiness.
-    assert enable_policy_steps(policy_present=True) == [Step("wait_policy_ready")]
+    # Present covers starting and running: limits are still re-asserted,
+    # then the wait observes readiness without starting the worker again.
+    assert enable_policy_steps(("a",), policy_present=True) == [
+        Step("motor", "trajectory_default", ("a",)),
+        Step("wait_policy_ready"),
+    ]
 
 
 def _enable_runner(policy_present, ready, dispatched):
@@ -307,7 +318,7 @@ def _enable_runner(policy_present, ready, dispatched):
     runner.start(
         [
             settings.step(step)
-            for step in enable_policy_steps(policy_present=policy_present)
+            for step in enable_policy_steps(("a",), policy_present=policy_present)
         ]
     )
     return runner
@@ -318,9 +329,14 @@ def test_enable_sequence_waits_for_readiness_then_completes():
     runner = _enable_runner(False, ready, dispatched)
     runner.tick(0.0)
     assert [(step.kind, step.operation) for step in dispatched] == [
-        ("job_start", "policy")
+        ("motor", "trajectory_default")
     ]
     runner.tick(0.02)
+    assert [(step.kind, step.operation) for step in dispatched] == [
+        ("motor", "trajectory_default"),
+        ("job_start", "policy"),
+    ]
+    runner.tick(0.04)
     runner.tick(5.0)
     assert runner.active and not runner.error
     ready["value"] = True
@@ -333,7 +349,9 @@ def test_enable_sequence_for_present_policy_dispatches_no_start():
     runner = _enable_runner(True, ready, dispatched)
     runner.tick(0.0)
     runner.tick(1.0)
-    assert dispatched == []
+    assert [(step.kind, step.operation) for step in dispatched] == [
+        ("motor", "trajectory_default")
+    ]
     assert runner.active and not runner.error
     ready["value"] = True
     runner.tick(1.02)
@@ -345,7 +363,8 @@ def test_enable_sequence_readiness_timeout_is_an_error_not_a_completion():
     runner = _enable_runner(False, ready, dispatched)
     runner.tick(0.0)
     runner.tick(0.02)
-    runner.tick(10.03)
+    runner.tick(0.04)
+    runner.tick(10.05)
     assert not runner.active
     assert "wait_policy_ready" in runner.error
 
@@ -353,12 +372,18 @@ def test_enable_sequence_readiness_timeout_is_an_error_not_a_completion():
 def test_enable_sequence_job_start_failure_stops_the_sequence():
     def dispatch(step):
         future = Future()
-        future.set_result(SimpleNamespace(success=False, message="Preflight failed"))
+        if step.kind == "job_start":
+            future.set_result(
+                SimpleNamespace(success=False, message="Preflight failed")
+            )
+        else:
+            future.set_result(SimpleNamespace(success=True))
         return future
 
     runner = ScriptRunner(dispatch, lambda step: True)
-    runner.start(enable_policy_steps(policy_present=False))
+    runner.start(enable_policy_steps(("a",), policy_present=False))
     runner.tick(0.0)
+    runner.tick(0.02)
     assert not runner.active
     assert runner.error == "Preflight failed"
 
@@ -409,3 +434,116 @@ def test_clear_errors_clears_policy_latch_after_stopping_and_hardware_maintenanc
     assert steps[0].kind == "job_stop"
     assert steps[-1].kind == "job_clear_errors"
     assert all(step.kind != "job_start" for step in steps)
+
+
+def _cleanup_runner(dispatched, fail_operations=()):
+    def dispatch(step):
+        dispatched.append(step)
+        future = Future()
+        if step.operation in fail_operations:
+            future.set_result(
+                SimpleNamespace(success=False, message=f"{step.operation} failed")
+            )
+        else:
+            future.set_result(SimpleNamespace(success=True))
+        return future
+
+    return ScriptRunner(dispatch, lambda step: True)
+
+
+def test_cleanup_runs_after_failure_and_preserves_original_error():
+    dispatched = []
+    runner = _cleanup_runner(dispatched, fail_operations=("state",))
+    runner.start(
+        [
+            Step("motor", "trajectory_cap", ("a",)),
+            Step("motor", "state", ("a",), 11),
+            Step("motor", "hold"),
+            Step("motor", "trajectory_default", ("a",), cleanup=True),
+        ]
+    )
+    for tick in range(5):
+        runner.tick(tick * 0.02)
+    assert [step.operation for step in dispatched] == [
+        "trajectory_cap",
+        "state",
+        "trajectory_default",
+    ]
+    assert not runner.active
+    assert runner.error == "state failed"
+
+
+def test_cleanup_runs_after_timeout_and_on_success():
+    dispatched = []
+    runner = _cleanup_runner(dispatched)
+    runner.start(
+        [
+            Step("wait_state", state=11, timeout=1.0),
+            Step("motor", "trajectory_default", ("a",), cleanup=True),
+        ]
+    )
+    runner.satisfied = lambda step: False
+    runner.tick(0)
+    runner.tick(1.0)
+    runner.tick(1.02)
+    assert [step.operation for step in dispatched] == ["trajectory_default"]
+    assert "timed out" in runner.error
+
+    dispatched.clear()
+    runner = _cleanup_runner(dispatched)
+    runner.start(
+        [
+            Step("motor", "state", ("a",), 11),
+            Step("motor", "trajectory_default", ("a",), cleanup=True),
+        ]
+    )
+    runner.tick(0)
+    runner.tick(0.02)
+    assert [step.operation for step in dispatched] == [
+        "state",
+        "trajectory_default",
+    ]
+    assert not runner.active and not runner.error
+
+
+@pytest.mark.parametrize("preempt", ["emergency", "shutdown"])
+def test_cleanup_is_carried_after_preempting_script(preempt):
+    dispatched = []
+    runner = _cleanup_runner(dispatched)
+    runner.start(
+        [
+            Step("motor", "trajectory_cap", ("a",)),
+            Step("wait_state", state=11, timeout=60.0),
+            Step("motor", "trajectory_default", ("a",), cleanup=True),
+        ]
+    )
+    runner.satisfied = lambda step: (
+        step.kind == "wait_policy_stopped"
+        or (step.kind == "wait_state" and step.state == 1)
+    )
+    runner.tick(0)
+    runner.tick(0.02)
+    runner.start(registry()[preempt](("a",)))
+    for tick in range(2, 12):
+        runner.tick(tick * 0.02)
+    operations = [step.operation for step in dispatched]
+    assert operations[0] == "trajectory_cap"
+    assert operations[-1] == "trajectory_default"
+    assert not runner.active and not runner.error
+
+
+def test_cleanup_failure_surfaces_without_masking_original_error():
+    dispatched = []
+    runner = _cleanup_runner(
+        dispatched, fail_operations=("state", "trajectory_default")
+    )
+    runner.start(
+        [
+            Step("motor", "state", ("a",), 11),
+            Step("motor", "trajectory_default", ("a",), cleanup=True),
+        ]
+    )
+    runner.tick(0)
+    runner.tick(0.02)
+    assert not runner.active
+    assert runner.error == "state failed; cleanup failed: trajectory_default failed"
