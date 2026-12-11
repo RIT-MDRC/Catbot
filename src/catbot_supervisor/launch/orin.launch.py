@@ -1,4 +1,8 @@
-"""Orin owns policy process lifetime and optional allowlisted jobs."""
+"""Orin owns policy process lifetime and optional allowlisted jobs.
+
+Only launched in the catbot-orin workspace, which owns catbot_policy;
+this import is intentionally not available on the Pi.
+"""
 
 from catbot_policy.configuration import POLICY_DEFAULTS
 from catbot_supervisor.configuration import ORIN_DEFAULTS

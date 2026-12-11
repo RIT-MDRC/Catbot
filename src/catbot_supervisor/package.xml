@@ -7,7 +7,11 @@
   <exec_depend>rclpy</exec_depend><exec_depend>std_msgs</exec_depend>
   <exec_depend>rcl_interfaces</exec_depend>
   <exec_depend>std_srvs</exec_depend><exec_depend>catbot_interfaces</exec_depend>
-  <exec_depend>catbot_policy</exec_depend><exec_depend>foundation</exec_depend>
+  <!-- No catbot_policy exec_depend: that package is owned by catbot-orin
+       and exists only in the Orin workspace, where catbot_launcher and
+       catbot_sim already depend on it. The Pi supervisor never imports it;
+       the Orin supervisor imports it lazily. -->
+  <exec_depend>foundation</exec_depend>
   <exec_depend>catbot_description</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>rosbag2_transport</exec_depend>

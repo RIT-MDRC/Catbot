@@ -14,6 +14,15 @@ ACTION_NAMES = tuple(
 )
 
 
+def default_mapping_path():
+    """The bundled legacy actuator mapping shared by policy and Pi gate.
+
+    Owned here (not by catbot_policy, which lives in catbot-orin) so the
+    Pi workspace, which has no policy package, can still resolve it.
+    """
+    return Path(__file__).with_name("default_mapping.json")
+
+
 def default_profile_path():
     """A deployed Orin-owned profile; Catbot has no hardware defaults."""
     return Path(

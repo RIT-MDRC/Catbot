@@ -8,4 +8,3 @@ src/foundation/foundation/.python-version
 src/foundation/foundation/pyproject.toml
 src/foundation/foundation/uv.lock
 src/foundation/test/
-src/ui/test/

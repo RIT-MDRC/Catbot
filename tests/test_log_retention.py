@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
     "source,prefix",
     [
         ("src/foundation/foundation/state_management/utils/logger.py", "foundation"),
-        ("src/ui/ui/utils/logger.py", "ui"),
     ],
 )
 def test_log_retention(tmp_path, monkeypatch, source, prefix):
