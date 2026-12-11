@@ -22,7 +22,6 @@ POLICY_DEFAULTS = {
     "robot_description": "",
     "robot_profile": "",
     "robot_calibration": "",
-    "startup_activation_rate_degrees_per_second": 30.0,
     "simulation_mode": False,
     "feedback_timeout": 0.25,
     "command_timeout": 0.5,

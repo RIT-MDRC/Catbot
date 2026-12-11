@@ -250,7 +250,6 @@ def test_inference_requests_obey_the_control_period(adapter):
     node.command = [0, 0, 0]
     node.command_received = 15.0
     node.command_timeout = 0.5
-    node.startup_activation_rate = None
     tick(node)
     node.worker.send.assert_called_once()
     assert node.pending["id"] == 1

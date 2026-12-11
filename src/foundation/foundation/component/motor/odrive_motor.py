@@ -48,6 +48,11 @@ class ODriveMotor:
     last_motion_arm_request_time: float | None = None
     pending_motion: tuple[str, dict, ControlMode, InputMode] | None = None
     controller_mode_configured: bool = False
+    # Last trap-traj limits whose CAN send succeeded. CANSimple has no
+    # readback for these, so this is send verification, not drive readback.
+    trajectory_velocity_limit: float | None = None
+    trajectory_acceleration_limit: float | None = None
+    trajectory_deceleration_limit: float | None = None
 
     motor_error: int = 0
     encoder_error: int = 0
@@ -517,7 +522,10 @@ def set_position_control_velocity(
 @device_action(ctx)
 def set_trajectory_velocity(motor: ODriveMotor, velocity: float) -> bool:
     logger.info("Setting trajectory velocity")
-    return send_message(motor, "Set_Traj_Vel_Limit", {"Traj_Vel_Limit": velocity})
+    sent = send_message(motor, "Set_Traj_Vel_Limit", {"Traj_Vel_Limit": velocity})
+    if sent:
+        motor.trajectory_velocity_limit = velocity
+    return sent
 
 
 @device_action(ctx)
@@ -525,10 +533,31 @@ def set_trajectory_accel(
     motor: ODriveMotor, accel: float, decel: float | None = None
 ) -> bool:
     logger.info("Setting trajectory acceleration")
-    return send_message(
+    deceleration = decel if decel else accel
+    sent = send_message(
         motor,
         "Set_Traj_Accel_Limits",
-        {"Traj_Accel_Limit": accel, "Traj_Decel_Limit": decel if decel else accel},
+        {"Traj_Accel_Limit": accel, "Traj_Decel_Limit": deceleration},
+    )
+    if sent:
+        motor.trajectory_acceleration_limit = accel
+        motor.trajectory_deceleration_limit = deceleration
+    return sent
+
+
+@device_action(ctx)
+def get_trajectory_limits(
+    motor: ODriveMotor,
+) -> tuple[float | None, float | None, float | None]:
+    """Return last successfully sent (velocity, acceleration, deceleration).
+
+    CANSimple cannot read saved trap-traj configuration back from the
+    drive, so this verifies what Foundation sent, not drive state.
+    """
+    return (
+        motor.trajectory_velocity_limit,
+        motor.trajectory_acceleration_limit,
+        motor.trajectory_deceleration_limit,
     )
 
 

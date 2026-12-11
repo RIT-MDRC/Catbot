@@ -46,7 +46,6 @@ def adapter(monkeypatch):
     node = SimpleNamespace(
         last_tick=None,
         last_step_started=float("-inf"),
-        startup_activation_rate=None,
         pending=None,
         contract_ready=True,
         feedback={"joint_positions": []},

@@ -90,8 +90,14 @@ class BodyControlNode(Node):
         self._configure_operational_limits()
         self.last_error_request_times = {}
         self.invalid_kinematics = set()
+        self.calibration_capped = set()
+        self.trajectory_defaults_pushed = False
+        self.trajectory_defaults_attempt_at = float("-inf")
+        self.trajectory_defaults_error = ""
 
-        self.tuning = {"policy_gain_scale": 0.1}
+        # Neutral by default: configuring per-axis gain baselines later must
+        # not silently apply baseline x 0.1 (Hiro, 2026-12-10).
+        self.tuning = {"policy_gain_scale": 1.0}
         for name in self.actuator_names:
             self.tuning.update(
                 {
@@ -128,7 +134,7 @@ class BodyControlNode(Node):
         validate_tuning(
             {name: value for name, value in self.tuning.items() if value != -1.0}
         )
-        self.applied_gain_scale = 0.1
+        self.applied_gain_scale = self.tuning["policy_gain_scale"]
         self.applied_group_scales = {group: 1.0 for group in JOINT_GROUPS}
         self.gains_dirty = True
         self.add_on_set_parameters_callback(self._tune)
@@ -545,6 +551,7 @@ class BodyControlNode(Node):
                 elif request.operation == "trajectory":
                     sent = actuator_actions.configure_trajectory(name)
                 elif request.operation == "trajectory_cap":
+                    self.calibration_capped.add(name)
                     sent = actuator_actions.configure_trajectory_capped(
                         name,
                         request.value,
@@ -552,6 +559,8 @@ class BodyControlNode(Node):
                     )
                 elif request.operation == "trajectory_default":
                     sent = actuator_actions.configure_trajectory_default(name)
+                    if sent:
+                        self.calibration_capped.discard(name)
                 elif request.operation == "hold":
                     sent = motor_actions.hold_current_position(name)
                 else:
@@ -565,7 +574,29 @@ class BodyControlNode(Node):
         except ValueError as error:
             response.success = False
             response.message = str(error)
+        finally:
+            if request.operation in ("idle", "emergency", "fault_stop", "recover"):
+                failed_restore = self._restore_calibration_limits()
+                if failed_restore:
+                    response.success = False
+                    response.message = "Profile limit restore failed: " + ", ".join(
+                        failed_restore
+                    )
         return response
+
+    def _restore_calibration_limits(self):
+        """Restore every capped axis, including after partial calibration or abort."""
+        failed = []
+        for name in sorted(self.calibration_capped):
+            try:
+                restored = actuator_actions.configure_trajectory_default(name)
+            except (ValueError, RuntimeError, OSError):
+                restored = False
+            if restored:
+                self.calibration_capped.discard(name)
+            else:
+                failed.append(name)
+        return failed
 
     def _publish_limits(self) -> None:
         limits = {
@@ -604,6 +635,52 @@ class BodyControlNode(Node):
             message.actuators.append(actuator)
         self.invalid_kinematics = invalid_kinematics
         self.position_state_publisher.publish(message)
+
+    def _push_trajectory_defaults_once(self, snapshots, now):
+        """Push profile trap-traj limits once Foundation startup sees all axes.
+
+        Waits until every axis is fresh, fault-free and IDLE or closed-loop
+        (never during calibration/homing, where caps are deliberate), then
+        writes limits only. Policy enable re-asserts through the motor
+        service and surfaces any failure through supervisor status; a
+        startup failure here is logged and retried, not silently dropped.
+        """
+        if self.calibration_capped or getattr(
+            self, "trajectory_defaults_pushed", False
+        ):
+            return
+        if now - getattr(self, "trajectory_defaults_attempt_at", float("-inf")) < 1.0:
+            return
+        if set(snapshots) != set(self.ordered_motor_names):
+            return
+        for name in self.ordered_motor_names:
+            motor = snapshots[name]
+            if (
+                motor.current_state
+                not in (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
+                or motor_actions.has_fault(motor)
+                or not heartbeat_available(motor, now, self.heartbeat_timeout_seconds)
+                or not encoder_available(motor, now, self.encoder_timeout_seconds)
+            ):
+                return
+        self.trajectory_defaults_attempt_at = now
+        self.trajectory_defaults_pushed = False
+        failed = [
+            name
+            for name in self.ordered_motor_names
+            if not actuator_actions.configure_trajectory_default(name)
+        ]
+        if failed:
+            message = "Profile trap-traj limits not verified for: " + ", ".join(failed)
+            if message != getattr(self, "trajectory_defaults_error", ""):
+                self.get_logger().error(message)
+            self.trajectory_defaults_error = message
+            return
+        self.trajectory_defaults_pushed = True
+        self.trajectory_defaults_error = ""
+        self.get_logger().info(
+            "Profile trap-traj speed/acceleration limits pushed to every drive"
+        )
 
     def _update_error_state(self) -> None:
         diagnostic_motors = {}
@@ -662,6 +739,9 @@ class BodyControlNode(Node):
                 self.last_error_request_times[name] = now
 
         self.error_state_publisher.publish(message)
+        BodyControlNode._push_trajectory_defaults_once(
+            self, diagnostic_motors, time.monotonic()
+        )
         diagnostics = getattr(self, "heartbeat_diagnostics", None)
         if diagnostics is not None:
             diagnostics.observe(message, diagnostic_motors)
@@ -718,6 +798,11 @@ class BodyControlNode(Node):
         """Disarm motors and close CAN resources during every normal shutdown."""
         for name in self.ordered_motor_names:
             motor_actions.set_axis_state(name, MotorState.IDLE)
+        failed = self._restore_calibration_limits()
+        if failed:
+            self.get_logger().error(
+                "Profile limit restore failed: " + ", ".join(failed)
+            )
         for bus_name in can_actions.get_names():
             try:
                 can_actions.close(bus_name)

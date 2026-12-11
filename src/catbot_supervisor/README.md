@@ -650,7 +650,7 @@ Foundation exposes `policy_gain_scale` (0.1–1.0), plus each actuator's
 `position_gain`, `velocity_gain`, `integrator_gain`, `speed_motor_turns_s`, and
 `accel_motor_turns_s2` through ROS parameters for Foxglove. Supply the three gain
 baselines from the actual ODrive configuration; the initial -1 sentinel disables
-gain writes until configured. Scale starts at 0.1 and moves at most 0.05 per 100 ms.
+gain writes until configured. Scale starts at 1.0 and moves at most 0.05 per 100 ms.
 For group control, Foundation exposes `abduction.speed_motor_turns_s`,
 `abduction.accel_motor_turns_s2`, and `abduction.gain_scale`, with corresponding
 `flexion.*` and `knee.*` parameters. The groups are abduction (fla/fra/bla/bra),
@@ -704,7 +704,9 @@ file for a persistent override.
 
 ### Policy hardware-motion activation
 
-`/rpi/supervisor/run` starts a fresh Policy worker session automatically, including
+`/rpi/supervisor/run` first sends the profile trap-traj speed and acceleration
+to every MC through Foundation and checks that every send succeeds. It then
+starts a fresh Policy worker session automatically, including
 when a worker is already running after idle. The service waits up to
 `policy_startup_timeout_seconds` for verified readiness and a fresh measured-pose
 Policy action before opening forwarding and returning success. It rejects missing,
@@ -713,10 +715,13 @@ pose against the selected policy's command ranges before starting its process.
 
 The first forwarded target holds the measured hardware pose. Until Pi acknowledges
 that target, the worker keeps refreshing the held pose and does not advance its
-episode history or gait timing. Startup then limits motor travel to half the speed
-in the selected robot description, including the nonlinear knee transmission.
-The limit ends when all targets catch the current Policy action. Ordinary action
-history and gate freshness/session/sequence checks continue to apply.
+episode history or gait timing. Startup then applies the bundle cosine blend
+(`startup_blend_steps`, for example 25 steps), seeded from the measured pose.
+After the blend, smoothed Policy actions go directly to the joint mapping and
+the MC trap-traj catches up. There is no policy-side rate cap, and action history
+retains the smoothed/blended action before hardware clamps. Gate freshness,
+session and sequence checks continue to apply. Calibration restores profile
+limits on normal completion, stop, emergency, recovery and Foundation shutdown.
 
 A failed enable leaves forwarding closed and returns/logs the specific failure.
 Every explicit retry checks current fresh Pi status and the measured startup pose;
@@ -726,6 +731,7 @@ readiness and positions are derived from that message when needed.
 
 Orin's `policy.last_start_failure` is timestamped history, not an enable gate.
 Heartbeat `load_error` describes only a present Policy worker; an old rejection is
-not republished there after the worker has stopped. The legacy Pi status field
-`policy_startup_error` remains empty for compatibility. Real emergency/recovery
+not republished there after the worker has stopped. The Pi status field
+`policy_startup_error` reports the latest enable failure, including limit-send
+failures, and clears on the next explicit enable attempt. Real emergency/recovery
 gates remain authoritative, and recovery never automatically enables motion.
