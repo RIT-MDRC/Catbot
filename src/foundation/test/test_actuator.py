@@ -60,7 +60,9 @@ def make_actuator(
         acceleration=acceleration,
     )
     motion_profile_actions.ctx.stored_keys.add(profile_name)
-    actuator = actuator_actions.parse_actuator({"motor": name, "profile": profile_name})
+    actuator = actuator_actions.parse_actuator(
+        {"motor": name, "profile": profile_name}, name
+    )
     actuator_actions.ctx.store[name] = actuator
     actuator_actions.ctx.stored_keys.add(name)
     return actuator, motor
@@ -97,7 +99,7 @@ def make_knee_actuator(name="knee", *, x_offset=0.0):
     motion_profile_actions.ctx.store["knee_profile"] = knee_profile
     motion_profile_actions.ctx.stored_keys.add("knee_profile")
     actuator = actuator_actions.parse_actuator(
-        {"motor": name, "profile": "knee_profile"}
+        {"motor": name, "profile": "knee_profile"}, name
     )
     return actuator, motor
 
@@ -409,7 +411,9 @@ def test_profile_and_competing_raw_bounds_are_rejected():
     motor.position_min = -1
     motor.position_max = 1
     with pytest.raises(ValueError, match="raw position bounds"):
-        actuator_actions.parse_actuator({"motor": "valid", "profile": "valid_profile"})
+        actuator_actions.parse_actuator(
+            {"motor": "valid", "profile": "valid_profile"}, "valid"
+        )
 
 
 def test_configuration_parser_accepts_explicit_quantities():
