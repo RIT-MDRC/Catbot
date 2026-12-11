@@ -160,7 +160,9 @@ class PolicyNode(Node):
                 self.hardware_startup
                 and self.worker.ready.get("hardware_startup_version") != 3
             ):
-                raise ValueError("Policy worker lacks measured-pose cosine startup support")
+                raise ValueError(
+                    "Policy worker lacks measured-pose cosine startup support"
+                )
             self.initialize()
         except BaseException:
             self.worker.close()

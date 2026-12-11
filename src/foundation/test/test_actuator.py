@@ -11,7 +11,6 @@ FOUNDATION_ROOT = Path(__file__).resolve().parents[1] / "foundation"
 sys.path.insert(0, str(FOUNDATION_ROOT))
 
 from component.actuator import actuator_actions, motion_profile_actions
-from component.actuator.actuator import Actuator
 from component.actuator.motion_profile import (
     ActuatorMotionProfile,
     BallscrewLinkage,
@@ -61,7 +60,7 @@ def make_actuator(
         acceleration=acceleration,
     )
     motion_profile_actions.ctx.stored_keys.add(profile_name)
-    actuator = Actuator(motor=name, profile=profile_name)
+    actuator = actuator_actions.parse_actuator({"motor": name, "profile": profile_name})
     actuator_actions.ctx.store[name] = actuator
     actuator_actions.ctx.stored_keys.add(name)
     return actuator, motor
@@ -97,7 +96,9 @@ def make_knee_actuator(name="knee", *, x_offset=0.0):
     motor_actions.ctx.stored_keys.add(name)
     motion_profile_actions.ctx.store["knee_profile"] = knee_profile
     motion_profile_actions.ctx.stored_keys.add("knee_profile")
-    actuator = Actuator(motor=name, profile="knee_profile")
+    actuator = actuator_actions.parse_actuator(
+        {"motor": name, "profile": "knee_profile"}
+    )
     return actuator, motor
 
 
@@ -408,7 +409,7 @@ def test_profile_and_competing_raw_bounds_are_rejected():
     motor.position_min = -1
     motor.position_max = 1
     with pytest.raises(ValueError, match="raw position bounds"):
-        Actuator(motor="valid", profile="valid_profile")
+        actuator_actions.parse_actuator({"motor": "valid", "profile": "valid_profile"})
 
 
 def test_configuration_parser_accepts_explicit_quantities():
