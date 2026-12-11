@@ -77,6 +77,7 @@ def body_io(monkeypatch):
         (module.motor_actions, "hold_current_position"),
         (module.motor_actions, "hold_after_fault"),
         (module.actuator_actions, "configure_trajectory"),
+        (module.actuator_actions, "configure_trajectory_default"),
     ):
         monkeypatch.setattr(owner, name, Mock(return_value=True))
     node = SimpleNamespace(
@@ -99,7 +100,7 @@ def body_io(monkeypatch):
     node._motor_ready = lambda *args, **kwargs: module.BodyControlNode._motor_ready(
         node, *args, **kwargs
     )
-    logger = SimpleNamespace(error=Mock())
+    logger = SimpleNamespace(error=Mock(), info=Mock(), warning=Mock())
     node.get_logger = lambda: logger
     monkeypatch.setattr(module, "kinematic_values", Mock(return_value=(True, 0.0, 0.0)))
     monkeypatch.setattr(
@@ -657,7 +658,7 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
     node.actuator_names = tuple(
         axis for axes in module.JOINT_GROUPS.values() for axis in axes
     )
-    node.tuning = {"policy_gain_scale": 0.1}
+    node.tuning = {"policy_gain_scale": 1.0}
     for group, axes in module.JOINT_GROUPS.items():
         node.tuning[f"{group}.speed_motor_turns_s"] = 2.0
         node.tuning[f"{group}.accel_motor_turns_s2"] = 3.0
@@ -693,7 +694,7 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
     assert {call.args[0] for call in acceleration.call_args_list} == set(
         module.JOINT_GROUPS["knee"]
     )
-    node.applied_gain_scale = 0.1
+    node.applied_gain_scale = 1.0
     node.applied_group_scales = {group: 1.0 for group in module.JOINT_GROUPS}
     module.BodyControlNode._apply_gains(node)
     assert node.applied_group_scales["abduction"] == pytest.approx(0.95)
@@ -888,6 +889,49 @@ def test_legacy_hardware_file_does_not_claim_profile_agreement(body_io, monkeypa
     node.create_publisher.assert_not_called()
 
 
+def test_trajectory_defaults_pushed_once_when_all_axes_fresh_and_idle(body_io):
+    module, node, snapshots = body_io
+    push = module.BodyControlNode._push_trajectory_defaults_once
+    # Stale heartbeat: no push yet.
+    snapshots["b"].last_heartbeat_time = 0.0
+    push(node, snapshots, 10.1)
+    module.actuator_actions.configure_trajectory_default.assert_not_called()
+    snapshots["b"].last_heartbeat_time = 10.0
+    # Calibration state: caps are deliberate, do not overwrite.
+    snapshots["b"].current_state = module.MotorState.FULL_CALIBRATION_SEQUENCE
+    push(node, snapshots, 10.1)
+    module.actuator_actions.configure_trajectory_default.assert_not_called()
+    snapshots["b"].current_state = module.MotorState.IDLE
+    push(node, snapshots, 10.1)
+    assert module.actuator_actions.configure_trajectory_default.call_args_list == [
+        call("a"),
+        call("b"),
+    ]
+    assert node.trajectory_defaults_pushed
+    push(node, snapshots, 11.1)
+    assert module.actuator_actions.configure_trajectory_default.call_count == 2
+
+
+def test_trajectory_defaults_failure_logs_and_retries(body_io):
+    module, node, snapshots = body_io
+    module.actuator_actions.configure_trajectory_default.side_effect = [True, False]
+    push = module.BodyControlNode._push_trajectory_defaults_once
+    push(node, snapshots, 10.1)
+    assert not node.trajectory_defaults_pushed
+    assert "b" in node.trajectory_defaults_error
+    node.get_logger().error.assert_called_once()
+    # Throttled retry, then success clears the error.
+    push(node, snapshots, 10.5)
+    assert module.actuator_actions.configure_trajectory_default.call_count == 2
+    module.actuator_actions.configure_trajectory_default.side_effect = None
+    module.actuator_actions.configure_trajectory_default.return_value = True
+    for motor in snapshots.values():
+        motor.last_heartbeat_time = motor.last_encoder_estimate_time = 11.1
+    push(node, snapshots, 11.2)
+    assert node.trajectory_defaults_pushed
+    assert node.trajectory_defaults_error == ""
+
+
 @pytest.mark.parametrize("operation", ["idle", "emergency", "fault_stop", "recover"])
 def test_stop_restores_all_capped_axes_even_if_recovery_is_rejected(
     body_io, monkeypatch, operation
@@ -965,3 +1009,10 @@ def test_shutdown_restores_caps_before_closing_can(body_io, monkeypatch):
         ("restore", "b"),
         ("close", "can0"),
     ]
+
+
+def test_foundation_startup_does_not_overwrite_caps_between_calibration_states(body_io):
+    module, node, snapshots = body_io
+    node.calibration_capped.add("a")
+    module.BodyControlNode._push_trajectory_defaults_once(node, snapshots, 10.1)
+    module.actuator_actions.configure_trajectory_default.assert_not_called()

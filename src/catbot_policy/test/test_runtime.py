@@ -458,7 +458,7 @@ def test_lazy_graph_preparation_finishes_before_startup_hold_release(
     torch.testing.assert_close(runtime.previous_action, torch.zeros(12))
     torch.testing.assert_close(runtime.previous_action_delta, torch.zeros(12))
     actor.live = True
-    runtime.startup_hold = True
+    runtime.require_startup_hold()
     feedback = feedback_values()
     feedback["joint_positions"] = [0.0, 0.0, -math.pi / 2] * 4
     commands = []

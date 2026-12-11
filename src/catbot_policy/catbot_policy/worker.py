@@ -114,7 +114,10 @@ def main():
                 send({"type": "done", "id": identity, "published": False})
                 continue
             runtime.update_feedback(validate_feedback(request["feedback"]), received)
-            runtime.startup_hold = request.get("startup_hold", False)
+            if request.get("startup_hold"):
+                runtime.require_startup_hold()
+            else:
+                runtime.startup_hold = False
             runtime.set_command(request["command"])
             started = time.monotonic()
 

@@ -137,7 +137,7 @@ def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group
     assert steps[0].kind == "motor" and steps[0].operation == "trajectory_cap"
     assert steps[0].names == NAMES and steps[0].value > 0
     assert [s for s in steps if s.operation == "trajectory_cap"] == [steps[0]]
-    assert steps[-1] == Step("motor", "trajectory_default", NAMES)
+    assert steps[-1] == Step("motor", "trajectory_default", NAMES, cleanup=True)
     assert [s for s in steps if s.operation == "trajectory_default"] == [steps[-1]]
     assert [
         (s.names, s.state) for s in steps if s.kind == "motor" and s.state == 3

@@ -339,19 +339,30 @@ def configure_trajectory_capped(
 
 @device_action(ctx)
 def configure_trajectory_default(actuator: Actuator) -> bool:
-    """Push the profile default speed/accel and retain them as the runtime values."""
+    """Push profile trap-traj speed/accel once and verify the sends.
+
+    Limits only: controller mode is deliberately not resent, because a
+    CANSimple mode update resets the position input and would disturb an
+    axis already closed-loop holding a pose at policy enable. The next
+    motion command selects position/trap-traj mode before its target.
+    CANSimple has no trap-traj readback, so verification is that every
+    send succeeded and Foundation's last-sent values match the profile.
+    """
     velocity, acceleration = _profile_trajectory_limits(actuator)
-    sent = (
-        motor_actions.set_controller_mode(
-            actuator.motor, ControlMode.POSITION_CONTROL, InputMode.TRAP_TRAJ
-        )
-        and motor_actions.set_trajectory_velocity(actuator.motor, velocity)
-        and motor_actions.set_trajectory_accel(actuator.motor, acceleration)
-    )
-    if sent:
-        actuator.trajectory_velocity_motor_turns = velocity
-        actuator.trajectory_acceleration_motor_turns = acceleration
-    return sent
+    sent = motor_actions.set_trajectory_velocity(
+        actuator.motor, velocity
+    ) and motor_actions.set_trajectory_accel(actuator.motor, acceleration)
+    if not sent:
+        return False
+    if motor_actions.get_trajectory_limits(actuator.motor) != (
+        velocity,
+        acceleration,
+        acceleration,
+    ):
+        return False
+    actuator.trajectory_velocity_motor_turns = velocity
+    actuator.trajectory_acceleration_motor_turns = acceleration
+    return True
 
 
 def _nonlinear_motor_turns_per_degree(actuator: Actuator, angle: float) -> float:

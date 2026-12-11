@@ -91,7 +91,12 @@ class BodyControlNode(Node):
         self.last_error_request_times = {}
         self.invalid_kinematics = set()
         self.calibration_capped = set()
+        self.trajectory_defaults_pushed = False
+        self.trajectory_defaults_attempt_at = float("-inf")
+        self.trajectory_defaults_error = ""
 
+        # Neutral by default: configuring per-axis gain baselines later must
+        # not silently apply baseline x 0.1 (Hiro, 2026-12-10).
         self.tuning = {"policy_gain_scale": 1.0}
         for name in self.actuator_names:
             self.tuning.update(
@@ -129,7 +134,7 @@ class BodyControlNode(Node):
         validate_tuning(
             {name: value for name, value in self.tuning.items() if value != -1.0}
         )
-        self.applied_gain_scale = 1.0
+        self.applied_gain_scale = self.tuning["policy_gain_scale"]
         self.applied_group_scales = {group: 1.0 for group in JOINT_GROUPS}
         self.gains_dirty = True
         self.add_on_set_parameters_callback(self._tune)
@@ -631,6 +636,52 @@ class BodyControlNode(Node):
         self.invalid_kinematics = invalid_kinematics
         self.position_state_publisher.publish(message)
 
+    def _push_trajectory_defaults_once(self, snapshots, now):
+        """Push profile trap-traj limits once Foundation startup sees all axes.
+
+        Waits until every axis is fresh, fault-free and IDLE or closed-loop
+        (never during calibration/homing, where caps are deliberate), then
+        writes limits only. Policy enable re-asserts through the motor
+        service and surfaces any failure through supervisor status; a
+        startup failure here is logged and retried, not silently dropped.
+        """
+        if self.calibration_capped or getattr(
+            self, "trajectory_defaults_pushed", False
+        ):
+            return
+        if now - getattr(self, "trajectory_defaults_attempt_at", float("-inf")) < 1.0:
+            return
+        if set(snapshots) != set(self.ordered_motor_names):
+            return
+        for name in self.ordered_motor_names:
+            motor = snapshots[name]
+            if (
+                motor.current_state
+                not in (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
+                or motor_actions.has_fault(motor)
+                or not heartbeat_available(motor, now, self.heartbeat_timeout_seconds)
+                or not encoder_available(motor, now, self.encoder_timeout_seconds)
+            ):
+                return
+        self.trajectory_defaults_attempt_at = now
+        self.trajectory_defaults_pushed = False
+        failed = [
+            name
+            for name in self.ordered_motor_names
+            if not actuator_actions.configure_trajectory_default(name)
+        ]
+        if failed:
+            message = "Profile trap-traj limits not verified for: " + ", ".join(failed)
+            if message != getattr(self, "trajectory_defaults_error", ""):
+                self.get_logger().error(message)
+            self.trajectory_defaults_error = message
+            return
+        self.trajectory_defaults_pushed = True
+        self.trajectory_defaults_error = ""
+        self.get_logger().info(
+            "Profile trap-traj speed/acceleration limits pushed to every drive"
+        )
+
     def _update_error_state(self) -> None:
         diagnostic_motors = {}
         message = BodyErrorState()
@@ -688,6 +739,9 @@ class BodyControlNode(Node):
                 self.last_error_request_times[name] = now
 
         self.error_state_publisher.publish(message)
+        BodyControlNode._push_trajectory_defaults_once(
+            self, diagnostic_motors, time.monotonic()
+        )
         diagnostics = getattr(self, "heartbeat_diagnostics", None)
         if diagnostics is not None:
             diagnostics.observe(message, diagnostic_motors)

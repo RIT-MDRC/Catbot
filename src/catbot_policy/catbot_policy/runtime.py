@@ -254,7 +254,8 @@ class PolicyRuntime:
         self.startup_action = torch.zeros(12, device=self.device)
         self.startup_step: int | None = None
         self.startup_hold = False
-        self.startup_targets = None
+        self.startup_hold_required = False
+        self.startup_hold_published = False
         self.gait_phase = 0.0
         self.gait_blend = 0.0
         self.feedback = None
@@ -335,6 +336,24 @@ class PolicyRuntime:
         self.previous_action_delta = torch.zeros(12, device=self.device)
         self.startup_step = 0
 
+    def _begin_startup_blend(self, action) -> None:
+        """Explicitly engage the cosine startup blend from a measured pose.
+
+        Hiro's decision: keep training's startup blend (bundles
+        may carry startup_blend_steps=25; older bundles without the setting
+        default to 0 and blend is a no-op). Engagement is deliberate here,
+        not a side effect of removing the activation limiter, and it does
+        not delay enable: the first policy step is the measured pose and
+        later steps ramp to the smoothed policy action over 25 steps.
+        """
+        self.startup_action = action.clone()
+        self.startup_step = 0 if self.startup_blend_steps > 0 else None
+
+    def require_startup_hold(self):
+        """Require one forwarded measured-pose hold before policy targets."""
+        self.startup_hold = True
+        self.startup_hold_required = True
+
     def measured_startup(self):
         from catbot_policy.startup import joint_pose_reason
 
@@ -378,12 +397,18 @@ class PolicyRuntime:
             self.previous_action = action
             self.previous_action_delta.zero_()
             self.gait_phase = self.gait_blend = 0.0
-            self.startup_action = action.clone()
-            self.startup_step = 0
-            self.startup_targets = targets
+            self._begin_startup_blend(action)
+            self.startup_hold_published = True
             return True
+        if self.startup_hold_required and not self.startup_hold_published:
+            raise ValueError(
+                "Activation requires a successfully published measured-pose hold"
+            )
+        # Explicit startup blend: deployed bundles carry startup_blend_steps
+        # (for example 25 steps), mirroring training. This is intentionally
+        # independent of any policy-side rate limiting; targets are otherwise
+        # published exactly as the smoothed policy action demands.
         if self.startup_blend_steps > 0 and self.startup_step is None:
-            self.measured_startup()
             self._seed_startup()
         with torch.inference_mode():
             observation = self.observation()

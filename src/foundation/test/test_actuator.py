@@ -313,13 +313,19 @@ def test_trajectory_default_restores_profile_limits_and_retains_them():
     actuator.trajectory_velocity_motor_turns = 10.0
     actuator.trajectory_acceleration_motor_turns = 12.0
     with (
-        patch.object(motor_actions, "set_controller_mode", return_value=True),
+        patch.object(motor_actions, "set_controller_mode", return_value=True) as mode,
         patch.object(
             motor_actions, "set_trajectory_velocity", return_value=True
         ) as velocity,
         patch.object(motor_actions, "set_trajectory_accel", return_value=True) as accel,
+        patch.object(
+            motor_actions, "get_trajectory_limits", return_value=(15.0, 30.0, 30.0)
+        ),
     ):
         assert actuator_actions.configure_trajectory_default(actuator)
+    # Limits only: resending controller mode would reset the position input
+    # of an axis already holding a pose at policy enable.
+    mode.assert_not_called()
     assert velocity.call_args.args[1] == pytest.approx(15)
     assert accel.call_args.args[1] == pytest.approx(30)
     assert actuator.trajectory_velocity_motor_turns == pytest.approx(15)
@@ -331,13 +337,17 @@ def test_trajectory_default_restores_profile_60_acceleration_and_retains_it():
     actuator.trajectory_velocity_motor_turns = 10.0
     actuator.trajectory_acceleration_motor_turns = 20.0
     with (
-        patch.object(motor_actions, "set_controller_mode", return_value=True),
+        patch.object(motor_actions, "set_controller_mode", return_value=True) as mode,
         patch.object(
             motor_actions, "set_trajectory_velocity", return_value=True
         ) as velocity,
         patch.object(motor_actions, "set_trajectory_accel", return_value=True) as accel,
+        patch.object(
+            motor_actions, "get_trajectory_limits", return_value=(20.0, 60.0, 60.0)
+        ),
     ):
         assert actuator_actions.configure_trajectory_default(actuator)
+    mode.assert_not_called()
     assert velocity.call_args.args[1] == pytest.approx(20)
     assert accel.call_args.args[1] == pytest.approx(60)
     assert actuator.trajectory_velocity_motor_turns == pytest.approx(20)
@@ -465,3 +475,26 @@ def test_configuration_parser_accepts_knee_ballscrew_profile():
     assert actuator_actions.motor_turns_to_position(
         actuator, 4.2624856638
     ) == pytest.approx(0, abs=1e-8)
+
+
+def test_trajectory_default_fails_on_send_failure_or_unverified_limits():
+    actuator, _ = make_actuator("unverified", velocity=15, acceleration=30)
+    actuator.trajectory_velocity_motor_turns = 10.0
+    actuator.trajectory_acceleration_motor_turns = 12.0
+    with (
+        patch.object(motor_actions, "set_trajectory_velocity", return_value=False),
+        patch.object(motor_actions, "set_trajectory_accel", return_value=True) as accel,
+    ):
+        assert not actuator_actions.configure_trajectory_default(actuator)
+    accel.assert_not_called()
+    with (
+        patch.object(motor_actions, "set_trajectory_velocity", return_value=True),
+        patch.object(motor_actions, "set_trajectory_accel", return_value=True),
+        patch.object(
+            motor_actions, "get_trajectory_limits", return_value=(10.0, 20.0, 20.0)
+        ),
+    ):
+        assert not actuator_actions.configure_trajectory_default(actuator)
+    # Retained runtime values only move once the profile push verifies.
+    assert actuator.trajectory_velocity_motor_turns == pytest.approx(10)
+    assert actuator.trajectory_acceleration_motor_turns == pytest.approx(12)

@@ -1,4 +1,10 @@
-"""Measured-pose startup validation; no hardware imports."""
+"""Measured-pose startup validation; no hardware imports.
+
+The policy commands joint angles only. Motor-space conversion lives at
+the drive side (see AGENTS.md, "Angle and actuation boundary"). Startup
+validation checks that the measured pose is representable; it does not
+rate-limit policy targets.
+"""
 
 import math
 
