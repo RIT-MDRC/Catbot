@@ -8,7 +8,13 @@ from enum import Enum
 # not lost, for this long after the gate first observes time. Motion
 # stays blocked either way; only the classification differs, so a cold
 # start is not reported as a heartbeat loss while DDS discovery and the
-# peer supervisor are still coming up.
+# peer supervisor are still coming up. In BOOT/IDLE the wait does not
+# expire at all: the grace clock starts with the Pi supervisor, but the
+# Orin chain (chrony waitsync, ping, ROS bring-up) can take far longer,
+# and reclassifying never-seen as "lost" made the first enable of a
+# cold boot fail while the warm retry succeeded. The enable path
+# imposes its own bounded link wait; outside BOOT/IDLE the grace still
+# bounds the wait so an established mode reports a genuine absence.
 BOOT_GRACE_SECONDS = 15.0
 
 # The gate has no estimate of the Orin's wall-clock offset (the clock
@@ -122,6 +128,14 @@ class ActionGate:
     def _in_boot_grace(self, now):
         return self.boot_at is not None and now - self.boot_at <= BOOT_GRACE_SECONDS
 
+    def _never_seen_waits(self, now):
+        """Whether a never-seen peer stream is still "waiting", not lost.
+
+        BOOT/IDLE wait indefinitely (see BOOT_GRACE_SECONDS); other
+        modes keep the bounded grace. Motion is blocked either way.
+        """
+        return self.mode in (Mode.BOOT, Mode.IDLE) or self._in_boot_grace(now)
+
     def _wait(self, reason):
         """Block without declaring a loss: the peer has not been seen yet.
 
@@ -194,7 +208,7 @@ class ActionGate:
         if self.boot_at is None:
             self.boot_at = now
         if self.heartbeat_at is None:
-            if not self.heartbeat_seen and self._in_boot_grace(now):
+            if not self.heartbeat_seen and self._never_seen_waits(now):
                 return self._wait("waiting for first Orin heartbeat")
             return self.trip("Orin heartbeat lost", now)
         if not 0 <= now - self.heartbeat_at <= self.limits.heartbeat_age:
@@ -214,7 +228,7 @@ class ActionGate:
             if (
                 self.probe_at is None
                 and not self.probe_seen
-                and self._in_boot_grace(now)
+                and self._never_seen_waits(now)
             ):
                 return self._wait("waiting for first Orin probe echo")
             return self.trip("Orin probe echo lost", now)
@@ -223,16 +237,22 @@ class ActionGate:
             or self.rtt > self.limits.max_rtt
             or self.jitter > self.limits.max_jitter
         ):
-            if self.rtt is None and not self.probe_seen and self._in_boot_grace(now):
+            if self.rtt is None and not self.probe_seen and self._never_seen_waits(now):
                 return self._wait("waiting for first Orin probe echo")
             return self.trip("Orin RTT or jitter exceeds limit", now)
+        # Heartbeat, probe echo, RTT and the degraded report have all
+        # recovered by this point: a latch armed by a link-class trip
+        # (for example during cold-start convergence) must not survive
+        # to turn the next brief gap into an instant emergency. A
+        # latch armed by the action stream itself still requires a
+        # fresh action below; recovery must cover the stream that
+        # tripped.
+        self.freshness_latch.clear_link()
         action_fresh = self.action_at is not None and (
             0 <= now - self.action_at <= self.limits.action_age
         )
         if require_action and not action_fresh:
             return self.trip("Orin action stream stale", now)
-        # A healthy link cannot clear persistence while its action stream
-        # is still expired. Recovery must cover every required stream.
         if action_fresh:
             self.freshness_latch.clear()
         if self.mode not in (Mode.EMERGENCY, Mode.SHUTDOWN):
@@ -379,6 +399,19 @@ def is_freshness_reason(reason):
     return False
 
 
+def is_link_freshness_reason(reason):
+    """Freshness reasons owned by the heartbeat/probe link itself.
+
+    Everything in the freshness class except the action stream: when
+    heartbeat and probe echo are fresh again and the Orin no longer
+    reports degraded, the failure that armed the latch has recovered
+    even if no fresh action has arrived yet.
+    """
+    if reason.startswith(_SCRIPT_LINK_PREFIX):
+        reason = reason.removeprefix(_SCRIPT_LINK_PREFIX)
+    return is_freshness_reason(reason) and reason != "Orin action stream stale"
+
+
 class FreshnessLatch:
     """Delays the emergency latch for freshness-class gate failures.
 
@@ -394,20 +427,32 @@ class FreshnessLatch:
             raise ValueError("Freshness latch window must be positive and finite")
         self.window = window
         self.tripped_at = None
+        self.tripped_reason = None
 
     def due(self, reason, now):
         """Whether this failure should latch an emergency now.
 
         Freshness-class failures latch only once the failure has
         persisted for the full window; any other reason latches at
-        once and resets the persistence clock.
+        once and resets the persistence clock. Persistence accumulates
+        across freshness reasons, but the latest reason is remembered
+        so recovery can clear only the stream that actually tripped.
         """
         if not is_freshness_reason(reason):
-            self.tripped_at = None
+            self.clear()
             return True
         if self.tripped_at is None:
             self.tripped_at = now
+        self.tripped_reason = reason
         return now - self.tripped_at >= self.window
 
     def clear(self):
         self.tripped_at = None
+        self.tripped_reason = None
+
+    def clear_link(self):
+        """Clear persistence armed by a link-class trip on link recovery."""
+        if self.tripped_reason is not None and is_link_freshness_reason(
+            self.tripped_reason
+        ):
+            self.clear()

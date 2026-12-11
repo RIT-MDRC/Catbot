@@ -804,10 +804,20 @@ def test_local_homing_without_orin_or_policy():
         until(lambda: pi.gate.mode == Mode.HOLDING, timeout=60)
         assert all(s == 8 for s in states.values())
         assert pi.gate.heartbeat_at is None
-        import asyncio
-
-        assert not asyncio.run(pi.run(Trigger.Request(), Trigger.Response())).success
         assert not pi.jobs.service_is_ready()
+        # No Orin: enable waits bounded in the link stage (cold-boot
+        # convergence) instead of failing immediately, with the
+        # waiting reason surfaced; operator stop cancels it.
+        enable = executor.create_task(pi.run(Trigger.Request(), Trigger.Response()))
+        until(lambda: pi.policy_enable is not None)
+        until(lambda: "waiting for first Orin heartbeat" in pi.policy_enable["detail"])
+        assert pi.policy_enable["stage"] == "link"
+        # Stop cancels the pending enable even though the Orin job
+        # service is unavailable to confirm the remote stop.
+        pi.policy_stop(Trigger.Request(), Trigger.Response())
+        until(lambda: enable.done())
+        assert not enable.result().success
+        assert pi.policy_enable is None
         # A later local fault retains holds; explicit e-stop overrides it.
         faults["fra"] = 8
         until(lambda: pi.gate.mode == Mode.EMERGENCY)
