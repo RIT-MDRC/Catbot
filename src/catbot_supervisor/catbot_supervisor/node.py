@@ -864,8 +864,10 @@ class RpiSupervisor(Node):
             "waiting for first Orin heartbeat",
             "waiting for first Orin probe echo",
         ):
-            # The gate produces these only during its bounded boot grace.
-            # Forwarding is blocked; no previously observed stream was lost.
+            # The gate produces these while a peer stream has never
+            # been seen (indefinitely in BOOT/IDLE, bounded by the boot
+            # grace elsewhere). Forwarding is blocked; no previously
+            # observed stream was lost.
             return
         if is_freshness_reason(reason) and not self.gate.freshness_latch.due(
             reason, time.monotonic()
@@ -1071,7 +1073,11 @@ class RpiSupervisor(Node):
             elif not self.gate.check(now):
                 self.enter_emergency(self.gate.reason)
         elif self.runner.active and self.script_link_required:
-            if not self.gate.check(now, require_action=False) or not self.body_fresh():
+            link_ok = self.gate.check(now, require_action=False)
+            waiting = self.gate.last_rejection.startswith("waiting for first")
+            if (not link_ok and not waiting) or not self.body_fresh():
+                # A never-seen peer is waiting, not lost; the script
+                # step's own timeout bounds the wait.
                 self.enter_emergency(
                     "Link or Foundation lost during script: " + self.gate.reason
                 )
@@ -1310,53 +1316,177 @@ class RpiSupervisor(Node):
         self.finish_policy_enable(False, reason)
         self.stop_policy()
 
+    # Local freshness reasons that a cold start can legitimately still
+    # be converging through. During the link/trajectory stages these
+    # are waited out inside the stage budget instead of failing the
+    # enable on one stale sample; hard faults (axis faults, disarmed
+    # axes, health limits) still fail immediately in every stage.
+    _TRANSIENT_LOCAL_REASONS = (
+        "Pi health not sampled",
+        "Foundation state stream stale",
+        "Foundation requires the complete actuator state roster",
+        "Foundation actuator heartbeat unavailable:",
+        "Measured actuator angle stream stale",
+        "waiting for fresh valid encoder/position feedback",
+    )
+
+    def _transient_local_reason(self, reason):
+        return any(marker in reason for marker in self._TRANSIENT_LOCAL_REASONS)
+
+    def _enable_stage_budget(self, stage):
+        return {
+            "link": self.settings.policy_link_timeout_seconds,
+            "trajectory": self.settings.policy_trajectory_timeout_seconds,
+            "job": self.settings.policy_job_timeout_seconds,
+        }.get(stage, self.settings.policy_startup_timeout_seconds)
+
+    def _advance_enable_stage(self, pending, now, stage):
+        pending["stage"] = stage
+        pending["detail"] = ""
+        pending["stage_deadline"] = min(
+            pending["deadline"], now + self._enable_stage_budget(stage)
+        )
+
+    def _link_wait_reason(self, now):
+        """Why the Orin link has not converged yet, or "" when it has.
+
+        Mirrors the startup script's wait_preflight (fresh heartbeat
+        plus preflight passed), extended with the gate's full link
+        check and service readiness so a cold boot waits bounded
+        instead of failing the first enable.
+        """
+        if not self.gate.check(now, require_action=False):
+            return self.gate.last_rejection or self.gate.reason
+        if not self.orin_preflight_passed:
+            detail = self.gate.orin_degraded_reason
+            return "waiting for Orin preflight to pass" + (
+                f": {detail}" if detail else ""
+            )
+        if not self.jobs.service_is_ready():
+            return "waiting for Orin job service"
+        if not self.motor.service_is_ready():
+            return (
+                "waiting for Foundation motor service; "
+                "profile trap-traj limits cannot be asserted"
+            )
+        return ""
+
+    def _dispatch_trajectory(self, pending):
+        pending["trajectory"] = self.motor.call_async(
+            MotorCommand.Request(
+                actuator_names=list(self.names),
+                operation="trajectory_default",
+            )
+        )
+
+    def _enable_timeout_reason(self, pending):
+        stage = pending["stage"]
+        detail = pending.get("detail") or self.gate.last_rejection
+        waiting = {
+            "link": "waiting for Orin link convergence",
+            "trajectory": "waiting for profile trap-traj limits to be verified",
+            "job": "waiting for Orin policy restart to be accepted",
+            "hold": "waiting for fresh measured-pose action",
+        }[stage]
+        return f"Policy enable timed out in {stage} stage {waiting}: {detail}"
+
     def update_policy_enable(self, now):
         pending = self.policy_enable
         if pending is None:
             return
+        try:
+            self._update_policy_enable(pending, now)
+        except Exception as error:  # noqa: BLE001 - deliberate: see below
+            # No enable-path failure may escape the tick timer and
+            # strand the pending enable: every dispatch/result error
+            # resolves the enable with the reason surfaced in status.
+            # KeyboardInterrupt/SystemExit are BaseException and still
+            # propagate.
+            if self.policy_enable is pending:
+                self.fail_policy_enable(f"{type(error).__name__}: {error}")
+
+    def _update_policy_enable(self, pending, now):
         reason = self.local_reason()
-        if reason:
+        if reason and not (
+            pending["stage"] in ("link", "trajectory")
+            and self._transient_local_reason(reason)
+        ):
             self.fail_policy_enable(reason)
-        elif (
+            return
+        if reason:
+            # Wait out the transient freshness reason inside the
+            # current stage budget; do not advance stages on stale
+            # local state.
+            pending["detail"] = reason
+            if now >= pending["stage_deadline"]:
+                self.fail_policy_enable(self._enable_timeout_reason(pending))
+            return
+        if (
             self.gate.session != pending["previous_session"]
             and not self.orin_policy_ready
             and self.orin_load_error
             and self.orin_load_error not in ("loading", "waiting for provider contract")
         ):
             self.fail_policy_enable(self.orin_load_error)
-        elif now >= pending["deadline"]:
-            self.fail_policy_enable(
-                "Policy enable timed out waiting for fresh measured-pose action: "
-                + self.gate.last_rejection
-            )
-        elif pending.get("trajectory") is not None:
-            if pending["trajectory"].done():
-                try:
-                    result = pending["trajectory"].result()
-                    if result is None or not result.success:
-                        raise ValueError(
-                            "Profile trap-traj limits not verified: "
-                            + getattr(
-                                result, "message", "Foundation motor service failed"
-                            )
-                        )
+            return
+        # Advance through as many stages as complete this tick; each
+        # stage either progresses, waits, or fails the enable.
+        for _ in range(4):
+            if self.policy_enable is not pending:
+                return
+            stage = pending["stage"]
+            if stage == "link":
+                detail = self._link_wait_reason(now)
+                if detail:
+                    pending["detail"] = detail
+                    break
+                self._advance_enable_stage(pending, now, "trajectory")
+                self._dispatch_trajectory(pending)
+                continue
+            if stage == "trajectory":
+                if pending["trajectory"] is None:
+                    if now < pending["retry_at"]:
+                        break
+                    self._dispatch_trajectory(pending)
+                if not pending["trajectory"].done():
+                    break
+                result = pending["trajectory"].result()
+                if result is not None and result.success:
                     pending["trajectory"] = None
+                    self._advance_enable_stage(pending, now, "job")
                     pending["job"] = self.jobs.call_async(
                         SupervisorJob.Request(name="policy", operation="restart")
                     )
-                except (ValueError, RuntimeError, OSError) as error:
-                    self.fail_policy_enable(str(error))
-                    return
-        elif pending["job"].done() and not pending["accepted"]:
-            try:
+                    continue
+                message = getattr(result, "message", "Foundation motor service failed")
+                if message.startswith(
+                    ("No fresh heartbeat for ", "No fresh encoder for ")
+                ):
+                    # One stale CAN sample must not fail the enable:
+                    # retry the assertion inside the trajectory budget.
+                    pending["trajectory"] = None
+                    pending["retry_at"] = now + 0.25
+                    pending["detail"] = message
+                    break
+                self.fail_policy_enable(
+                    "Profile trap-traj limits not verified: " + message
+                )
+                return
+            if stage == "job":
+                if pending["accepted"] or not pending["job"].done():
+                    break
                 result = pending["job"].result()
                 if result is None or not result.success:
-                    raise ValueError(
+                    self.fail_policy_enable(
                         getattr(result, "message", "Orin policy start failed")
                     )
+                    return
                 pending["accepted"] = True
-            except (ValueError, RuntimeError, OSError) as error:
-                self.fail_policy_enable(str(error))
+                self._advance_enable_stage(pending, now, "hold")
+                continue
+            break  # hold: forward_action finishes the enable
+        if self.policy_enable is pending and now >= pending["stage_deadline"]:
+            self.fail_policy_enable(self._enable_timeout_reason(pending))
 
     async def run(self, request, response):
         if self.policy_enable is not None:
@@ -1374,22 +1504,27 @@ class RpiSupervisor(Node):
             if self.gate.mode not in (Mode.IDLE, Mode.READY, Mode.HOLDING):
                 raise ValueError("Policy enable requires idle, ready or holding mode")
             reason = self.local_reason()
-            if reason:
+            if reason and not self._transient_local_reason(reason):
                 raise ValueError(reason)
-            if not self.jobs.service_is_ready():
-                raise ValueError("Orin job service unavailable")
-            if not self.motor.service_is_ready():
-                raise ValueError(
-                    "Foundation motor service unavailable; "
-                    "profile trap-traj limits cannot be asserted"
-                )
+            # Service readiness and link convergence are waited out in
+            # the bounded link stage, not rejected here: on a cold boot
+            # the Orin chain legitimately lags the Pi supervisor.
             now = time.monotonic()
             pending = {
                 "previous_session": self.gate.session,
                 "deadline": now + self.settings.policy_startup_timeout_seconds,
                 "done": RosFuture(),
                 "accepted": False,
+                "stage": "link",
+                "detail": reason,
+                "trajectory": None,
+                "job": None,
+                "retry_at": 0.0,
             }
+            pending["stage_deadline"] = min(
+                pending["deadline"],
+                now + self._enable_stage_budget("link"),
+            )
             # BOOT is a closed gate which explicitly permits session replacement.
             self.gate.mode = Mode.BOOT
             preparing = True
@@ -1397,29 +1532,30 @@ class RpiSupervisor(Node):
             self.gate.reason = "preparing policy enable; forwarding disabled"
             # Hiro's startup order: profile trap-traj speed/acceleration
             # limits on every drive first, then roll the policy worker,
-            # then the gate opens on the measured-pose hold. The worker
-            # restart is dispatched from update_policy_enable only after
-            # Foundation verifies the limit sends.
+            # then the gate opens on the measured-pose hold. The link
+            # stage waits bounded for Orin convergence before that;
+            # the worker restart is dispatched from
+            # update_policy_enable only after Foundation verifies the
+            # limit sends.
             self.policy_startup_error = ""
-            pending["trajectory"] = self.motor.call_async(
-                MotorCommand.Request(
-                    actuator_names=list(self.names),
-                    operation="trajectory_default",
-                )
-            )
-            pending["job"] = None
             self.policy_enable = pending
-            await pending["done"]
-            response.success, response.message = pending["result"]
-        except (ValueError, RuntimeError, OSError) as error:
-            self.policy_startup_error = str(error)
-            self.get_logger().error("Policy enable rejected: " + str(error))
+        except Exception as error:  # noqa: BLE001 - enable must resolve, not raise
+            message = (
+                str(error)
+                if isinstance(error, ValueError)
+                else f"{type(error).__name__}: {error}"
+            )
+            self.policy_startup_error = message
+            self.get_logger().error("Policy enable rejected: " + message)
             if preparing and self.policy_enable is None:
                 self.gate.mode = Mode.HOLDING
                 self.gate.reason = (
                     "policy enable failed; forwarding closed, holding locally"
                 )
-            response.success, response.message = False, str(error)
+            response.success, response.message = False, message
+            return response
+        await pending["done"]
+        response.success, response.message = pending["result"]
         return response
 
     def policy_stop(self, request, response):

@@ -352,29 +352,53 @@ def test_never_seen_heartbeat_is_waiting_during_boot_grace():
     assert gate.last_rejection == "waiting for first Orin heartbeat"
 
 
-def test_never_seen_heartbeat_is_lost_after_boot_grace_expires():
+@pytest.mark.parametrize("mode", [Mode.BOOT, Mode.IDLE])
+def test_never_seen_heartbeat_waits_indefinitely_in_boot_and_idle(mode):
+    # The grace clock starts with the Pi supervisor; the Orin chain
+    # (chrony, ping, bring-up) can take far longer. Never-seen must
+    # not expire into "lost" while motion is blocked in BOOT/IDLE:
+    # that reclassification failed the first cold-boot enable while
+    # the warm retry succeeded.
+    gate = ActionGate()
+    gate.mode = mode
+    gate.probe(100.0)
+    assert not gate.check(100.0 + 3600.0)
+    assert gate.reason == "waiting for first Orin heartbeat"
+    assert gate.mode == mode
+
+
+@pytest.mark.parametrize("mode", [Mode.HOLDING, Mode.READY, Mode.RUNNING])
+def test_never_seen_heartbeat_is_lost_after_grace_outside_boot_idle(mode):
     from catbot_supervisor.core import BOOT_GRACE_SECONDS
 
     gate = ActionGate()
+    gate.mode = mode
     gate.probe(100.0)
     assert not gate.check(100.0 + BOOT_GRACE_SECONDS + 0.01)
-    assert gate.reason == "Orin heartbeat lost"
+    # HOLDING preserves its displayed reason; last_rejection carries it.
+    assert gate.last_rejection == "Orin heartbeat lost"
 
 
-def test_heartbeat_without_probe_echo_waits_then_trips_after_grace():
+def test_heartbeat_without_probe_echo_waits_in_boot_and_trips_in_holding():
     from catbot_supervisor.core import BOOT_GRACE_SECONDS
 
     gate = ActionGate()
     gate.probe(100.0)
-    # Heartbeats arrive but never echo a probe: waiting, not lost.
+    # Heartbeats arrive but never echo a probe: waiting, not lost,
+    # and in BOOT the wait does not expire with the grace.
     assert not gate.heartbeat("session", 1, False, 999, 100.01)
     assert gate.reason == "waiting for first Orin probe echo"
     assert gate.mode == Mode.BOOT
-    # Once the grace has expired the missing echo is a loss again.
     assert not gate.heartbeat(
-        "session", 2, False, 999, 100.0 + BOOT_GRACE_SECONDS + 0.01
+        "session", 2, False, 999, 100.0 + BOOT_GRACE_SECONDS + 60.0
     )
-    assert gate.reason == "Orin probe echo lost"
+    assert gate.reason == "waiting for first Orin probe echo"
+    # Outside BOOT/IDLE the bounded grace still applies.
+    gate.mode = Mode.HOLDING
+    assert not gate.heartbeat(
+        "session", 3, False, 999, 100.0 + BOOT_GRACE_SECONDS + 60.01
+    )
+    assert gate.last_rejection == "Orin probe echo lost"
 
 
 def test_first_heartbeat_ends_the_wait_and_the_lease_applies():
@@ -457,6 +481,38 @@ def test_freshness_latch_never_delays_hard_faults():
     assert latch.due("malformed policy action", 100.1)
     # The hard fault also reset the persistence clock.
     assert not latch.due("Orin heartbeat lost", 100.2)
+
+
+def test_freshness_latch_clears_on_link_recovery_not_action_recovery():
+    from catbot_supervisor.core import FreshnessLatch
+
+    latch = FreshnessLatch(window=1.0)
+    assert not latch.due("Orin heartbeat lost", 100.0)
+    latch.clear_link()
+    assert latch.tripped_at is None
+    # The next brief gap gets a fresh window, not an instant latch.
+    assert not latch.due("Orin heartbeat lost", 200.0)
+    # An action-stream trip is not cleared by link recovery.
+    assert not latch.due("Orin action stream stale", 200.5)
+    latch.clear_link()
+    assert latch.tripped_at == 200.0
+    assert latch.due("Orin action stream stale", 201.0)
+
+
+def test_gate_link_recovery_disarms_latch_without_fresh_action():
+    gate = healthy(Mode.RUNNING)
+    # Heartbeat gap arms the latch; forwarding stops but no emergency yet.
+    assert not gate.check(10.6)
+    assert gate.reason == "Orin heartbeat lost"
+    assert gate.mode == Mode.RUNNING
+    assert gate.freshness_latch.tripped_at == 10.6
+    # Heartbeat + probe echo recover; no fresh action has arrived.
+    probe = gate.probe(10.6)
+    assert gate.heartbeat("session", 2, False, probe, 10.61)
+    assert gate.freshness_latch.tripped_at is None
+    # A later brief gap starts a fresh debounce window.
+    assert not gate.check(11.2)
+    assert gate.mode == Mode.RUNNING
 
 
 def test_freshness_latch_window_must_be_positive():

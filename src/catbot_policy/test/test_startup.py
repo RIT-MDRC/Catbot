@@ -173,3 +173,23 @@ def test_after_blend_action_history_is_smoothed_action_without_rate_cap(tmp_path
     assert commands[-1] == pytest.approx(
         runtime.mapping.convert(runtime.center + expected * runtime.half_range)
     )
+
+
+def test_requiring_hold_again_invalidates_the_previous_hold(tmp_path):
+    runtime, _ = runtime_at_pose(tmp_path)
+    runtime.step(10, lambda *_: None)
+    assert runtime.startup_hold_published
+    runtime.startup_hold = False
+    runtime.step(10.02, lambda *_: None)
+    # A second activation in the same runtime lifetime must publish a
+    # fresh measured-pose hold; the previous one cannot satisfy it.
+    runtime.require_startup_hold()
+    assert not runtime.startup_hold_published
+    runtime.startup_hold = False
+    commands = []
+    with pytest.raises(ValueError, match="successfully published measured-pose hold"):
+        runtime.step(10.04, lambda *args: commands.append(args))
+    assert not commands
+    runtime.require_startup_hold()
+    runtime.step(10.06, lambda names, targets: commands.append(targets))
+    assert commands and runtime.startup_hold_published

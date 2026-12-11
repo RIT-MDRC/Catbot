@@ -353,6 +353,9 @@ class PolicyRuntime:
         """Require one forwarded measured-pose hold before policy targets."""
         self.startup_hold = True
         self.startup_hold_required = True
+        # A hold published for a previous activation must never satisfy
+        # this one if the runtime is ever reused across activations.
+        self.startup_hold_published = False
 
     def measured_startup(self):
         from catbot_policy.startup import joint_pose_reason
