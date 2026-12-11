@@ -2,10 +2,16 @@
 
 ## Ownership and downstream consumers
 
-This repository owns Foundation hardware/body control, ROS interfaces, UI, and
-policy deployment/inference. The sibling `catbot_mujoco` repository produces the
-training checkpoints and model/configuration consumed by `src/catbot_policy`.
+This repository owns Foundation hardware/body control, ROS interfaces, the
+shared hardware description (`catbot_description`, including the legacy
+`default_mapping.json`), and the Pi/Orin supervisors. Policy
+deployment/inference (`catbot_policy`) is owned by `catbot-orin` since the
+2026-12-11 cleanup; the standalone `ui` package was removed at the same time.
+The sibling `catbot_mujoco` repository produces the training checkpoints and
+model/configuration consumed by `catbot-orin`'s `src/catbot_policy`.
 `catbot-orin` consumes a pinned copy of this repository at `external/Catbot`.
+The supervisor's Orin-side modules import `catbot_policy` lazily: that package
+exists only in the Orin workspace, never on the Pi or in this tree.
 That submodule and a sibling `catbot` directory are separate working trees;
 changes to one do not update the other.
 
@@ -23,9 +29,10 @@ changes to one do not update the other.
   preserve actual emergency/recovery gates; do not automatically retry motion.
 
 - Keep ROS adapters on the Python ABI of the target ROS distribution (Humble CI
-  uses Python 3.10). Root dependencies use their own Python 3.10 uv project;
-  policy tests and CPU inference have separate Python 3.14 projects. Jetson CUDA
-  inference uses its separately provisioned environment. Keep their locks separate.
+  uses Python 3.10). Root dependencies use their own Python 3.10 uv project.
+  Policy tests and CPU inference have separate Python 3.14 projects in
+  `catbot-orin`; Jetson CUDA inference uses its separately provisioned
+  environment there. Keep their locks separate.
 - Call Foundation component actions by registered name and use narrow getters.
   Consumer code must not access component `.ctx.store`. Preserve required
   import-time parser registration and per-axis motion/fault validation.
@@ -64,11 +71,14 @@ Read `.github/workflows/policy.yml` and `tests/README.md` before changing code.
 Run its complete required checks for changes, including downstream checks when
 shared interfaces change. The workflow is authoritative for commands and floors:
 
-- `unit`: the listed Foundation/UI behavioral tests using the root uv project,
-  then the full non-ROS policy suite using `uv run --locked --project tests`.
-  Enforce coverage separately for `runtime.py` (92%) and `deployment.py` (90%).
-- `ros`: build generated interfaces and the policy adapter in ROS Humble, then
-  run the required ROS smoke test with pytest plugin autoload disabled.
+- `unit`: the listed Foundation, supervisor, and description behavioral tests
+  using the root uv project, plus the supervisor coverage report. The policy
+  suite and its coverage floors (`runtime.py` 92%, `deployment.py` 90%) run in
+  `catbot-orin` CI, which owns `catbot_policy` now.
+- `ros`: build the Pi packages (interfaces, description, Foundation,
+  supervisor) in ROS Humble. The ROS integration tests (policy smoke,
+  supervisor gate) run in `catbot-orin`'s ROS job against the combined
+  workspace; this job proves the Pi tree builds without `catbot_policy`.
 
 Do not weaken checks, lower floors, or silently skip ROS tests to obtain a pass.
 For Foundation changes also use the configured `ty` and Ruff checks on affected

@@ -195,7 +195,17 @@ def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
 ):
     import json
 
-    import catbot_policy.startup
+    # catbot_policy lives in catbot-orin; stub its startup/artifacts
+    # modules so this supervisor test stays runnable in the Catbot tree.
+    startup = ModuleType("catbot_policy.startup")
+    artifacts = ModuleType("catbot_policy.artifacts")
+    artifacts.resolve_downloaded = Mock()
+    package = ModuleType("catbot_policy")
+    package.startup = startup
+    package.artifacts = artifacts
+    monkeypatch.setitem(sys.modules, "catbot_policy", package)
+    monkeypatch.setitem(sys.modules, "catbot_policy.startup", startup)
+    monkeypatch.setitem(sys.modules, "catbot_policy.artifacts", artifacts)
 
     _, module = adapters
     node = object.__new__(module.OrinSupervisor)
@@ -239,7 +249,7 @@ def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
         "checkpoint": "",
     }
     pose_check = Mock(return_value="")
-    monkeypatch.setattr(catbot_policy.startup, "startup_pose_reason", pose_check)
+    startup.startup_pose_reason = pose_check
     node.require_policy_start()
     pose_check.assert_called_once_with({}, {}, {})
     assert not node.pi_hardware_reason

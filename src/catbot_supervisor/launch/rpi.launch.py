@@ -13,7 +13,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
-from catbot_description import foundation_config, resolve_mapping
+from catbot_description import default_mapping_path, foundation_config, resolve_mapping
 
 
 def nodes(context):
@@ -103,10 +103,9 @@ def nodes(context):
 
 
 def generate_launch_description():
-    spec = find_spec("catbot_policy")
-    if spec is None or spec.origin is None:
-        raise RuntimeError("Build and source catbot_policy before launching")
-    default_mapping = str(Path(spec.origin).parent / "default_mapping.json")
+    # The Pi workspace has no catbot_policy package (it lives in
+    # catbot-orin); the shared legacy mapping is owned by catbot_description.
+    default_mapping = str(default_mapping_path())
     return LaunchDescription(
         [
             DeclareLaunchArgument("mapping_file", default_value=default_mapping),
