@@ -1,13 +1,13 @@
 # Catbot actuator tuning panel
 
-Install `../ritmdrc.catbot-tuning-0.1.4.foxe` in Foxglove, then import the
+Install `../ritmdrc.catbot-tuning-0.1.7.foxe` in Foxglove, then import the
 adjacent `../main-dashboard.json` layout. Installing a local extension may
 require a Foxglove developer seat. The panel needs a live ROS 2 Foxglove Bridge
-connection with parameter access to `/foundation_node`. On open it fetches the
-current values from Foundation's `/foundation_node/get_parameters` service
-(retrying until Foundation answers) so the speeds and accelerations already set
-on the hardware show at startup; live parameter reports override the fetched
-values.
+connection with parameter access to `/foundation_node`. It polls Foundation's
+`/foundation_node/get_parameters` service every two seconds and accumulates
+live parameter reports, so the sliders show the speeds and accelerations
+actually set on Foundation at startup and after any external reset or
+another client's change, without fighting an in-progress drag.
 
 Each joint group (abduction, flexion, knee) has a paired speed and
 acceleration control. The speed controls set
@@ -20,8 +20,9 @@ configured profile defaults of 40 for the standard transmissions and 60 for
 the knee). Sliders and numeric inputs
 require the ROS parameter to be available. Slider release or numeric entry
 sends a request; if no matching ROS value arrives within three seconds the
-control restores the last report and shows a warning. Mixed and out-of-range
-values are labeled; a group value can become stale after per-axis changes. Reported ROS
+control restores the last report and shows a warning; an external change that
+supersedes a pending request replaces it without a warning. Mixed and
+out-of-range values are labeled. Reported ROS
 parameter values are not motor firmware readback or an acknowledgement of motor
 application.
 

@@ -74,22 +74,17 @@ def pi_for_enable(module):
     node.script_link_required = False
     node.orin_policy_ready = False
     node.orin_load_error = ""
-    trajectory = ConcurrentFuture()
-    trajectory.set_result(SimpleNamespace(success=True, message="sent"))
-    node.motor = SimpleNamespace(
-        service_is_ready=lambda: True, call_async=Mock(return_value=trajectory)
-    )
+    node.motor = SimpleNamespace(service_is_ready=lambda: True, call_async=Mock())
     node.settings = SimpleNamespace(
         policy_startup_timeout_seconds=120,
         policy_link_timeout_seconds=60,
-        policy_trajectory_timeout_seconds=10,
         policy_job_timeout_seconds=30,
     )
     return node
 
 
-def advance_past_trajectory(module, node):
-    """Limits verified first; only then is the policy worker restarted."""
+def advance_past_link(module, node):
+    """Link converged; the policy worker restart is dispatched."""
     node.update_policy_enable(module.time.monotonic())
 
 
@@ -111,7 +106,7 @@ def test_enable_rechecks_recovered_hardware_on_explicit_retry(adapters):
         retry = asyncio.create_task(node.run(None, SimpleNamespace()))
         await asyncio.sleep(0)
         node.jobs.call_async.assert_not_called()
-        advance_past_trajectory(module, node)
+        advance_past_link(module, node)
         node.jobs.call_async.assert_called_once()
         assert not retry.done()
         node.finish_policy_enable(True, "running from current measured pose")
@@ -132,10 +127,10 @@ def test_enable_restarts_even_an_existing_policy_and_waits_for_activation(adapte
         # Link stage first: nothing is dispatched until it converges.
         node.motor.call_async.assert_not_called()
         node.jobs.call_async.assert_not_called()
-        advance_past_trajectory(module, node)
-        motor_request = node.motor.call_async.call_args.args[0]
-        assert motor_request.operation == "trajectory_default"
-        assert motor_request.actuator_names == ["axis_left", "knee"]
+        advance_past_link(module, node)
+        # Enable must not touch speed/acceleration: no motor command at
+        # all, so operator tuning stays in effect for the policy run.
+        node.motor.call_async.assert_not_called()
         request = node.jobs.call_async.call_args.args[0]
         assert request.name == "policy" and request.operation == "restart"
         assert node.gate.mode == module.Mode.BOOT
@@ -163,7 +158,7 @@ def test_failed_enable_closes_forwarding_and_preserves_specific_reason(
         node.jobs.call_async.return_value = job
         task = asyncio.create_task(node.run(None, SimpleNamespace()))
         await asyncio.sleep(0)
-        advance_past_trajectory(module, node)
+        advance_past_link(module, node)
         now = module.time.monotonic()
         if failure == "service":
             job.set_result(
@@ -289,7 +284,7 @@ def test_start_service_transport_failure_leaves_a_clearable_closed_gate(
 
     async def exercise():
         node = pi_for_enable(module)
-        node.motor.call_async.side_effect = error
+        node.jobs.call_async.side_effect = error
         task = asyncio.create_task(node.run(None, SimpleNamespace()))
         await asyncio.sleep(0)
         # Dispatch happens in update_policy_enable; even a non-listed
@@ -385,59 +380,25 @@ def test_pi_boot_waiting_does_not_become_a_false_emergency(adapters, reason):
     node.stop_policy.assert_not_called()
 
 
-def test_enable_trajectory_failure_never_starts_worker_and_surfaces_reason(adapters):
+def test_enable_does_not_require_motor_service_or_touch_limits(adapters):
+    """No enable-time reset: a down Foundation motor service cannot block
+    enable, and no trajectory command is sent, so non-default operator
+    speed/acceleration configurations run as set."""
     module, _ = adapters
 
     async def exercise():
         node = pi_for_enable(module)
-        trajectory = ConcurrentFuture()
-        trajectory.set_result(
-            SimpleNamespace(success=False, message="Send failed: knee")
-        )
-        node.motor.call_async.return_value = trajectory
+        node.motor.service_is_ready = lambda: False
+        job = asyncio.Future()
+        node.jobs.call_async.return_value = job
         task = asyncio.create_task(node.run(None, SimpleNamespace()))
         await asyncio.sleep(0)
         node.update_policy_enable(module.time.monotonic())
-        result = await task
-        assert not result.success
-        assert (
-            "Profile trap-traj limits not verified: Send failed: knee" in result.message
-        )
-        node.jobs.call_async.assert_not_called()
-        assert node.gate.mode == module.Mode.HOLDING
-        node.stop_policy.assert_called_once()
-
-    asyncio.run(exercise())
-
-
-@pytest.mark.parametrize("failure", ["send", "exception"])
-def test_profile_limit_failure_prevents_worker_start_and_surfaces_in_status(
-    adapters, failure
-):
-    module, _ = adapters
-
-    async def exercise():
-        node = pi_for_enable(module)
-        profile = asyncio.Future()
-        node.motor.call_async.side_effect = None
-        node.motor.call_async.return_value = profile
-        task = asyncio.create_task(node.run(None, SimpleNamespace()))
-        await asyncio.sleep(0)
-        node.update_policy_enable(module.time.monotonic())
-        node.jobs.call_async.assert_not_called()
-        if failure == "send":
-            profile.set_result(
-                SimpleNamespace(success=False, message="Send failed: knee")
-            )
-        else:
-            profile.set_exception(RuntimeError("Foundation disconnected"))
-        node.update_policy_enable(module.time.monotonic())
-        result = await task
-        assert not result.success
-        assert node.policy_startup_error == result.message
-        assert node.gate.mode == module.Mode.HOLDING
-        node.jobs.call_async.assert_not_called()
-        node.stop_policy.assert_called_once()
+        assert node.policy_enable["stage"] == "job"
+        node.motor.call_async.assert_not_called()
+        node.jobs.call_async.assert_called_once()
+        node.finish_policy_enable(True, "running from measured hardware pose")
+        assert (await task).success
 
     asyncio.run(exercise())
 
@@ -468,11 +429,11 @@ def test_enable_link_stage_waits_for_convergence_then_proceeds(adapters):
         assert node.policy_enable["stage"] == "link"
         assert "preflight" in node.policy_enable["detail"]
         node.motor.call_async.assert_not_called()
-        # Converged: trajectory assertion, then worker restart.
+        # Converged: worker restart, with no trajectory reset.
         node.orin_preflight_passed = True
         node.update_policy_enable(module.time.monotonic())
         assert node.policy_enable["stage"] == "job"
-        node.motor.call_async.assert_called_once()
+        node.motor.call_async.assert_not_called()
         node.jobs.call_async.assert_called_once()
         node.finish_policy_enable(True, "running from measured hardware pose")
         assert (await task).success
@@ -502,40 +463,6 @@ def test_enable_link_stage_timeout_surfaces_waiting_reason(adapters):
     asyncio.run(exercise())
 
 
-def test_enable_trajectory_retries_stale_can_heartbeat_within_budget(adapters):
-    module, _ = adapters
-
-    async def exercise():
-        node = pi_for_enable(module)
-        stale = ConcurrentFuture()
-        stale.set_result(
-            SimpleNamespace(success=False, message="No fresh heartbeat for knee")
-        )
-        fresh = ConcurrentFuture()
-        fresh.set_result(SimpleNamespace(success=True, message="sent"))
-        node.motor.call_async.side_effect = [stale, fresh]
-        job = asyncio.Future()
-        node.jobs.call_async.return_value = job
-        task = asyncio.create_task(node.run(None, SimpleNamespace()))
-        await asyncio.sleep(0)
-        now = module.time.monotonic()
-        node.update_policy_enable(now)
-        # One stale CAN sample retries inside the trajectory budget
-        # instead of failing the enable.
-        assert not task.done()
-        assert node.policy_enable["stage"] == "trajectory"
-        assert node.policy_enable["detail"] == "No fresh heartbeat for knee"
-        node.jobs.call_async.assert_not_called()
-        node.update_policy_enable(node.policy_enable["retry_at"])
-        assert node.motor.call_async.call_count == 2
-        assert node.policy_enable["stage"] == "job"
-        node.jobs.call_async.assert_called_once()
-        node.finish_policy_enable(True, "running from measured hardware pose")
-        assert (await task).success
-
-    asyncio.run(exercise())
-
-
 def test_enable_waits_out_transient_local_freshness_reason(adapters):
     module, _ = adapters
 
@@ -560,17 +487,13 @@ def test_enable_waits_out_transient_local_freshness_reason(adapters):
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("where", ["trajectory_result", "job_dispatch", "job_result"])
+@pytest.mark.parametrize("where", ["job_dispatch", "job_result"])
 def test_enable_unexpected_exception_resolves_failed_not_hung(adapters, where):
     module, _ = adapters
 
     async def exercise():
         node = pi_for_enable(module)
-        if where == "trajectory_result":
-            future = ConcurrentFuture()
-            future.set_exception(KeyError("roster"))
-            node.motor.call_async.return_value = future
-        elif where == "job_dispatch":
+        if where == "job_dispatch":
             node.jobs.call_async.side_effect = KeyError("roster")
         else:
             job = ConcurrentFuture()
@@ -589,16 +512,13 @@ def test_enable_unexpected_exception_resolves_failed_not_hung(adapters, where):
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("stage", ["trajectory", "job", "hold"])
+@pytest.mark.parametrize("stage", ["job", "hold"])
 def test_enable_stage_timeout_names_the_stage(adapters, stage):
     module, _ = adapters
 
     async def exercise():
         node = pi_for_enable(module)
-        if stage == "trajectory":
-            node.motor.call_async.return_value = ConcurrentFuture()
-        else:
-            node.jobs.call_async.return_value = ConcurrentFuture()
+        node.jobs.call_async.return_value = ConcurrentFuture()
         task = asyncio.create_task(node.run(None, SimpleNamespace()))
         await asyncio.sleep(0)
         node.update_policy_enable(module.time.monotonic())
@@ -612,9 +532,6 @@ def test_enable_stage_timeout_names_the_stage(adapters, stage):
         result = await task
         assert not result.success
         assert f"timed out in {stage} stage" in result.message
-        if stage == "trajectory":
-            assert "measured-pose" not in result.message
-            assert "trap-traj" in result.message
         assert node.policy_startup_error == result.message
 
     asyncio.run(exercise())
@@ -651,7 +568,6 @@ def enable_ports(adapters, monkeypatch):
     node.settings = OperationalSettings(
         policy_startup_timeout_seconds=10,
         policy_link_timeout_seconds=2,
-        policy_trajectory_timeout_seconds=2,
         policy_job_timeout_seconds=2,
     )
     node.gate = module.ActionGate()

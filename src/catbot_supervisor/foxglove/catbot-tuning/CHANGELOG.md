@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.7
+
+- Keep sliders in sync with authoritative Foundation values after an
+  external reset or another client's change: accumulate live parameter
+  deltas instead of replacing them (a delta for one control no longer
+  reverts the others to a stale snapshot), and keep polling
+  `/foundation_node/get_parameters` every two seconds instead of stopping
+  once values first arrive, with a guard so a fetch response cannot
+  overwrite a live delta that arrived while it was in flight. An external
+  change supersedes a pending request without a misleading warning, and
+  a drag that ends without a change no longer leaves editing stuck on.
+  External sync never sends parameter requests back.
+
 ## 0.1.6
 
 - Make both actuator panels (tuning and positions) scrollable. Foxglove

@@ -22,6 +22,11 @@ def body_io(monkeypatch):
             "SetParametersResult": SimpleNamespace,
         },
         "rclpy.node": {"Node": object},
+        "rclpy.parameter": {
+            "Parameter": lambda name, value=None: SimpleNamespace(
+                name=name, value=value
+            )
+        },
         "rclpy.executors": {
             "ExternalShutdownException": type(
                 "ExternalShutdownException", (Exception,), {}
@@ -1016,3 +1021,93 @@ def test_foundation_startup_does_not_overwrite_caps_between_calibration_states(b
     node.calibration_capped.add("a")
     module.BodyControlNode._push_trajectory_defaults_once(node, snapshots, 10.1)
     module.actuator_actions.configure_trajectory_default.assert_not_called()
+
+
+def test_trajectory_default_reset_syncs_tuning_parameters(body_io, monkeypatch):
+    """A remaining reset (startup push/calibration restore/explicit
+    trajectory_default) must reach the tuning panel: parameters are synced
+    to the retained profile values instead of showing pre-reset tuning."""
+    module, node, snapshots = body_io
+    node.actuator_names = module.JOINT_GROUPS["knee"]
+    node.ordered_motor_names = list(node.actuator_names)
+    for axis in node.actuator_names:
+        snapshots[axis] = SimpleNamespace(**vars(snapshots["a"]))
+    # Operator had tuned knee to 7/9; profile retained values are 1/40.
+    node.tuning = {}
+    for axis in node.actuator_names:
+        node.tuning[f"{axis}.speed_motor_turns_s"] = 7.0
+        node.tuning[f"{axis}.accel_motor_turns_s2"] = 9.0
+    node.tuning["knee.speed_motor_turns_s"] = 7.0
+    node.tuning["knee.accel_motor_turns_s2"] = 9.0
+    monkeypatch.setattr(
+        module.actuator_actions,
+        "get_trajectory_velocity_motor_turns",
+        lambda axis: 1.0,
+    )
+    monkeypatch.setattr(
+        module.actuator_actions,
+        "get_trajectory_acceleration_motor_turns",
+        lambda axis: 40.0,
+    )
+    sent = []
+
+    def set_parameters(parameters):
+        sent.extend(parameters)
+        # Mirror rclpy invoking the on-set callback during set_parameters.
+        result = module.BodyControlNode._tune(node, parameters)
+        return [result for _ in parameters]
+
+    node.set_parameters = set_parameters
+    speed_write = Mock(return_value=True)
+    monkeypatch.setattr(module.actuator_actions, "set_trajectory_speed", speed_write)
+    assert command(body_io, "trajectory_default", list(node.actuator_names)).success
+    assert {(p.name, p.value) for p in sent} == {
+        *((f"{axis}.speed_motor_turns_s", 1.0) for axis in node.actuator_names),
+        *((f"{axis}.accel_motor_turns_s2", 40.0) for axis in node.actuator_names),
+        ("knee.speed_motor_turns_s", 1.0),
+        ("knee.accel_motor_turns_s2", 40.0),
+    }
+    assert node.tuning["knee.speed_motor_turns_s"] == 1.0
+    assert node.tuning["knee.accel_motor_turns_s2"] == 40.0
+    # Sync records only; it must not bounce back as CAN tuning writes.
+    speed_write.assert_not_called()
+
+
+def test_tuning_sync_recomputes_mixed_group_and_skips_when_current(
+    body_io, monkeypatch
+):
+    module, node, _ = body_io
+    node.actuator_names = module.JOINT_GROUPS["flexion"]
+    node.tuning = {
+        "flexion.speed_motor_turns_s": 2.0,
+        "flexion.accel_motor_turns_s2": 3.0,
+    }
+    for axis in node.actuator_names:
+        node.tuning[f"{axis}.speed_motor_turns_s"] = 2.0
+        node.tuning[f"{axis}.accel_motor_turns_s2"] = 3.0
+    speeds = dict(zip(node.actuator_names, (2.0, 2.0, 5.0, 2.0)))
+    monkeypatch.setattr(
+        module.actuator_actions,
+        "get_trajectory_velocity_motor_turns",
+        speeds.__getitem__,
+    )
+    monkeypatch.setattr(
+        module.actuator_actions,
+        "get_trajectory_acceleration_motor_turns",
+        lambda axis: 3.0,
+    )
+    sent = []
+    node.set_parameters = lambda parameters: (
+        sent.extend(parameters)
+        or [SimpleNamespace(successful=True) for _ in parameters]
+    )
+    module.BodyControlNode._sync_tuning_parameters(node)
+    # Per-axis change made the group mixed; only drifted values are sent.
+    assert {(p.name, p.value) for p in sent} == {
+        (f"{node.actuator_names[2]}.speed_motor_turns_s", 5.0),
+        ("flexion.speed_motor_turns_s", -1.0),
+    }
+    assert node.tuning["flexion.speed_motor_turns_s"] == -1.0
+    sent.clear()
+    module.BodyControlNode._sync_tuning_parameters(node)
+    assert sent == []

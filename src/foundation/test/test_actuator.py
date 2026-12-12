@@ -287,8 +287,8 @@ def test_trajectory_cap_limits_acceleration_without_changing_retained_runtime():
     assert velocity.call_args.args[1] == pytest.approx(10.0)
     # min(20 cap, 60 profile) is what reaches the drive.
     assert accel.call_args.args[1] == pytest.approx(20.0)
-    # Retained runtime values are untouched, so trajectory_default restores
-    # the profile defaults afterwards.
+    # Retained runtime values are untouched, so the restore afterwards
+    # re-applies the profile defaults.
     assert actuator.trajectory_velocity_motor_turns == pytest.approx(15)
     assert actuator.trajectory_acceleration_motor_turns == pytest.approx(60)
     for value in (-1, float("nan"), float("inf")):
@@ -309,6 +309,24 @@ def test_trajectory_cap_never_raises_speed_above_profile_default():
     assert velocity.call_args.args[1] == pytest.approx(5)
     # The accel cap likewise never raises an axis above its profile default.
     assert accel.call_args.args[1] == pytest.approx(9)
+
+
+def test_trajectory_cap_never_raises_above_operator_tuning():
+    actuator, _ = make_actuator("tuned_low", velocity=15, acceleration=30)
+    actuator.trajectory_velocity_motor_turns = 2.0
+    actuator.trajectory_acceleration_motor_turns = 4.0
+    with (
+        patch.object(motor_actions, "set_controller_mode", return_value=True),
+        patch.object(
+            motor_actions, "set_trajectory_velocity", return_value=True
+        ) as velocity,
+        patch.object(motor_actions, "set_trajectory_accel", return_value=True) as accel,
+    ):
+        assert actuator_actions.configure_trajectory_capped(actuator, 10.0, 20.0)
+    # Calibration caps bound motion; they must not speed an axis up past
+    # the operator's lower tuned values.
+    assert velocity.call_args.args[1] == pytest.approx(2.0)
+    assert accel.call_args.args[1] == pytest.approx(4.0)
 
 
 def test_trajectory_default_restores_profile_limits_and_retains_them():
