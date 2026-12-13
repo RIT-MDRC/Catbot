@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.7
+
+- Combine joystick teleoperation, actuator tuning, and actuator positioning in one
+  Catbot controls extension, preserving existing actuator panel IDs.
+- Fix blank actuator panels by preserving host styles and explicitly filling the
+  panel slot before positioning the internal scroll viewport.
+- Document the joystick panel menu name and migration from the separate extension.
+
 ## 0.1.6
 
 - Make both actuator panels (tuning and positions) scrollable. Foxglove
