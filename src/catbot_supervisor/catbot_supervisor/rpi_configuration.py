@@ -33,11 +33,9 @@ class OperationalSettings:
     policy_startup_timeout_seconds: float = 120.0
     # Per-stage budgets inside the overall policy startup deadline:
     # link convergence on a cold boot (chrony, discovery, preflight)
-    # is the slow stage; the trap-traj assertion is local and fast;
-    # job acceptance includes the Orin-side refusal wait and bundle
-    # load, so it stays generous.
+    # is the slow stage; job acceptance includes the Orin-side refusal
+    # wait and bundle load, so it stays generous.
     policy_link_timeout_seconds: float = 60.0
-    policy_trajectory_timeout_seconds: float = 10.0
     policy_job_timeout_seconds: float = 30.0
     policy_stop_timeout_seconds: float = 8.0
     health_wait_timeout_seconds: float = 5.0

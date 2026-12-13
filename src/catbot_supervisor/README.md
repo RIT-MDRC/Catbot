@@ -666,12 +666,14 @@ For group control, Foundation exposes `abduction.speed_motor_turns_s`,
 `abduction.accel_motor_turns_s2`, and `abduction.gain_scale`, with corresponding
 `flexion.*` and `knee.*` parameters. The groups are abduction (fla/fra/bla/bra),
 flexion (flf/frf/blf/brf), and knee (flk/frk/blk/brk). A speed or acceleration
-update writes that limit to each axis in the group. The group field records the
-last group request, and per-axis ROS parameter fields record their last individual
-requests. They are not synchronized with one another or read back from firmware.
-A group limit initially shows -1 when its axes have different configured limits.
-An individual update can subsequently make the group field nonrepresentative.
-Use runtime parameter updates for group limits.
+update writes that limit to each axis in the group. Foundation keeps the
+per-axis and group fields synchronized with its retained (last-sent) limits:
+paths that change applied limits without a parameter write — the startup
+profile push, calibration restore, an explicit profile reset — update the
+parameters to match, and a 1 Hz reconciliation repairs any remaining drift,
+including a group field made stale by a per-axis update. A group limit shows
+-1 when its axes have different retained limits. The values are Foundation's
+last-sent record, not firmware readback (CANSimple has no trap-traj readback).
 
 Group gain scales range from 0.1 to 1.0 and multiply the global
 `policy_gain_scale` and each axis's three configured gain baselines. They start
@@ -715,9 +717,10 @@ file for a persistent override.
 
 ### Policy hardware-motion activation
 
-`/rpi/supervisor/run` first sends the profile trap-traj speed and acceleration
-to every MC through Foundation and checks that every send succeeds. It then
-starts a fresh Policy worker session automatically, including
+`/rpi/supervisor/run` deliberately does not touch trap-traj speed or
+acceleration: whatever the operator set through the tuning panel stays in
+effect, so policy can run at non-default speed/acceleration configurations.
+It starts a fresh Policy worker session automatically, including
 when a worker is already running after idle. The service waits up to
 `policy_startup_timeout_seconds` for verified readiness and a fresh measured-pose
 Policy action before opening forwarding and returning success. It rejects missing,

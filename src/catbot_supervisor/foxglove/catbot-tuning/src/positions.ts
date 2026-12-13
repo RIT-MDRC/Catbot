@@ -38,7 +38,8 @@ type Row = {
 };
 export function initPositions(context: PanelExtensionContext): () => void {
   const root = context.panelElement;
-  root.style.cssText = "font:12px system-ui,sans-serif;color:inherit";
+  root.style.font = "12px system-ui,sans-serif";
+  root.style.color = "inherit";
   const scroller = makeScrollRegion(root, "10px");
   const mode = document.createElement("select");
   mode.setAttribute("aria-label", "Command mode");

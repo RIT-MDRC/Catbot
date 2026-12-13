@@ -1320,7 +1320,7 @@ class RpiSupervisor(Node):
         self.stop_policy()
 
     # Local freshness reasons that a cold start can legitimately still
-    # be converging through. During the link/trajectory stages these
+    # be converging through. During the link stage these
     # are waited out inside the stage budget instead of failing the
     # enable on one stale sample; hard faults (axis faults, disarmed
     # axes, health limits) still fail immediately in every stage.
@@ -1339,7 +1339,6 @@ class RpiSupervisor(Node):
     def _enable_stage_budget(self, stage):
         return {
             "link": self.settings.policy_link_timeout_seconds,
-            "trajectory": self.settings.policy_trajectory_timeout_seconds,
             "job": self.settings.policy_job_timeout_seconds,
         }.get(stage, self.settings.policy_startup_timeout_seconds)
 
@@ -1367,27 +1366,13 @@ class RpiSupervisor(Node):
             )
         if not self.jobs.service_is_ready():
             return "waiting for Orin job service"
-        if not self.motor.service_is_ready():
-            return (
-                "waiting for Foundation motor service; "
-                "profile trap-traj limits cannot be asserted"
-            )
         return ""
-
-    def _dispatch_trajectory(self, pending):
-        pending["trajectory"] = self.motor.call_async(
-            MotorCommand.Request(
-                actuator_names=list(self.names),
-                operation="trajectory_default",
-            )
-        )
 
     def _enable_timeout_reason(self, pending):
         stage = pending["stage"]
         detail = pending.get("detail") or self.gate.last_rejection
         waiting = {
             "link": "waiting for Orin link convergence",
-            "trajectory": "waiting for profile trap-traj limits to be verified",
             "job": "waiting for Orin policy restart to be accepted",
             "hold": "waiting for fresh measured-pose action",
         }[stage]
@@ -1411,8 +1396,7 @@ class RpiSupervisor(Node):
     def _update_policy_enable(self, pending, now):
         reason = self.local_reason()
         if reason and not (
-            pending["stage"] in ("link", "trajectory")
-            and self._transient_local_reason(reason)
+            pending["stage"] == "link" and self._transient_local_reason(reason)
         ):
             self.fail_policy_enable(reason)
             return
@@ -1447,38 +1431,11 @@ class RpiSupervisor(Node):
                 if detail:
                     pending["detail"] = detail
                     break
-                self._advance_enable_stage(pending, now, "trajectory")
-                self._dispatch_trajectory(pending)
-                continue
-            if stage == "trajectory":
-                if pending["trajectory"] is None:
-                    if now < pending["retry_at"]:
-                        break
-                    self._dispatch_trajectory(pending)
-                if not pending["trajectory"].done():
-                    break
-                result = pending["trajectory"].result()
-                if result is not None and result.success:
-                    pending["trajectory"] = None
-                    self._advance_enable_stage(pending, now, "job")
-                    pending["job"] = self.jobs.call_async(
-                        SupervisorJob.Request(name="policy", operation="restart")
-                    )
-                    continue
-                message = getattr(result, "message", "Foundation motor service failed")
-                if message.startswith(
-                    ("No fresh heartbeat for ", "No fresh encoder for ")
-                ):
-                    # One stale CAN sample must not fail the enable:
-                    # retry the assertion inside the trajectory budget.
-                    pending["trajectory"] = None
-                    pending["retry_at"] = now + 0.25
-                    pending["detail"] = message
-                    break
-                self.fail_policy_enable(
-                    "Profile trap-traj limits not verified: " + message
+                self._advance_enable_stage(pending, now, "job")
+                pending["job"] = self.jobs.call_async(
+                    SupervisorJob.Request(name="policy", operation="restart")
                 )
-                return
+                continue
             if stage == "job":
                 if pending["accepted"] or not pending["job"].done():
                     break
@@ -1524,9 +1481,7 @@ class RpiSupervisor(Node):
                 "accepted": False,
                 "stage": "link",
                 "detail": reason,
-                "trajectory": None,
                 "job": None,
-                "retry_at": 0.0,
             }
             pending["stage_deadline"] = min(
                 pending["deadline"],
@@ -1537,13 +1492,12 @@ class RpiSupervisor(Node):
             preparing = True
             self.script_link_required = False
             self.gate.reason = "preparing policy enable; forwarding disabled"
-            # Hiro's startup order: profile trap-traj speed/acceleration
-            # limits on every drive first, then roll the policy worker,
-            # then the gate opens on the measured-pose hold. The link
-            # stage waits bounded for Orin convergence before that;
-            # the worker restart is dispatched from
-            # update_policy_enable only after Foundation verifies the
-            # limit sends.
+            # Startup order: roll the policy worker, then the gate opens
+            # on the measured-pose hold. The link stage waits bounded for
+            # Orin convergence before that; the worker restart is
+            # dispatched from update_policy_enable once the link has
+            # converged. Speed/acceleration are not touched here, so
+            # operator tuning stays in effect for the policy run.
             self.policy_startup_error = ""
             self.policy_enable = pending
         except Exception as error:  # noqa: BLE001 - enable must resolve, not raise

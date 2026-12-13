@@ -62,7 +62,6 @@ def registry(settings: OperationalSettings | None = None):
                 Step("wait_policy_stopped", timeout=8.0),
                 Step("wait_preflight", timeout=120.0),
                 *maintenance(names, MotorState.MOTOR_CALIBRATION),
-                Step("motor", "trajectory_default", tuple(names)),
                 Step("job_start", "policy"),
                 Step("wait_policy_ready", timeout=120.0),
                 Step("wait_link", timeout=120.0),
@@ -80,7 +79,6 @@ def registry(settings: OperationalSettings | None = None):
             Step("motor", "idle"),
             Step("wait_state", state=MotorState.IDLE),
             *maintenance(names),
-            Step("motor", "trajectory_default", tuple(names)),
             Step("job_restart", "policy", timeout=8.0),
             Step("wait_policy_ready", timeout=120.0),
             Step("wait_link", timeout=120.0),
@@ -181,7 +179,7 @@ def calibrate_robot(
     ``accel_cap_motor_turns_s2``. Restoring each drive's profile default
     speed/acceleration is a cleanup step: it runs on success, failure,
     timeout, and preemption, so calibration caps cannot persist into a
-    policy run. Policy enable also re-asserts the defaults as a backstop.
+    policy run.
     """
     if (
         isinstance(speed_cap_motor_turns_s, bool)
@@ -316,15 +314,17 @@ def home_robot(names, *, front_flexion_degrees=30.0):
 
 
 def enable_policy_steps(names=(), *, policy_present):
-    """One-press RUN sequence: limits, worker, then readiness.
+    """One-press RUN sequence: worker, then readiness.
 
-    Profile trap-traj limits are pushed to every drive first, before the
-    policy worker is started; a policy already present is never started
-    again. Opening the gate is deliberately not a step: the Pi node's
-    completion handling opens it only after this sequence finishes,
-    re-checking local health, link state and measured positions then.
+    Speed/acceleration are deliberately not touched here: whatever the
+    operator set through the tuning panel stays in effect for the policy
+    run, so policy can run at non-default configurations. A policy already
+    present is never started again. Opening the gate is deliberately not a
+    step: the Pi node's completion handling opens it only after this
+    sequence finishes, re-checking local health, link state and measured
+    positions then.
     """
-    steps = [Step("motor", "trajectory_default", tuple(names))]
+    steps = []
     if not policy_present:
         steps.append(Step("job_start", "policy"))
     return steps + [Step("wait_policy_ready")]

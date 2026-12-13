@@ -33,6 +33,7 @@ from heartbeat_diagnostics import HeartbeatDiagnostics
 from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 from state_management import configure_device
@@ -134,6 +135,7 @@ class BodyControlNode(Node):
         validate_tuning(
             {name: value for name, value in self.tuning.items() if value != -1.0}
         )
+        self._syncing_tuning_parameters = False
         self.applied_gain_scale = self.tuning["policy_gain_scale"]
         self.applied_group_scales = {group: 1.0 for group in JOINT_GROUPS}
         self.gains_dirty = True
@@ -289,6 +291,13 @@ class BodyControlNode(Node):
 
     def _tune(self, parameters):
         updates = {p.name: p.value for p in parameters if p.name in self.tuning}
+        if getattr(self, "_syncing_tuning_parameters", False):
+            # Authoritative sync from retained/applied limits (see
+            # _sync_tuning_parameters): record only, never write CAN again,
+            # so an external reset cannot bounce back as a tuning request.
+            # Group aggregates may be the -1 "mixed" sentinel here.
+            self.tuning.update(updates)
+            return SetParametersResult(successful=True)
         try:
             validate_tuning(updates)
             expanded = {}
@@ -349,6 +358,77 @@ class BodyControlNode(Node):
             return SetParametersResult(successful=True)
         except (ValueError, TypeError) as error:
             return SetParametersResult(successful=False, reason=str(error))
+
+    def _sync_tuning_parameters(self):
+        """Publish retained speed/accel as the ROS tuning parameters.
+
+        Retained per-axis limits are Foundation's authoritative record of
+        the last limits sent to the drives. Operator tuning updates them
+        together with the parameters, but other paths change them without
+        a parameter write: the startup profile push, calibration restore,
+        and an explicit trajectory_default reset. Without this sync the
+        Foxglove tuning panel keeps showing the pre-reset values while the
+        drives run the reset ones. Group aggregates are recomputed from
+        the per-axis values (-1 when they differ), which also repairs a
+        group value made stale by a per-axis update. The calibration cap
+        deliberately does not change retained limits, so the panel keeps
+        showing the operator tuning that the restore will re-apply.
+        """
+        tuning = getattr(self, "tuning", None)
+        set_parameters = getattr(self, "set_parameters", None)
+        if tuning is None or set_parameters is None:
+            return
+        authoritative = {}
+        for axis in self.actuator_names:
+            authoritative[f"{axis}.speed_motor_turns_s"] = (
+                actuator_actions.get_trajectory_velocity_motor_turns(axis)
+            )
+            authoritative[f"{axis}.accel_motor_turns_s2"] = (
+                actuator_actions.get_trajectory_acceleration_motor_turns(axis)
+            )
+        for group, axes in JOINT_GROUPS.items():
+            for field in ("speed_motor_turns_s", "accel_motor_turns_s2"):
+                values = [
+                    authoritative[f"{axis}.{field}"]
+                    for axis in axes
+                    if axis in self.actuator_names
+                ]
+                if values:
+                    authoritative[f"{group}.{field}"] = (
+                        values[0] if all(v == values[0] for v in values) else -1.0
+                    )
+        changed = {
+            name: value
+            for name, value in authoritative.items()
+            if name in tuning and tuning[name] != value
+        }
+        if not changed:
+            return
+        self._syncing_tuning_parameters = True
+        try:
+            results = set_parameters(
+                [Parameter(name, value=value) for name, value in changed.items()]
+            )
+        except Exception as error:  # noqa: BLE001 - sync must not break I/O
+            self.get_logger().error(
+                f"Tuning parameter sync failed: {type(error).__name__}: {error}"
+            )
+            return
+        finally:
+            self._syncing_tuning_parameters = False
+        failed = [
+            name
+            for name, result in zip(changed, results)
+            if not getattr(result, "successful", False)
+        ]
+        if failed:
+            self.get_logger().error(
+                "Tuning parameter sync rejected for: " + ", ".join(failed)
+            )
+        else:
+            # The _tune guard already recorded these; keep the dict exact
+            # even if a parameter callback was not invoked.
+            tuning.update(changed)
 
     def _apply_gains(self):
         target = self.tuning["policy_gain_scale"]
@@ -582,6 +662,13 @@ class BodyControlNode(Node):
                     response.message = "Profile limit restore failed: " + ", ".join(
                         failed_restore
                     )
+            if request.operation.startswith("trajectory") or request.operation in (
+                "idle",
+                "emergency",
+                "fault_stop",
+                "recover",
+            ):
+                BodyControlNode._sync_tuning_parameters(self)
         return response
 
     def _restore_calibration_limits(self):
@@ -599,6 +686,11 @@ class BodyControlNode(Node):
         return failed
 
     def _publish_limits(self) -> None:
+        # Reconcile the tuning parameters with retained limits on the
+        # existing 1 Hz cadence, so any path that changed applied limits
+        # without a parameter write (including a partially applied tuning
+        # batch) reaches the panel within a second.
+        BodyControlNode._sync_tuning_parameters(self)
         limits = {
             name: list(actuator_actions.get_logical_position_limits(name))
             for name in self.actuator_names
@@ -641,9 +733,12 @@ class BodyControlNode(Node):
 
         Waits until every axis is fresh, fault-free and IDLE or closed-loop
         (never during calibration/homing, where caps are deliberate), then
-        writes limits only. Policy enable re-asserts through the motor
-        service and surfaces any failure through supervisor status; a
-        startup failure here is logged and retried, not silently dropped.
+        writes limits only. This initial push is the one place profile
+        limits are applied without an operator request; policy enable
+        deliberately does not re-assert them, so operator tuning set
+        after startup stays in effect. A startup failure here is logged
+        and retried, not silently dropped, and the tuning parameters are
+        synced to the pushed values so the panel shows them.
         """
         if self.calibration_capped or getattr(
             self, "trajectory_defaults_pushed", False
@@ -670,6 +765,7 @@ class BodyControlNode(Node):
             for name in self.ordered_motor_names
             if not actuator_actions.configure_trajectory_default(name)
         ]
+        BodyControlNode._sync_tuning_parameters(self)
         if failed:
             message = "Profile trap-traj limits not verified for: " + ", ".join(failed)
             if message != getattr(self, "trajectory_defaults_error", ""):
