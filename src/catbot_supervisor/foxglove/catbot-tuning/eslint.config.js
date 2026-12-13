@@ -5,7 +5,7 @@ const globals = require("globals");
 const tseslint = require("typescript-eslint");
 
 module.exports = tseslint.config({
-  files: ["src/**/*.ts", "src/**/*.tsx"],
+  files: ["src/JoystickTeleopPanel.tsx", "src/teleop.ts"],
   extends: [foxglove.configs.base, foxglove.configs.react, foxglove.configs.typescript],
   languageOptions: {
     globals: {

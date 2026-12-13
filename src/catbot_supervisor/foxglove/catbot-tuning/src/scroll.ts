@@ -1,12 +1,9 @@
-// Foxglove does not scroll extension panels natively: wheel events over a
-// panel are swallowed by the app before a plain `overflow: auto` element can
-// use them, so a panel taller than its layout slot is simply cut off. Give
-// the panel an explicit scroll region instead: an absolutely positioned
-// inner element that owns the panel's full area, scrolls itself, and
-// handles wheel events directly (preventing default so the app never sees
-// them). Touch scrolling is left to the browser via `touch-action: pan-y`
-// plus the region's own overflow.
 export function makeScrollRegion(root: HTMLElement, padding: string): HTMLDivElement {
+  // Absolute children do not give their parent a height. Foxglove supplies
+  // the panel slot; fill it explicitly so the scroll viewport cannot collapse.
+  root.style.width = "100%";
+  root.style.height = "100%";
+  root.style.minHeight = "0";
   root.style.position = "relative";
   root.style.overflow = "hidden";
   const scroller = document.createElement("div");

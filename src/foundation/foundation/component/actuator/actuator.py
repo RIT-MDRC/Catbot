@@ -308,11 +308,12 @@ def configure_trajectory_capped(
 ) -> bool:
     """Push trajectory config with the speed capped at a positive motor-turns/s.
 
-    The caps never raise an axis above its profile default, and the retained
-    runtime speed/acceleration are left unchanged, so a later default push
-    restores them. A nonzero ``accel_cap_motor_turns_s2`` also caps the
-    trajectory acceleration the same way; 0 leaves the acceleration at the
-    retained runtime value, as before.
+    The caps never raise an axis above its profile default or above the
+    operator's retained runtime tuning, and the retained runtime
+    speed/acceleration are left unchanged, so a later restore re-applies
+    them. A nonzero ``accel_cap_motor_turns_s2`` also caps the trajectory
+    acceleration the same way; 0 leaves the acceleration at the retained
+    runtime value, as before.
     """
     if not math.isfinite(cap_motor_turns) or cap_motor_turns <= 0:
         raise ValueError("trajectory speed cap must be finite and positive")
@@ -322,7 +323,11 @@ def configure_trajectory_capped(
         raise ValueError("trajectory acceleration cap must be finite and positive")
     profile_velocity, profile_acceleration = _profile_trajectory_limits(actuator)
     acceleration = (
-        min(accel_cap_motor_turns_s2, profile_acceleration)
+        min(
+            accel_cap_motor_turns_s2,
+            profile_acceleration,
+            actuator.trajectory_acceleration_motor_turns,
+        )
         if accel_cap_motor_turns_s2
         else actuator.trajectory_acceleration_motor_turns
     )
@@ -331,7 +336,12 @@ def configure_trajectory_capped(
             actuator.motor, ControlMode.POSITION_CONTROL, InputMode.TRAP_TRAJ
         )
         and motor_actions.set_trajectory_velocity(
-            actuator.motor, min(cap_motor_turns, profile_velocity)
+            actuator.motor,
+            min(
+                cap_motor_turns,
+                profile_velocity,
+                actuator.trajectory_velocity_motor_turns,
+            ),
         )
         and motor_actions.set_trajectory_accel(actuator.motor, acceleration)
     )
@@ -343,7 +353,7 @@ def configure_trajectory_default(actuator: Actuator) -> bool:
 
     Limits only: controller mode is deliberately not resent, because a
     CANSimple mode update resets the position input and would disturb an
-    axis already closed-loop holding a pose at policy enable. The next
+    axis already closed-loop holding a pose. The next
     motion command selects position/trap-traj mode before its target.
     CANSimple has no trap-traj readback, so verification is that every
     send succeeded and Foundation's last-sent values match the profile.

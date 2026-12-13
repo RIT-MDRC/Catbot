@@ -50,13 +50,7 @@ def test_builtin_arming_never_reconfigures_or_overwrites_motor_targets(name):
         and s.operation
         in ("trajectory", "trajectory_cap", "trajectory_default", "hold")
     ]
-    if name in ("startup", "restart_policy"):
-        # Profile trap-traj limits are re-asserted once, after arming and
-        # before the policy worker starts; arming itself never reconfigures.
-        assert [s.operation for s in reconfiguring] == ["trajectory_default"]
-        job = next(i for i, s in enumerate(steps) if s.kind.startswith("job_"))
-        assert steps.index(reconfiguring[0]) < job
-    elif name in ("calibrate", "full_calibrate"):
+    if name in ("calibrate", "full_calibrate"):
         # Calibration deliberately pushes Foundation's trajectory config as
         # its first step (speed-capped, before any motion) and restores the
         # profile defaults as its last step; arming itself never does.
@@ -64,6 +58,8 @@ def test_builtin_arming_never_reconfigures_or_overwrites_motor_targets(name):
         assert steps[0].operation == "trajectory_cap"
         assert steps[-1].operation == "trajectory_default"
     else:
+        # Includes startup/restart_policy: starting policy must not reset
+        # operator speed/acceleration to profile defaults.
         assert not reconfiguring
 
 
@@ -283,19 +279,18 @@ def test_buffer_waits_full_duration_without_dispatch_and_can_be_preempted():
     assert dispatch.call_args == call(Step("motor", "idle"))
 
 
-def test_enable_policy_steps_set_limits_then_start_a_stopped_policy():
+def test_enable_policy_steps_start_a_stopped_policy_without_touching_limits():
+    # No trajectory step: operator speed/acceleration stays as set.
     assert enable_policy_steps(("a", "b"), policy_present=False) == [
-        Step("motor", "trajectory_default", ("a", "b")),
         Step("job_start", "policy"),
         Step("wait_policy_ready"),
     ]
 
 
 def test_enable_policy_steps_never_restart_a_present_policy():
-    # Present covers starting and running: limits are still re-asserted,
-    # then the wait observes readiness without starting the worker again.
+    # Present covers starting and running: the wait observes readiness
+    # without starting the worker again or touching speed/acceleration.
     assert enable_policy_steps(("a",), policy_present=True) == [
-        Step("motor", "trajectory_default", ("a",)),
         Step("wait_policy_ready"),
     ]
 
@@ -329,14 +324,9 @@ def test_enable_sequence_waits_for_readiness_then_completes():
     runner = _enable_runner(False, ready, dispatched)
     runner.tick(0.0)
     assert [(step.kind, step.operation) for step in dispatched] == [
-        ("motor", "trajectory_default")
-    ]
-    runner.tick(0.02)
-    assert [(step.kind, step.operation) for step in dispatched] == [
-        ("motor", "trajectory_default"),
         ("job_start", "policy"),
     ]
-    runner.tick(0.04)
+    runner.tick(0.02)
     runner.tick(5.0)
     assert runner.active and not runner.error
     ready["value"] = True
@@ -349,9 +339,7 @@ def test_enable_sequence_for_present_policy_dispatches_no_start():
     runner = _enable_runner(True, ready, dispatched)
     runner.tick(0.0)
     runner.tick(1.0)
-    assert [(step.kind, step.operation) for step in dispatched] == [
-        ("motor", "trajectory_default")
-    ]
+    assert dispatched == []
     assert runner.active and not runner.error
     ready["value"] = True
     runner.tick(1.02)

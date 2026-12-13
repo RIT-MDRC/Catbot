@@ -143,7 +143,7 @@ test("startup fetch displays the speeds and accelerations already set on Foundat
   } finally { p.close(); }
 });
 
-test("startup fetch retries while Foundation is unavailable, then live reports override it", async () => {
+test("fetch retries while Foundation is unavailable, keeps polling, and live reports override it", async () => {
   const realSetInterval = global.setInterval;
   const realClearInterval = global.clearInterval;
   let tick;
@@ -166,9 +166,11 @@ test("startup fetch retries while Foundation is unavailable, then live reports o
     assert.equal(attempts, 2);
     assert.equal(Number(p.row("Knee speed").number.value), 3);
     assert.equal(Number(p.row("Knee acceleration").number.value), 3);
+    // Polling continues after values arrive so an external reset that
+    // Foxglove does not push still reaches the sliders.
     tick();
     await flush();
-    assert.equal(attempts, 2);
+    assert.equal(attempts, 3);
     p.report({ [parameter("knee", kinds[0])]: 5, [parameter("knee", kinds[1])]: 45 });
     assert.equal(Number(p.row("Knee speed").number.value), 5);
     assert.equal(Number(p.row("Knee acceleration").number.value), 45);
@@ -223,5 +225,89 @@ test("validation, mixed reports, and out-of-range values remain visible", () => 
     assert.equal(p.row("Knee speed").slider.disabled, true);
     assert.equal(p.row("Knee acceleration").slider.disabled, true);
     assert.deepEqual(p.calls, []);
+  } finally { p.close(); }
+});
+
+test("external reset updates sliders without writes, and deltas do not revert other controls", async () => {
+  let fetched = { abduction: 7, flexion: 7, knee: 7 };
+  const p = panel({
+    callService() { return Promise.resolve(getParametersResponse(fetched)); },
+  });
+  try {
+    await flush();
+    assert.equal(Number(p.row("Knee speed").slider.value), 7);
+    // A live delta for one control must not revert the others to the
+    // stale fetched snapshot.
+    p.report({ [parameter("flexion", kinds[0])]: 3 });
+    assert.equal(Number(p.row("Flexion speed").slider.value), 3);
+    assert.equal(Number(p.row("Knee speed").slider.value), 7);
+    // External reset to profile values, delivered as a live delta.
+    p.report(Object.fromEntries(allParameters().map(([name]) => [name, 1])));
+    for (const [name, kind] of allParameters()) {
+      const row = p.row(label(name.split(".")[1], kind));
+      assert.equal(Number(row.slider.value), 1);
+      assert.equal(Number(row.number.value), 1);
+      assert.match(row.section.textContent, /1 \(ROS\)/);
+    }
+    assert.deepEqual(p.calls, [], "external sync must not bounce back as requests");
+  } finally { p.close(); }
+});
+
+test("periodic fetch reflects an external reset that was never pushed", async () => {
+  const realSetInterval = global.setInterval;
+  const realClearInterval = global.clearInterval;
+  let tick;
+  global.setInterval = (fn) => { tick = fn; return 1; };
+  global.clearInterval = () => {};
+  let fetched = { abduction: 7, flexion: 7, knee: 7 };
+  const p = panel({
+    callService() { return Promise.resolve(getParametersResponse(fetched)); },
+  });
+  try {
+    await flush();
+    assert.equal(Number(p.row("Abduction acceleration").slider.value), 7);
+    fetched = { abduction: 1, flexion: 1, knee: 1 };
+    tick();
+    await flush();
+    assert.equal(Number(p.row("Abduction acceleration").slider.value), 1);
+    assert.equal(Number(p.row("Knee speed").number.value), 1);
+    assert.deepEqual(p.calls, []);
+  } finally {
+    p.close();
+    global.setInterval = realSetInterval;
+    global.clearInterval = realClearInterval;
+  }
+});
+
+test("external change does not fight an in-progress drag, then applies after cancel", () => {
+  const p = panel();
+  try {
+    p.report(Object.fromEntries(allParameters().map(([name]) => [name, 2])));
+    const row = p.row("Knee speed");
+    row.slider.value = "9";
+    row.slider.dispatchEvent(new p.element.ownerDocument.defaultView.Event("input"));
+    p.report({ [parameter("knee", kinds[0])]: 1 });
+    assert.equal(Number(row.slider.value), 9, "drag value is not overwritten");
+    assert.match(row.section.textContent, /1 \(ROS\)/);
+    row.slider.dispatchEvent(new p.element.ownerDocument.defaultView.Event("pointercancel"));
+    assert.equal(Number(row.slider.value), 1, "authoritative value applies once editing ends");
+  } finally { p.close(); }
+});
+
+test("external change supersedes a pending request instead of warning", () => {
+  const p = panel();
+  try {
+    p.report(Object.fromEntries(allParameters().map(([name]) => [name, 2])));
+    const row = p.row("Knee speed");
+    p.change(row.slider, 8);
+    assert.match(row.section.textContent, /awaiting ROS report/);
+    // Stale snapshot of the pre-request value keeps waiting.
+    p.report({ [parameter("knee", kinds[0])]: 2 });
+    assert.match(row.section.textContent, /awaiting ROS report/);
+    assert.equal(Number(row.slider.value), 8);
+    // A different authoritative value supersedes the request.
+    p.report({ [parameter("knee", kinds[0])]: 1 });
+    assert.equal(Number(row.slider.value), 1);
+    assert.doesNotMatch(row.section.textContent, /awaiting ROS report|didn't go through/);
   } finally { p.close(); }
 });
