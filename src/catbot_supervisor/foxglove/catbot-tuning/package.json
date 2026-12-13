@@ -1,10 +1,10 @@
 {
   "name": "catbot-tuning",
-  "displayName": "Catbot actuator tuning",
-  "description": "Actuator speed and acceleration controls",
+  "displayName": "Catbot controls",
+  "description": "Actuator tuning, positioning, and joystick teleoperation",
   "publisher": "rit-mdrc",
   "homepage": "",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "license": "UNLICENSED",
   "main": "./dist/extension.js",
   "keywords": [],
@@ -17,7 +17,7 @@
     "local-install": "foxglove-extension install",
     "package": "foxglove-extension package",
     "pretest": "foxglove-extension pretest",
-    "test:manual": "npm run build && node --test test/manual.cjs test/tuning.cjs"
+    "test:manual": "npm run build && node --test test/manual.cjs test/tuning.cjs test/joystick.cjs test/teleop.cjs"
   },
   "devDependencies": {
     "@foxglove/eslint-plugin": "2.1.2",

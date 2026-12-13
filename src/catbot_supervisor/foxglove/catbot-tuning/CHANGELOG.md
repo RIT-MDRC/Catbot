@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.7
+## 0.1.8
 
 - Keep sliders in sync with authoritative Foundation values after an
   external reset or another client's change: accumulate live parameter
@@ -12,6 +12,11 @@
   change supersedes a pending request without a misleading warning, and
   a drag that ends without a change no longer leaves editing stuck on.
   External sync never sends parameter requests back.
+- Combine joystick teleoperation, actuator tuning, and actuator positioning in one
+  Catbot controls extension, preserving existing actuator panel IDs.
+- Fix blank actuator panels by preserving host styles and explicitly filling the
+  panel slot before positioning the internal scroll viewport.
+- Document the joystick panel menu name and migration from the separate extension.
 
 ## 0.1.6
 

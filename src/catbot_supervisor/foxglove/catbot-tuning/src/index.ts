@@ -1,6 +1,7 @@
 import { ExtensionContext, PanelExtensionContext } from "@foxglove/extension";
 import { initPositions } from "./positions";
 import { makeScrollRegion } from "./scroll";
+import { initJoystickTeleopPanel } from "./JoystickTeleopPanel";
 
 // Each joint group gets a speed/acceleration pair. Both are group-aggregate
 // Foundation parameters, so a reported -1 means the per-axis values differ
@@ -16,7 +17,8 @@ const controls = ["abduction", "flexion", "knee"].flatMap((group) => {
 
 function initPanel(context: PanelExtensionContext): () => void {
   const root = context.panelElement;
-  root.style.cssText = "font:13px system-ui,sans-serif;color:inherit";
+  root.style.font = "13px system-ui,sans-serif";
+  root.style.color = "inherit";
   const scroller = makeScrollRegion(root, "12px");
   const cleanup: Array<() => void> = [];
   const updates: Array<(parameters: ReadonlyMap<string, unknown> | undefined) => void> = [];
@@ -150,4 +152,4 @@ function initPanel(context: PanelExtensionContext): () => void {
   };
   return () => { cleanup.forEach((fn) => fn()); root.replaceChildren(); };
 }
-export function activate(context: ExtensionContext): void { context.registerPanel({ name: "actuator-tuning", initPanel }); context.registerPanel({ name: "actuator-positions", initPanel: initPositions }); }
+export function activate(context: ExtensionContext): void { context.registerPanel({ name: "actuator-tuning", initPanel }); context.registerPanel({ name: "actuator-positions", initPanel: initPositions }); context.registerPanel({ name: "joystick-teleop", initPanel: initJoystickTeleopPanel }); }
