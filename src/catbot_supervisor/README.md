@@ -32,7 +32,8 @@ source install/setup.bash
 # On Pi: Foundation + RPi Supervisor; no policy worker.
 ros2 launch catbot_supervisor rpi.launch.py network_interface:=eth0
 
-# On Orin: service host only; startup requests the policy through its API.
+# On Orin, from the catbot-orin workspace (which owns catbot_policy, imported
+# by this launch): service host only; startup requests the policy through its API.
 ros2 launch catbot_supervisor orin.launch.py policy_bundle:=/absolute/path/to/bundle policy_device:=cuda:0
 ```
 
@@ -691,7 +692,7 @@ MCAP through `/parameter_events`. CAN batches cannot be rolled back if a later
 write fails; rejection reports that earlier writes may have applied.
 
 Runtime profiling, capture status, shutdown semantics, and extension priorities
-are documented in [RUNTIME_PERFORMANCE.md](../../docs/RUNTIME_PERFORMANCE.md).
+are documented in catbot-orin's `docs/RUNTIME_PERFORMANCE.md`.
 
 ### Rebooting motor controllers
 

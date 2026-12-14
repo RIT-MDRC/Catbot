@@ -37,8 +37,7 @@ jobs:
       - name: Install ROS test tools
         run: |
           apt-get update
-          apt-get install -y python3-pip python3-colcon-common-extensions ros-humble-geometry-msgs
-          python3 -m pip install pytest==8.4.2
+          apt-get install -y python3-colcon-common-extensions ros-humble-geometry-msgs
       # Build-only: the ROS integration tests (policy smoke, supervisor
       # gate) moved with catbot_policy to catbot-orin, whose ROS job runs
       # them against the combined workspace. This job proves the Pi

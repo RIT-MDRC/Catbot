@@ -15,8 +15,8 @@ exists only in the Orin workspace, never on the Pi or in this tree.
 That submodule and a sibling `catbot` directory are separate working trees;
 changes to one do not update the other.
 
-- Every push to Dev (the versioned branch) requires a mirrored commit in
-  catbot-orin that bumps the `external/Catbot` gitlink to that newest Dev
+- Every push to dev (the versioned branch) requires a mirrored commit in
+  catbot-orin that bumps the `external/Catbot` gitlink to that newest dev
   commit, followed by CI and test verification in catbot-orin. Do not
   leave the Orin pin behind a published Catbot change.
 

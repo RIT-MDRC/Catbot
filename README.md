@@ -70,12 +70,14 @@ actuator targets through the Pi gate. Its documentation in that repository
 covers policy export, runtime dependencies, building, topic remapping, and
 the provisional joint mapping.
 
-Build and source the workspace, then start the Pi and Orin service hosts:
+Build and source the workspace, then start the Pi service host from this
+workspace and the Orin service host from the catbot-orin workspace (which owns
+`catbot_policy`, imported by the Orin launch):
 
 ```bash
-# Pi
+# Pi (from this workspace)
 ros2 launch catbot_supervisor rpi.launch.py network_interface:=eth0
-# Orin (in its own sourced terminal)
+# Orin (from the catbot-orin workspace, in its own sourced terminal)
 ros2 launch catbot_supervisor orin.launch.py policy_bundle:=/absolute/path/to/bundle
 ```
 
