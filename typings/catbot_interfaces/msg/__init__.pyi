@@ -151,3 +151,70 @@ class OrinTelemetry:
     bundle_id: str
     detail: str
     def __init__(self, **kwargs: object) -> None: ...
+
+class GroundTrackerStatus:
+    stamp: Time
+    enabled: bool
+    state: str
+    confidence_percent: float
+    correction_cm: float
+    error: str
+    detail: str
+    using_previous_correction: bool
+    operator_cmd_overridden: bool
+    source_age_seconds: float
+    obstruction_seconds: float
+    def __init__(self, **kwargs: object) -> None: ...
+
+class SupervisorOperatorPrompt:
+    id: str
+    text: str
+    def __init__(self, **kwargs: object) -> None: ...
+
+class SupervisorHealth:
+    available: bool
+    sample_monotonic_seconds: float
+    cpu_count: int
+    interface: str
+    interface_state: str
+    temperature_available: bool
+    temperature_c: float
+    system_cpu_headroom_available: bool
+    system_cpu_headroom_percent: float
+    foundation_cpu_available: bool
+    foundation_cpu_percent_one_core: float
+    policy_only_baseline_percent_one_core: float
+    baseline_source: str
+    foundation_pid: int
+    errors: list[str]
+    def __init__(self, **kwargs: object) -> None: ...
+
+class SupervisorStatus:
+    stamp: Time
+    mode: str
+    reason: str
+    stop_behavior: str
+    script: str
+    script_step: int
+    script_error: str
+    operator_prompt: SupervisorOperatorPrompt
+    available_scripts: list[str]
+    session: str
+    action_sequence: int
+    heartbeat_sequence: int
+    orin_action_sequence: int
+    orin_policy_active: bool
+    orin_preflight_passed: bool
+    orin_policy_ready: bool
+    orin_policy_verified: bool
+    orin_bundle_id: str
+    rtt_available: bool
+    rtt_ms: float
+    jitter_ms: float
+    health: SupervisorHealth
+    missing_controller_heartbeat_axes: list[int]
+    hardware_ready: bool
+    hardware_readiness_reason: str
+    policy_startup_error: str
+    actuator_positions: list[ActuatorKinematicState]
+    def __init__(self, **kwargs: object) -> None: ...
