@@ -9,9 +9,6 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from catbot_policy.configuration import inference_python
-from catbot_policy.worker_launch import WorkerLaunchSpec
-
 # Bounded boot grace shared by the Orin supervisor's Pi lease decisions:
 # before the first probe has ever been received, an unseen Pi is waiting,
 # not lost, for this long after supervisor start. Job starts stay blocked
@@ -313,6 +310,12 @@ class ComputeProbe:
     def start(self, now):
         p = self.parameters
         try:
+            # catbot_policy is owned by catbot-orin; only the Orin workspace
+            # has it. Import lazily so Pi-side supervisor code and Catbot's
+            # standalone tests work without the policy package.
+            from catbot_policy.configuration import inference_python
+            from catbot_policy.worker_launch import WorkerLaunchSpec
+
             project = Path(str(p["policy_worker_project"])).expanduser()
             device = str(p["policy_device"])
             environment, sync = WorkerLaunchSpec.resolve(
@@ -346,7 +349,7 @@ class ComputeProbe:
                 start_new_session=True,
             )
             self.started = now
-        except (OSError, ValueError) as error:
+        except (ImportError, OSError, ValueError) as error:
             self.reason = str(error)
             self.close()
 

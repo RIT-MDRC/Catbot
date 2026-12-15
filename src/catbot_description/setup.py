@@ -4,6 +4,7 @@ setup(
     name="catbot_description",
     version="0.3.0",
     packages=find_packages(),
+    package_data={"catbot_description": ["default_mapping.json"]},
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/catbot_description"]),
         ("share/catbot_description", ["package.xml"]),

@@ -10,8 +10,6 @@ import uuid
 from pathlib import Path
 
 import rclpy
-from catbot_policy.configuration import POLICY_DEFAULTS
-from catbot_policy.recording import SharedCapture
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
@@ -71,6 +69,11 @@ class OrinSupervisor(Node):
 
         def param(name, default):
             return self.declare_parameter(name, ORIN_DEFAULTS.get(name, default)).value
+
+        # catbot_policy is owned by catbot-orin and present only in the
+        # Orin workspace; import lazily so this module stays importable
+        # (and unit-testable) in the Pi/Catbot tree without it.
+        from catbot_policy.configuration import POLICY_DEFAULTS
 
         self.policy_parameters = {
             name: param(name, value)
@@ -199,6 +202,8 @@ class OrinSupervisor(Node):
         )
         # One capture session folder per run, claimed by the policy job
         # (source journal) and the recording job (MCAP bag) alike.
+        from catbot_policy.recording import SharedCapture
+
         self.capture = SharedCapture(self.recording_root)
         self.recording_auto_start = bool(param("recording_auto_start", True))
         self.recording_auto_suppressed = False

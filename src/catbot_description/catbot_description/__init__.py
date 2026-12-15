@@ -2,6 +2,7 @@
 
 from .profile import (
     ACTION_NAMES,
+    default_mapping_path,
     default_profile_path,
     foundation_config,
     load_profile,
@@ -13,6 +14,7 @@ from .profile import (
 
 __all__ = [
     "ACTION_NAMES",
+    "default_mapping_path",
     "default_profile_path",
     "foundation_config",
     "load_profile",

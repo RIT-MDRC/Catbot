@@ -18,7 +18,9 @@ Python bindings remain ABI compatible. On macOS it uses uv-managed Python 3.10.
 The command is safe to rerun after dependency updates.
 On the Pi, setup also builds every ROS package discovered under the selected
 Catbot project's `src/` directory, in dependency order. This includes
-`catbot_interfaces`, `foundation`, `catbot_policy`, `catbot_supervisor`, and `ui`;
+`catbot_interfaces`, `catbot_description`, `foundation`, and
+`catbot_supervisor` (`catbot_policy` lives in `catbot-orin` and is not built
+on the Pi);
 new packages under `src/` are picked up automatically. Build/install/log output
 stays under `~/.local/share/catbot/ros` (or `$XDG_DATA_HOME/catbot/ros`).
 Use `catbot setup --reset` only when the environment itself must be recreated.
@@ -159,7 +161,7 @@ Python files through the locked uv environment. Bring up `can0` separately
 before running CAN samples.
 
 Log retention keeps the latest five runs, including the current run. Foundation
-and UI logs in `.log/` are pruned per program when logging starts, across log
+logs in `.log/` are pruned per program when logging starts, across log
 levels. `catbot setup` also keeps the latest five Colcon build-log directories
 under the Catbot runtime's `ros/log/` directory after each build. Older matching
 logs are removed automatically; unrelated files and directories are preserved.

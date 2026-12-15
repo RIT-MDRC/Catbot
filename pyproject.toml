@@ -12,14 +12,13 @@ dependencies = [
     "RPi.GPIO==0.7.1; sys_platform == 'linux'",
     "smbus2==0.6.1",
     "textual==8.2.8",
-    "watchdog==6.0.0",
 ]
 
 [dependency-groups]
-policy = ["torch==2.14.0"]
 dev = [
     "black>=24.10,<27",
     "pytest>=8,<10",
+    "pytest-cov>=6,<8",
     "ruff>=0.17.4",
     "ty>=0.0.99",
 ]
@@ -31,13 +30,6 @@ ros-intellisense = [
 [tool.uv]
 package = false
 
-[tool.uv.sources]
-torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
-
-[[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true
 
 [tool.ty]
 baseline = "ty-baseline.json"
@@ -50,10 +42,7 @@ root = [
     "./src/foundation",
     "./src/foundation/foundation",
     "./src/foundation/foundation/samples",
-    "./src/catbot_policy",
-    "./src/catbot_policy/test",
     "./src/catbot_supervisor",
-    "./src/ui",
     "./src",
     ".",
 ]
