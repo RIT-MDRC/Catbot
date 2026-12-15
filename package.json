@@ -34,7 +34,6 @@
 		"src/**/*.py",
 		"src/**/*.json",
 		"src/**/*.dbc",
-		"src/**/*.tcss",
 		"src/**/*.txt",
 		"src/**/*.md",
 		"src/**/*.msg",

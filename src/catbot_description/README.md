@@ -2,8 +2,11 @@
 
 The sole deployed hardware definition is
 `catbot-orin/src/catbot_launcher/config/robot.json`. Catbot provides this generic
-standard-library validation/projection package and consumes that definition. It
-ships no robot dimensions, transmission defaults, bus addresses or sensor mounts.
+standard-library validation/projection package and consumes that definition.
+Apart from the legacy `default_mapping.json` actuator mapping (actuator names,
+signs, offsets, and joint limits; still the Pi launch's default
+`mapping_file`), it ships no robot dimensions, transmission defaults, bus
+addresses or sensor mounts.
 `catbot_mujoco` retains independent training settings, which may be different.
 
 ## Complete model configuration

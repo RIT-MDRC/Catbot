@@ -1,9 +1,4 @@
-import time
-from pathlib import Path
-
 import pytest
-from catbot_policy.configuration import POLICY_DEFAULTS
-from catbot_supervisor.preflight import ComputeProbe
 from catbot_supervisor.telemetry import Resources
 
 
@@ -29,22 +24,3 @@ def test_linux_and_jetson_resources_report_unknown_without_fabrication(tmp_path)
         str(tmp_path / "absent"), tmp_path / "missing", tmp_path / "missing"
     ).sample()
     assert missing["gpu_percent"] is None and len(missing["errors"]) == 3
-
-
-def test_compute_probe_uses_isolated_worker_and_finishes_without_ros_blocking(tmp_path):
-    fake = Path(__file__).parents[3] / "tests/fixtures/fake_worker.py"
-    parameters = {
-        **POLICY_DEFAULTS,
-        "policy_worker_project": str(tmp_path),
-        "policy_uv_executable": str(fake),
-    }
-    probe = ComputeProbe(parameters)
-    try:
-        probe.start(time.monotonic())
-        deadline = time.monotonic() + 3
-        while probe.child is not None and time.monotonic() < deadline:
-            probe.tick(time.monotonic())
-            time.sleep(0.01)
-        assert probe.available and not probe.reason
-    finally:
-        probe.close()

@@ -19,7 +19,8 @@ ros2 launch catbot_launcher physical_orin.launch.py \
   rpi_heartbeat_timeout_seconds:=1.0 rpi_encoder_timeout_seconds:=0.5
 ```
 
-`catbot_policy catbot.launch.py` also forwards these hardware launch arguments.
+`catbot_policy catbot.launch.py` (in catbot-orin) also forwards these hardware
+launch arguments.
 Run `ros2 launch catbot_supervisor rpi.launch.py --show-args` for the complete
 list. Values are seconds unless their names specify another unit. Operational
 values must be finite and positive; CPU headroom cannot exceed 100 percent.
