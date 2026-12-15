@@ -27,3 +27,7 @@ test_result/
 .coverage*
 *-coverage.json
 *-tests.xml
+
+# mac files
+.DS_Store
+**/.DS_Store
