@@ -321,7 +321,7 @@ simulation scheduling remain deferred and are not implemented by these APIs.
 ## Clickable software e-stop in Foxglove
 
 For homing and policy controls together, import
-[foxglove/main-dashboard.json](foxglove/main-dashboard.json). It includes:
+[foxglove/main-dashboard.json](https://github.com/RIT-MDRC/catbot-orin/blob/dev/foxglove/main-dashboard.json). It includes:
 
 - **Zero all** runs local `zero_all` and moves every configured actuator to its existing logical zero.
 - **Motor calibration**: explicitly runs the existing motor calibration script.
@@ -419,13 +419,13 @@ succeeds, launch `catbot_launcher physical_orin.launch.py` with the correct
 `workspace` argument to provide the Orin Supervisor and observations. Homing
 alone needs only Foxglove Bridge and does not need this repair.
 
-Import [foxglove/software-estop.json](foxglove/software-estop.json) using
+Import [foxglove/software-estop.json](https://github.com/RIT-MDRC/catbot-orin/blob/dev/foxglove/software-estop.json) using
 Foxglove's **Layouts > Import from file**. It provides a red **E-STOP — DISARM**
 button and a supervisor status panel. Both files use Foxglove's exported
 `configById` / `layout` format, with `CallService` panel IDs. The programmatic
-SDK's `version` / `content` format is not a layout-import file. After a colcon
-build the files are also installed under
-`$(ros2 pkg prefix catbot_supervisor)/share/catbot_supervisor/foxglove/`.
+SDK's `version` / `content` format is not a layout-import file. The extension
+and layouts live in catbot-orin's `foxglove/` directory and are published as
+GitHub Release assets there.
 
 Connect to the robot's live Foxglove Bridge. Its `services` capability must be
 enabled and its `service_whitelist` must permit `/rpi/supervisor/emergency`.
