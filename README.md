@@ -36,6 +36,8 @@ It keeps the build governed by `colcon_defaults.yaml`, refuses to build as root,
 inside a venv, or while Foundation/the Pi supervisor is running, cleans stale
 per-package build/install trees automatically, and verifies the core packages
 resolve from the fresh install before recording a successful full build.
+`build.sh` is a thin Pi profile wrapper; the shared build logic lives in
+`external/catbot-common/tools/build-core.sh`.
 
 ### Local macOS ROS IntelliSense
 

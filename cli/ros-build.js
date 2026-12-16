@@ -1,17 +1,22 @@
 import path from 'node:path';
-import { rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+// The runtime clean and overlay-env scrub are shared build logic:
+// catbot-common's tools/build-core.sh owns them (prepare-runtime
+// subcommand deletes build/install and prints the scrubbed env as
+// JSON). This module keeps only the command-object shape.
+const buildCore = fileURLToPath(
+	new URL('../external/catbot-common/tools/build-core.sh', import.meta.url),
+);
 
 export function prepareRosBuild(root, runtime, rosSetup, environment) {
-	// Old ament output can contain a directory where a new build needs a symlink.
-	// CMake cache cleanup alone cannot repair that collision.
-	rmSync(path.join(runtime, 'build'), { recursive: true, force: true });
-	// Installed Python package links can also refer to stale generated output.
-	rmSync(path.join(runtime, 'install'), { recursive: true, force: true });
-	const env = { ...environment };
-	// Build against Humble, never an overlay inherited from the invoking shell.
-	for (const name of ['AMENT_PREFIX_PATH', 'CMAKE_PREFIX_PATH', 'COLCON_PREFIX_PATH', 'PYTHONPATH', 'LD_LIBRARY_PATH']) {
-		delete env[name];
-	}
+	const env = JSON.parse(
+		execFileSync('/bin/bash', [buildCore, 'prepare-runtime', runtime], {
+			env: environment,
+			encoding: 'utf8',
+		}),
+	);
 	return {
 		command: '/bin/bash',
 		args: [
