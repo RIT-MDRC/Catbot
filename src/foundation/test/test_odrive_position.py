@@ -330,6 +330,7 @@ def test_sample_import_registers_parsers_without_opening_can(tmp_path) -> None:
                 from unittest.mock import patch
 
                 sys.path.insert(0, sys.argv[1])
+                sys.path.insert(0, sys.argv[2])
                 with patch("can.Bus", side_effect=AssertionError("CAN opened during import")):
                     import odrive_position_test
 
@@ -342,6 +343,10 @@ def test_sample_import_registers_parsers_without_opening_can(tmp_path) -> None:
                     assert not context.store, name
                 """),
             str(SAMPLES_ROOT),
+            str(
+                Path(__file__).resolve().parents[3]
+                / "external/catbot-common/src/catbot_description"
+            ),
         ],
         cwd=tmp_path,
         capture_output=True,

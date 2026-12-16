@@ -18,8 +18,9 @@ Python bindings remain ABI compatible. On macOS it uses uv-managed Python 3.10.
 The command is safe to rerun after dependency updates.
 On the Pi, setup also builds every ROS package discovered under the selected
 Catbot project's `src/` directory, in dependency order. This includes
-`catbot_interfaces`, `catbot_description`, `foundation`, and
-`catbot_supervisor` (`catbot_policy` lives in `catbot-orin` and is not built
+`catbot_interfaces`, `catbot_description`, `catbot_supervisor`
+(shared, via the pinned `external/catbot-common` submodule symlinks),
+`foundation`, and `catbot_supervisor_pi` (`catbot_policy` lives in `catbot-orin` and is not built
 on the Pi);
 new packages under `src/` are picked up automatically. Build/install/log output
 stays under `~/.local/share/catbot/ros` (or `$XDG_DATA_HOME/catbot/ros`).
@@ -38,7 +39,7 @@ terminal:
 ```bash
 source /opt/ros/humble/setup.bash
 source "${XDG_DATA_HOME:-$HOME/.local/share}/catbot/ros/install/setup.bash"
-ros2 pkg prefix catbot_supervisor
+ros2 pkg prefix catbot_supervisor_pi
 ```
 
 Use `-D` or `--dev` with any command to run the current checkout rather than

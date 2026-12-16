@@ -43,6 +43,7 @@ root = [
     "./src/foundation/foundation",
     "./src/foundation/foundation/samples",
     "./src/catbot_supervisor",
+    "./src/catbot_supervisor_pi",
     "./src",
     ".",
 ]

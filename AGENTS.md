@@ -2,23 +2,29 @@
 
 ## Ownership and downstream consumers
 
-This repository owns Foundation hardware/body control, ROS interfaces, the
-shared hardware description (`catbot_description`, including the legacy
-`default_mapping.json`), and the Pi/Orin supervisors. Policy
-deployment/inference (`catbot_policy`) is owned by `catbot-orin` since the
-2026-12-11 cleanup; the standalone `ui` package was removed at the same time.
-The sibling `catbot_mujoco` repository produces the training checkpoints and
-model/configuration consumed by `catbot-orin`'s `src/catbot_policy`.
-`catbot-orin` consumes a pinned copy of this repository at `external/Catbot`.
-The supervisor's Orin-side modules import `catbot_policy` lazily: that package
-exists only in the Orin workspace, never on the Pi or in this tree.
-That submodule and a sibling `catbot` directory are separate working trees;
-changes to one do not update the other.
+This repository owns Foundation hardware/body control and the Pi supervisor
+entry package (`catbot_supervisor_pi`: RPi node, homing, recovery, scripts,
+Pi configuration, `rpi.launch.py`). The agreement surface shared with the
+Orin — ROS interfaces (`catbot_interfaces`), the hardware description
+(`catbot_description`, including the legacy `default_mapping.json` and the
+firmware protocol values), and the supervisor core (`catbot_supervisor`) —
+lives in `catbot-common`, consumed here as a pinned submodule at
+`external/catbot-common` with `src/` symlinks into it. Policy
+deployment/inference (`catbot_policy`) and the Orin supervisor entry package
+are owned by `catbot-orin`. The sibling `catbot_mujoco` repository produces
+the training checkpoints and model/configuration consumed by
+`catbot-orin`'s `src/catbot_policy`. `catbot-orin` still consumes a pinned
+copy of this repository at `external/Catbot` until its own switch to
+catbot-common lands. That submodule and a sibling `catbot` directory are
+separate working trees; changes to one do not update the other.
 
-- Every push to dev (the versioned branch) requires a mirrored commit in
-  catbot-orin that bumps the `external/Catbot` gitlink to that newest dev
-  commit, followed by CI and test verification in catbot-orin. Do not
-  leave the Orin pin behind a published Catbot change.
+- When catbot-common changes, bump its pin in both machine repositories
+  (here and catbot-orin) with CI and test verification in each. A common
+  change is an agreement-surface change both sides adopt consciously.
+  Machine-only changes in this repository need no cross-repo PR, except
+  while catbot-orin still pins this repository: until its switch lands,
+  pushes to dev still require the mirrored `external/Catbot` pin bump in
+  catbot-orin. Do not leave either pin behind a published change.
 
 ## Implementation boundaries
 
@@ -71,14 +77,18 @@ Read `.github/workflows/policy.yml` and `tests/README.md` before changing code.
 Run its complete required checks for changes, including downstream checks when
 shared interfaces change. The workflow is authoritative for commands and floors:
 
-- `unit`: the listed Foundation, supervisor, and description behavioral tests
-  using the root uv project, plus the supervisor coverage report. The policy
-  suite and its coverage floors (`runtime.py` 92%, `deployment.py` 90%) run in
-  `catbot-orin` CI, which owns `catbot_policy` now.
-- `ros`: build the Pi packages (interfaces, description, Foundation,
-  supervisor) in ROS Humble. The ROS integration tests (policy smoke,
-  supervisor gate) run in `catbot-orin`'s ROS job against the combined
-  workspace; this job proves the Pi tree builds without `catbot_policy`.
+- `unit`: the listed Foundation and Pi supervisor behavioral tests using
+  the root uv project, plus the Pi supervisor coverage report, against the
+  pinned catbot-common submodule. Description and supervisor-core tests run
+  in catbot-common CI; the policy suite and its coverage floors
+  (`runtime.py` 92%, `deployment.py` 90%) run in `catbot-orin` CI, which
+  owns `catbot_policy` now.
+- `ros`: build the Pi packages (pinned common interfaces, description, and
+  supervisor core via the `src/` symlinks, plus Foundation and
+  `catbot_supervisor_pi`) in ROS Humble. The ROS integration tests (policy
+  smoke, supervisor gate) run in `catbot-orin`'s ROS job against the
+  combined workspace; this job proves the Pi tree builds without
+  `catbot_policy`.
 
 Do not weaken checks, lower floors, or silently skip ROS tests to obtain a pass.
 For Foundation changes also use the configured `ty` and Ruff checks on affected

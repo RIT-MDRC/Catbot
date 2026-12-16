@@ -8,19 +8,23 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Initialize shared catbot-common packages
+        run: |
+          git -c safe.directory="$GITHUB_WORKSPACE" -c url.https://github.com/.insteadOf=git@github.com: submodule update --init external/catbot-common
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
           cache-dependency-glob: 'uv.lock'
-      # catbot_policy (and its suite/coverage floors) moved to catbot-orin;
-      # the standalone ui package was removed. This repo verifies
-      # Foundation, the supervisor, and the shared description/contract.
-      - name: Foundation and supervisor tests
+      # catbot_policy (and its suite/coverage floors) lives in catbot-orin;
+      # interfaces, description, and supervisor core live in catbot-common
+      # and are tested there. This repo verifies Foundation and the Pi
+      # supervisor entry package against the pinned common.
+      - name: Foundation and Pi supervisor tests
         working-directory: .
-        run: uv run --locked --group dev python -m pytest src/foundation/test/test_actuator.py src/foundation/test/test_body_control.py src/foundation/test/test_body_io.py src/foundation/test/test_body_state.py src/foundation/test/test_heartbeat_diagnostics.py src/foundation/test/test_odrive_position.py src/catbot_supervisor/test src/catbot_description/test tests/test_log_retention.py --junitxml=foundation-tests.xml
-      - name: Supervisor behavioral coverage
+        run: uv run --locked --group dev python -m pytest src/foundation/test/test_actuator.py src/foundation/test/test_body_control.py src/foundation/test/test_body_io.py src/foundation/test/test_body_state.py src/foundation/test/test_heartbeat_diagnostics.py src/foundation/test/test_odrive_position.py src/catbot_supervisor_pi/test tests/test_log_retention.py --junitxml=foundation-tests.xml
+      - name: Pi supervisor behavioral coverage
         run: |
-          uv run --locked --group dev python -m pytest src/catbot_supervisor/test -m 'not ros' --cov=src/catbot_supervisor/catbot_supervisor --cov-branch --cov-report=term-missing --cov-report=json:supervisor-coverage.json --junitxml=supervisor-tests.xml
+          uv run --locked --group dev python -m pytest src/catbot_supervisor_pi/test -m 'not ros' --cov=src/catbot_supervisor_pi/catbot_supervisor_pi --cov-branch --cov-report=term-missing --cov-report=json:supervisor-coverage.json --junitxml=supervisor-tests.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -34,14 +38,18 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Initialize shared catbot-common packages
+        run: |
+          git -c safe.directory="$GITHUB_WORKSPACE" -c url.https://github.com/.insteadOf=git@github.com: submodule update --init external/catbot-common
       - name: Install ROS test tools
         run: |
           apt-get update
           apt-get install -y python3-colcon-common-extensions ros-humble-geometry-msgs
       # Build-only: the ROS integration tests (policy smoke, supervisor
-      # gate) moved with catbot_policy to catbot-orin, whose ROS job runs
-      # them against the combined workspace. This job proves the Pi
-      # packages still build standalone in Humble without catbot_policy.
+      # gate) live in catbot-orin, whose ROS job runs them against the
+      # combined workspace. This job proves the Pi packages (foundation,
+      # Pi supervisor, and the pinned common packages via src symlinks)
+      # still build standalone in Humble without catbot_policy.
       - name: Build adapters and generated interfaces
         shell: bash
         run: |

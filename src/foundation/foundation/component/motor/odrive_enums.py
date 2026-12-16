@@ -1,6 +1,6 @@
 from enum import IntFlag
 
-from foundation.protocol import ControlMode, InputMode, MotorState  # noqa: F401
+from catbot_description.protocol import ControlMode, InputMode, MotorState  # noqa: F401
 
 
 class AxisError(IntFlag):

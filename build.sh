@@ -21,6 +21,7 @@ head_sha=''
 
 core_packages=(
     foundation
+    catbot_supervisor_pi
     catbot_supervisor
     catbot_interfaces
     catbot_description
@@ -161,9 +162,9 @@ acquire_lock() {
 
 running_pi_processes() {
     # rpi.launch.py starts exactly these two executables:
-    #   foundation/main and catbot_supervisor/rpi
+    #   foundation/main and catbot_supervisor_pi/rpi
     # Also catch the ros2 launch parent itself.
-    pgrep -af '(^|/)install/foundation/lib/foundation/main([[:space:]]|$)|(^|/)install/catbot_supervisor/lib/catbot_supervisor/rpi([[:space:]]|$)|ros2[[:space:]]+launch[[:space:]]+catbot_supervisor[[:space:]]+rpi\.launch\.py([[:space:]]|$)' || true
+    pgrep -af '(^|/)install/foundation/lib/foundation/main([[:space:]]|$)|(^|/)install/catbot_supervisor_pi/lib/catbot_supervisor_pi/rpi([[:space:]]|$)|ros2[[:space:]]+launch[[:space:]]+catbot_supervisor_pi[[:space:]]+rpi\.launch\.py([[:space:]]|$)' || true
 }
 
 check_running_guard() {
@@ -202,6 +203,12 @@ update_sources() {
         fi
         git pull --ff-only
     fi
+
+    # Shared packages are symlinks into the pinned catbot-common
+    # submodule; make sure the pin is checked out before building.
+    # No-op (and no network) when it already is.
+    git submodule update --init external/catbot-common ||
+        fail 'Could not check out external/catbot-common at its pinned commit.'
 
     head_sha=$(git rev-parse HEAD)
     note "Building $workspace at $head_sha"
