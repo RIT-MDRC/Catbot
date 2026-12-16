@@ -1,13 +1,15 @@
 """Orin service defaults; Pi configuration is owned by its separate launch."""
 
+from catbot_description import ACTION_TIMEOUT_SECONDS, PI_LEASE_TIMEOUT_SECONDS
+
 ORIN_DEFAULTS = {
     "jobs_json": "{}",
     "offline_jobs_json": "{}",
     "recording_directory": "~/.local/share/catbot/recordings",
     "recording_auto_start": True,
     "operator": "",
-    "pi_lease_timeout": 1.0,
-    "action_timeout": 0.5,
+    "pi_lease_timeout": PI_LEASE_TIMEOUT_SECONDS,
+    "action_timeout": ACTION_TIMEOUT_SECONDS,
     "policy_start_wait_timeout": 5.0,
     "simulation_mode": False,
     "operator_cmd_topic": "/policy/cmd_vel",

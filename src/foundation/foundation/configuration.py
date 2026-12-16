@@ -1,7 +1,9 @@
 """Foundation-owned startup timing and freshness defaults."""
 
+from catbot_description import HEARTBEAT_TIMEOUT_SECONDS
+
 FOUNDATION_DEFAULTS = {
-    "heartbeat_timeout_seconds": 0.5,
+    "heartbeat_timeout_seconds": HEARTBEAT_TIMEOUT_SECONDS,
     "encoder_log_period_seconds": 1.0,
     "encoder_timeout_seconds": 0.25,
     "motor_arm_timeout_seconds": 0.5,
