@@ -57,8 +57,10 @@ venv; refuse root; ROS Humble, colcon, and setuptools preflight; refuse while
 live Pi ROS processes are running; disk-space preflight; optional
 fast-forward-only source update; targeted per-package cleans for dangling
 install symlinks, CMake caches pointing at another source path, and files
-deleted since the last successful full build; post-build verification that
-the core packages resolve from this workspace's install tree with no dangling
+deleted since the last successful full build; pruning of prefix-path
+entries the cleans left dangling, so colcon does not warn about them;
+post-build verification that the core packages resolve from this
+workspace's install tree with no dangling
 symlinks.
 
 Build mode comes from colcon_defaults.yaml (symlink-install, 4 workers,
@@ -282,6 +284,32 @@ targeted_cleans() {
     fi
 }
 
+# The cleans above delete install/<pkg> dirs, but a shell that had this
+# workspace sourced still lists them in the prefix-path variables it
+# handed us, and colcon warns once per missing entry at startup
+# (colcon_ros.prefix_path: "The path ... doesn't exist"). Drop entries
+# that no longer exist; existing entries keep their order, so selective
+# builds can still resolve already-installed sibling packages.
+prune_missing_prefix_paths() {
+    local var entry joined
+    local -a kept=()
+    for var in AMENT_PREFIX_PATH CMAKE_PREFIX_PATH COLCON_PREFIX_PATH; do
+        [[ -n ${!var:-} ]] || continue
+        kept=()
+        while IFS= read -r entry; do
+            if [[ -n $entry && -d $entry ]]; then
+                kept+=("$entry")
+            fi
+        done <<< "${!var//:/$'\n'}"
+        joined=$(IFS=:; echo "${kept[*]:-}")
+        if [[ -n $joined ]]; then
+            export "$var=$joined"
+        else
+            unset "$var"
+        fi
+    done
+}
+
 build_workspace() {
     local log_dir build_log pyver started build_rc failed
     local -a colcon_args=(build)
@@ -296,6 +324,7 @@ build_workspace() {
     # shellcheck disable=SC1091
     source "$ros_setup"
     set -u
+    prune_missing_prefix_paths
 
     pyver=$(/usr/bin/python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
     [[ $pyver == 3.10 ]] || note "WARNING: building with Python $pyver, not the ROS Humble 3.10 ABI."
