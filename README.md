@@ -30,6 +30,13 @@ repository; the Pi workspace does not contain it.
 For direct `ros2` commands, source `/opt/ros/humble/setup.bash` and that install's
 `setup.bash`. See [CLI setup](cli/README.md) for the XDG path override.
 
+On the Pi, `./build.sh` from the checkout root (`~/main`) is the workspace build
+entry point, and `./build.sh --pull` fast-forwards the checkout before building.
+It keeps the build governed by `colcon_defaults.yaml`, refuses to build as root,
+inside a venv, or while Foundation/the Pi supervisor is running, cleans stale
+per-package build/install trees automatically, and verifies the core packages
+resolve from the fresh install before recording a successful full build.
+
 ### Local macOS ROS IntelliSense
 
 For editor completion and basic type checking without opening the ROS dev
