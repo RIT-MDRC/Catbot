@@ -19,6 +19,10 @@ jobs:
       # interfaces, description, and supervisor core live in catbot-common
       # and are tested there. This repo verifies Foundation and the Pi
       # supervisor entry package against the pinned common.
+      - name: Build wrapper smoke test
+        run: |
+          bash -n build.sh external/catbot-common/tools/build-core.sh
+          ./build.sh --help >/dev/null
       - name: Foundation and Pi supervisor tests
         working-directory: .
         run: uv run --locked --group dev python -m pytest src/foundation/test/test_actuator.py src/foundation/test/test_body_control.py src/foundation/test/test_body_io.py src/foundation/test/test_body_state.py src/foundation/test/test_heartbeat_diagnostics.py src/foundation/test/test_odrive_position.py src/catbot_supervisor_pi/test tests/test_log_retention.py --junitxml=foundation-tests.xml
