@@ -18,6 +18,7 @@ build/
 install/
 log/
 test_result/
+.build.lock
 
 .venv-cuda/
 
