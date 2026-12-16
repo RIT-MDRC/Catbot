@@ -1,10 +1,10 @@
 """Pi operational limits, separate from Orin settings and hardware protocol data."""
 
-import math
 from dataclasses import dataclass, fields, replace
 
 from foundation.protocol import MotorState
 
+from catbot_description import BODY_TIMEOUT_SECONDS, validate_positive
 from catbot_supervisor.core import Limits
 
 
@@ -89,24 +89,13 @@ class OperationalSettings:
         return replace(step, timeout=getattr(self, key))
 
 
-def validate_positive(values):
-    for name, value in values.items():
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-            or value <= 0
-        ):
-            raise ValueError(f"{name} must be positive and finite")
-
-
 OPERATIONAL_DEFAULTS = {
     field.name: field.default for field in fields(OperationalSettings)
 }
 RPI_DEFAULTS = {
     **vars(Limits()),
     **OPERATIONAL_DEFAULTS,
-    "body_timeout": 0.5,
+    "body_timeout": BODY_TIMEOUT_SECONDS,
     "min_cpu_headroom_percent": 10.0,
     "max_temperature_c": 80.0,
     "heartbeat_recovery_seconds": 1.0,

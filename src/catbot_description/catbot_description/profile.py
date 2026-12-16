@@ -7,6 +7,8 @@ import math
 import os
 from pathlib import Path
 
+from .validation import finite_number as _number
+
 ACTION_NAMES = tuple(
     f"{leg}_{joint}"
     for leg in ("fl", "fr", "rl", "rr")
@@ -28,14 +30,6 @@ def default_profile_path():
     return Path(
         os.environ.get("CATBOT_ROBOT_PROFILE", "~/.config/catbot/robot.json")
     ).expanduser()
-
-
-def _number(value, name, *, positive=False):
-    if type(value) not in (int, float) or not math.isfinite(value):
-        raise ValueError(f"{name} must be finite numeric data")
-    if positive and value <= 0:
-        raise ValueError(f"{name} must be positive")
-    return value
 
 
 def validate_actuator_names(names):
