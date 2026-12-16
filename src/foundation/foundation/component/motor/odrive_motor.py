@@ -2,10 +2,17 @@ import logging
 import math
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import cast
 
 import cantools
 from cantools.database.can import Database
+from catbot_description.protocol import (
+    COMMAND_BITS,
+    COMMAND_MASK,
+    DBC_FILE,
+    HEARTBEAT_COMMAND,
+)
 from state_management import (
     create_generic_context,
     device,
@@ -14,15 +21,18 @@ from state_management import (
     identifier,
 )
 
-from foundation.protocol import COMMAND_BITS, COMMAND_MASK, DBC_FILE, HEARTBEAT_COMMAND
-
 from ..can import can_actions
 from .odrive_enums import AxisError, ControlMode, InputMode, MotorState
 
 logger = logging.getLogger(__name__)
+# The shared protocol module (catbot_description) carries no DBC;
+# Foundation owns the CAN database. A configured protocol file may
+# point elsewhere, otherwise use the bundled database.
 ODRIVE_CAN_DB = cast(
     Database,
-    cantools.database.load_file(DBC_FILE),
+    cantools.database.load_file(
+        DBC_FILE or str(Path(__file__).with_name("odrive-cansimple.dbc"))
+    ),
 )
 
 if ODRIVE_CAN_DB.get_message_by_name("Heartbeat").frame_id != HEARTBEAT_COMMAND:

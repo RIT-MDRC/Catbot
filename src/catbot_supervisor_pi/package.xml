@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>catbot_supervisor_pi</name><version>0.1.0</version>
+  <description>RPi supervisor node: sole policy-to-Foundation gateway and robot sequencer</description>
+  <maintainer email="hiroto125takeuchi@gmail.com">catbot</maintainer><license>MIT</license>
+  <buildtool_depend>ament_python</buildtool_depend>
+  <exec_depend>rclpy</exec_depend><exec_depend>std_msgs</exec_depend>
+  <exec_depend>rcl_interfaces</exec_depend>
+  <exec_depend>std_srvs</exec_depend><exec_depend>catbot_interfaces</exec_depend>
+  <exec_depend>catbot_supervisor</exec_depend>
+  <exec_depend>foundation</exec_depend>
+  <exec_depend>catbot_description</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

@@ -1,15 +1,17 @@
 # Automated checks
 
-Both repositories run `Policy CI` on every push and pull request. This
-repository's unit job runs the Foundation, supervisor, and description
-behavioral tests with the root Python 3.10 lock, plus a supervisor coverage
-report. The policy suite (including export parity and the `runtime.py` 92% /
+All three repositories run `Policy CI` on every push and pull request. This
+repository's unit job runs the Foundation and Pi supervisor behavioral
+tests with the root Python 3.10 lock, plus a Pi supervisor coverage
+report, against the pinned `external/catbot-common` submodule. Description
+and supervisor-core tests run in catbot-common CI. The policy suite (including export parity and the `runtime.py` 92% /
 `deployment.py` 90% coverage floors) moved with `catbot_policy` to
 `catbot-orin`, whose `tests/` uv project pins the Python 3.14 policy test
 dependencies.
 
-The separate ROS job builds the Pi packages (interfaces, description,
-Foundation, supervisor) in ROS Humble, proving this tree builds without
+The separate ROS job builds the Pi packages (pinned common interfaces,
+description, and supervisor core via the `src/` symlinks, plus Foundation
+and `catbot_supervisor_pi`) in ROS Humble, proving this tree builds without
 `catbot_policy`. The ROS integration tests (policy smoke and the supervisor
 gate test) run in `catbot-orin`'s ROS job against the combined workspace,
 with pytest plugin autoload disabled to avoid Humble's unrelated
@@ -34,13 +36,13 @@ observation/action compatibility and the ROS tests for real message serializatio
 
 
 CI also publishes `supervisor-coverage.json` with line and branch coverage for
-supervisor behavior, using a source-directory coverage target so dynamically
+Pi supervisor behavior, using a source-directory coverage target so dynamically
 loaded ROS adapter callbacks are included.
 
 Supervisor checks run in the root Python 3.10 suite:
 
 ```sh
-uv run --locked --group dev python -m pytest src/catbot_supervisor/test
+uv run --locked --group dev python -m pytest src/catbot_supervisor_pi/test
 ```
 
 The supervisor ROS regression (`test_ros_supervisor.py`, now in

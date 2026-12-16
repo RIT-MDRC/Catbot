@@ -7,14 +7,13 @@ import typing
 from dataclasses import dataclass, field
 
 import can
+from catbot_description.protocol import COMMAND_BITS, COMMAND_MASK, HEARTBEAT_COMMAND
 from state_management import (
     create_generic_context,
     device,
     device_action,
     device_parser,
 )
-
-from foundation.protocol import COMMAND_BITS, COMMAND_MASK, HEARTBEAT_COMMAND
 
 logger = logging.getLogger(__name__)
 DEFAULT_BUS_CONFIG = {

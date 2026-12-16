@@ -66,7 +66,7 @@ Build the packages:
 * `colcon build`
 
 The Foundation node exposes sparse body position control and immediate motor I/O.
-The [RPi Supervisor](src/catbot_supervisor/README.md) owns modes, link decisions,
+The [RPi Supervisor](src/catbot_supervisor_pi/README.md) owns modes, link decisions,
 action gating, Pi health, and prescripted actions; Orin Supervisor services own
 policy and managed jobs. See the [foundation body-control documentation](src/foundation/foundation/README.md#body-control-topics)
 for message formats and publish examples.
@@ -83,14 +83,14 @@ workspace and the Orin service host from the catbot-orin workspace (which owns
 
 ```bash
 # Pi (from this workspace)
-ros2 launch catbot_supervisor rpi.launch.py network_interface:=eth0
+ros2 launch catbot_supervisor_pi rpi.launch.py network_interface:=eth0
 # Orin (from the catbot-orin workspace, in its own sourced terminal)
 ros2 launch catbot_supervisor orin.launch.py policy_bundle:=/absolute/path/to/bundle
 ```
 
 Use the supervisor's explicit startup script and run service to enable motion.
-See its [operator/API guide](src/catbot_supervisor/README.md) and
-[Foundation audit](src/catbot_supervisor/FOUNDATION_AUDIT.md).
+See its [operator/API guide](src/catbot_supervisor_pi/README.md) and
+[Foundation audit](src/catbot_supervisor_pi/FOUNDATION_AUDIT.md).
 
 To download and prepare a W&B training checkpoint, use `pull_policy.py` from
 the `catbot-orin` checkout (`src/catbot_policy/pull_policy.py` there). The
