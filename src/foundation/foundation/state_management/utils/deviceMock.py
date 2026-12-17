@@ -1,4 +1,3 @@
-# ruff: noqa: N999 - legacy public import path
 import logging
 from functools import wraps
 

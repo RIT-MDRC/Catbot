@@ -1,1 +1,3 @@
-from . import adc as adc_actions  # noqa: F401 - public action module and parser registration
+from . import adc as adc_actions
+
+__all__ = ["adc_actions"]

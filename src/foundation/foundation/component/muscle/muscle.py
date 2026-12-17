@@ -23,8 +23,8 @@ class MuscleObj:
         valve (str): the name of the valve
     """
 
-    pressure: AnalogInputDevice = identifier(pressure_actions.ctx)  # noqa: RUF009 - framework parser identifier
-    valve: DigitalOutputDevice = identifier(valve_actions.ctx)  # noqa: RUF009 - framework parser identifier
+    pressure: AnalogInputDevice = identifier(pressure_actions.ctx)
+    valve: DigitalOutputDevice = identifier(valve_actions.ctx)
     pressure_threshold: int = 0.3
 
     def __getitem__(self, key):

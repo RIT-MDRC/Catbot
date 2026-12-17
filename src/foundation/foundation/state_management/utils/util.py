@@ -92,5 +92,5 @@ def get_pinconfig(filepath: str = "src/raspi/pinconfig.json") -> dict:
     :param filepath: the path to the JSON file
     :return: the pin configuration
     """
-    with open(filepath, "r") as file:
+    with open(filepath) as file:
         return json.load(file)

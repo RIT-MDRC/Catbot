@@ -45,7 +45,7 @@ class ODriveMotor:
     axisID: int
     control_mode: ControlMode
     input_mode: InputMode
-    bus: can_actions.CanBus = identifier(can_actions.ctx)  # noqa: RUF009
+    bus: can_actions.CanBus = identifier(can_actions.ctx)
     position_min: float | None = None
     position_max: float | None = None
 

@@ -114,10 +114,7 @@
           "dev",
           "ruff",
           "check",
-          "src/foundation",
-          "src/catbot_supervisor_pi",
-          "tests",
-          "scripts"
+          "."
         ]
       ]
     },
@@ -134,10 +131,17 @@
           "ruff",
           "format",
           "--check",
-          "src/foundation",
-          "src/catbot_supervisor_pi",
-          "tests",
-          "scripts"
+          "."
+        ]
+      ]
+    },
+    {
+      "name": "suppression-ban",
+      "scope": "local",
+      "commands": [
+        [
+          "python3",
+          "scripts/check_suppression_ban.py"
         ]
       ]
     },

@@ -1,1 +1,3 @@
-from . import compressor as compressor_actions  # noqa: F401 - public action module and parser registration
+from . import compressor as compressor_actions
+
+__all__ = ["compressor_actions"]

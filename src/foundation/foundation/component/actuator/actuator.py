@@ -21,10 +21,8 @@ from . import motion_profile as profile_actions
 class Actuator:
     """One ODrive motor governed by one reusable motion profile."""
 
-    motor: motor_actions.ODriveMotor = identifier(motor_actions.ctx)  # noqa: RUF009
-    profile: profile_actions.ActuatorMotionProfile = identifier(  # noqa: RUF009
-        profile_actions.ctx
-    )
+    motor: motor_actions.ODriveMotor = identifier(motor_actions.ctx)
+    profile: profile_actions.ActuatorMotionProfile = identifier(profile_actions.ctx)
     trajectory_velocity_motor_turns: float = field(init=False)
     trajectory_acceleration_motor_turns: float = field(init=False)
 

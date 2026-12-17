@@ -1285,7 +1285,7 @@ class RpiSupervisor(Node):
             return
         try:
             self._update_policy_enable(pending, now)
-        except Exception as error:  # noqa: BLE001 - deliberate: see below
+        except Exception as error:
             # No enable-path failure may escape the tick timer and
             # strand the pending enable: every dispatch/result error
             # resolves the enable with the reason surfaced in status.
@@ -1404,7 +1404,7 @@ class RpiSupervisor(Node):
             # operator tuning stays in effect for the policy run.
             self.policy_startup_error = ""
             self.policy_enable = pending
-        except Exception as error:  # noqa: BLE001 - enable must resolve, not raise
+        except Exception as error:
             message = (
                 str(error)
                 if isinstance(error, ValueError)

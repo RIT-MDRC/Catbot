@@ -327,8 +327,7 @@ class WaitFaultStopStep(WaitBodyStepInterface):
             axis.heartbeat_available
             and (
                 axis.axis_state == MotorState.IDLE
-                or axis.axis_state == MotorState.CLOSED_LOOP_CONTROL
-                and axis.ready
+                or (axis.axis_state == MotorState.CLOSED_LOOP_CONTROL and axis.ready)
             )
             for axis in values
         )

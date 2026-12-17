@@ -358,7 +358,8 @@ def calibrate_robot(
             *arm_steps(group),
         ]
     zero = (0.0,) * len(names)
-    return steps + [
+    return [
+        *steps,
         PositionStep(names=tuple(names), positions=zero),
         WaitPositionStep(names=tuple(names), positions=zero, timeout=15.0),
         # Calibration is done and every joint is settled at zero: restore
@@ -434,7 +435,7 @@ def enable_policy_steps(names=(), *, policy_present):
     steps = []
     if not policy_present:
         steps.append(JobStep("policy", "start"))
-    return steps + [WaitPolicyReadyStep()]
+    return [*steps, WaitPolicyReadyStep()]
 
 
 def prompted_maintenance(names, state):

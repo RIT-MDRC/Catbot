@@ -1,1 +1,3 @@
-from . import smbus as smbus_actions  # noqa: F401 - public action module and parser registration
+from . import smbus as smbus_actions
+
+__all__ = ["smbus_actions"]

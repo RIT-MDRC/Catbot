@@ -1,2 +1,51 @@
+# Strict lint config, identical rule set across the Catbot trio
+# (Catbot, catbot-orin, catbot-common); per-file-ignores differ per repo.
+# Plan of record: lint-plan-2026-12-17. Inline suppressions are banned
+# outright (scripts/check_suppression_ban.py); the only escape hatch is a
+# named per-file-ignores entry below, visible in review.
 target-version = "py310"
-extend-exclude = ["external", "src/zed-ros2-wrapper"]
+line-length = 88
+# Symlinked catbot-common packages are linted in catbot-common itself.
+extend-exclude = [
+    "external",
+    "src/zed-ros2-wrapper",
+    "src/catbot_description",
+    "src/catbot_interfaces",
+    "src/catbot_supervisor",
+    "src/foundation/foundation/samples",
+]
+
+[lint]
+# Family 1 of 9: imports, pyupgrade, ruff-specific. Later families append
+# their codes here cumulatively.
+select = ["I", "UP", "RUF"]
+# TRY003/TRY004: exception-message cosmetics and deliberate ValueError
+# contracts. RUF100 is redundant once noqa is banned outright.
+ignore = ["TRY003", "TRY004", "RUF100"]
+
+[lint.per-file-ignores]
+# Tests: asserts, prints, annotations, docstrings, magic numbers and
+# private access are exempt; core bug rules and PT still apply.
+"tests/**" = ["S101", "T20", "ANN", "D", "PLR", "SLF"]
+"**/test_*.py" = ["S101", "T20", "ANN", "D", "PLR", "SLF"]
+"**/test/**" = ["S101", "T20", "ANN", "D", "PLR", "SLF"]
+# ROS launch files need path setup and lazy hardware imports.
+"**/launch/*.py" = ["PLC0415", "E402"]
+# Named legacy exceptions converted from pre-ban inline suppressions.
+# BLE001: deliberate broad-except sentinels that must not raise
+# (hardware failure sentinel / enable must resolve / sync must not
+# break I/O).
+"src/foundation/foundation/main.py" = ["BLE001"]
+"src/foundation/foundation/component/smbus/smbus.py" = ["BLE001"]
+"src/catbot_supervisor_pi/catbot_supervisor_pi/node.py" = ["BLE001"]
+# RUF009: framework parser identifier() defaults in dataclass fields.
+"src/foundation/foundation/component/actuator/actuator.py" = ["RUF009"]
+"src/foundation/foundation/component/adc/adc.py" = ["RUF009"]
+"src/foundation/foundation/component/io_expander/io_expander.py" = ["RUF009"]
+"src/foundation/foundation/component/latch/latch.py" = ["RUF009"]
+"src/foundation/foundation/component/motor/odrive_motor.py" = ["RUF009"]
+"src/foundation/foundation/component/motor/raw_motor.py" = ["RUF009"]
+"src/foundation/foundation/component/muscle/muscle.py" = ["RUF009"]
+"src/foundation/foundation/component/potentiometer/potentiometer.py" = ["RUF009"]
+# N999: legacy public import path, renaming breaks consumers.
+"src/foundation/foundation/state_management/utils/deviceMock.py" = ["N999"]

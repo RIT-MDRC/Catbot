@@ -30,8 +30,8 @@ class RawMotor:
 
     high_duration: float = 0  # seconds but can basically be zero.
     low_duration: float = 0  # seconds but can basically be zero.
-    step_pin: DigitalOutputDevice = identifier(step_pin_action.step_ctx)  # noqa: RUF009 - framework parser identifier
-    direction_pin: DigitalOutputDevice = identifier(step_pin_action.direction_ctx)  # noqa: RUF009 - framework parser identifier
+    step_pin: DigitalOutputDevice = identifier(step_pin_action.step_ctx)
+    direction_pin: DigitalOutputDevice = identifier(step_pin_action.direction_ctx)
 
 
 ctx = create_context("raw_motor", (RawMotor,))

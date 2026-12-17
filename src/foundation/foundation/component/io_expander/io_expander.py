@@ -56,7 +56,7 @@ class IOExpander:
     config schema:
     {
         address: str = i2c address of the device i.e. "0x20",
-        interrupt_pin: DigitalInputDevice = identifier(input_device_ctx),  # noqa: RUF009 - framework parser identifier
+        interrupt_pin: DigitalInputDevice = identifier(input_device_ctx),
         input_channels = {
             [name: str]: int = pin identifier and pin number
         }
@@ -70,7 +70,7 @@ class IOExpander:
 
     address: int  # hex address type is string in pinconfig.json
     input_channels: dict[str, int]  # {name: pin number}
-    interrupt_pin: DigitalInputDevice = identifier(interrupt_pin_action.ctx)  # noqa: RUF009 - framework parser identifier
+    interrupt_pin: DigitalInputDevice = identifier(interrupt_pin_action.ctx)
     input_devices: list[IOExpanderInputDevice] = field(default_factory=list)
 
     # max amount of channels allowed on each ioexpander

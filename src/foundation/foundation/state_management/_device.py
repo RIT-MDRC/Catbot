@@ -53,9 +53,9 @@ class Context:
         self, func: Callable[Concatenate[Device, Params], Return]
     ) -> Callable[Concatenate[Device | str, Params], Return]:
         if not hasattr(func, "_ctx"):
-            func._ctx = self  # pyright: ignore[reportFunctionMemberAccess]
+            func._ctx = self
         if not hasattr(func, "_func_path"):
-            func._func_path = f"{self.context_name}/{func.__name__}"  # pyright: ignore[reportFunctionMemberAccess]
+            func._func_path = f"{self.context_name}/{func.__name__}"
 
         @wraps(func)
         def wrapper(*args, **kwargs):
@@ -71,7 +71,7 @@ class Context:
             value = self.store.get(args[0]) if isinstance(args[0], str) else args[0]
             if value is None and isinstance(args[0], str):
                 raise ValueError(f"{args[0]} not found in {self}")
-            return func(value, *args[1:], **kwargs)  # pyright: ignore[reportArgumentType]
+            return func(value, *args[1:], **kwargs)
 
         return cast(Callable[Concatenate[Device | str, Params], Return], wrapper)
 
@@ -230,9 +230,9 @@ def device_action(
         func: Callable[Concatenate[Device, Params], Return],
     ) -> Callable[Concatenate[Device | str, Params], Return]:
         if not hasattr(func, "_ctx"):
-            func._ctx = ctx  # pyright: ignore[reportFunctionMemberAccess]
+            func._ctx = ctx
         if not hasattr(func, "_func_path"):
-            func._func_path = f"{ctx.context_name}/{func.__name__}"  # pyright: ignore[reportFunctionMemberAccess]
+            func._func_path = f"{ctx.context_name}/{func.__name__}"
 
         @wraps(func)
         def wrapper(*args, **kwargs):
@@ -248,7 +248,7 @@ def device_action(
             value = ctx.store.get(args[0]) if isinstance(args[0], str) else args[0]
             if value is None and isinstance(args[0], str):
                 raise ValueError(f"{args[0]} not found in {ctx}")
-            return func(value, *args[1:], **kwargs)  # pyright: ignore[reportArgumentType]
+            return func(value, *args[1:], **kwargs)
 
         return cast(Callable[Concatenate[Device | str, Params], Return], wrapper)
 
@@ -313,7 +313,7 @@ def device(cls):
 
 
 def open_json(file_name: str = "pinconfig.json"):
-    with open(file_name, "r") as file:
+    with open(file_name) as file:
         config = json.load(file, object_pairs_hook=OrderedDict)
     yield from config.items()
 

@@ -19,8 +19,8 @@ dev = [
     "black>=24.10,<27",
     "pytest>=8,<10",
     "pytest-cov>=6,<8",
-    "ruff>=0.17.4",
-    "ty>=0.0.99",
+    "ruff==0.17.4",
+    "ty==0.0.99",
 ]
 ros-intellisense = [
     "common-interfaces-intellisense>=0.1.0",

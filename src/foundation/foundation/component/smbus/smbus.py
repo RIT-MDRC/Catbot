@@ -20,7 +20,7 @@ def parse_smbus2(config):
         (SMBus) the new smbus2 device
     """
     if not isinstance(config, int):
-        raise ValueError("Must be a bus number. Got " + str(config))  # noqa: TRY004 - retain configuration ValueError contract
+        raise ValueError("Must be a bus number. Got " + str(config))
     return SMBus(config)
 
 
@@ -70,12 +70,12 @@ def i2c_wrrd(smbus2: SMBus, address, write_data, read_length) -> list:
     """
     try:
         smbus2.write_byte_data(address, 0, write_data)
-    except Exception as e:  # noqa: BLE001 - preserve hardware failure sentinel
+    except Exception as e:
         print(f"error: {e}")
 
     try:
         return smbus2.read_byte_data(address, read_length)
-    except Exception as e:  # noqa: BLE001 - preserve hardware failure sentinel
+    except Exception as e:
         print(f"error: {e}")
 
 
