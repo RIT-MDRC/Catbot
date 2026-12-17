@@ -266,59 +266,61 @@ class BodyControlNode(Node):
         reconciler = self.tuning_reconciler
         updates = {p.name: p.value for p in parameters if p.name in reconciler.tuning}
         if getattr(self, "_syncing_tuning_parameters", False):
-            # Authoritative sync from retained limits: record only, never
-            # write CAN again, so an external reset cannot bounce back as
-            # a tuning request.
+            # Record sync only; never write CAN or bounce as tuning.
             reconciler.record_synced_parameters(updates)
             return SetParametersResult(successful=True)
         try:
             decision = reconciler.operator_update(updates)
-            for command in decision.commands:
-                if isinstance(command, SetTrajectorySpeed):
-                    sent = actuator_actions.set_trajectory_speed(
-                        command.axis, command.value, "motor_turns_per_second"
-                    )
-                    parameter = f"{command.axis}.speed_motor_turns_s"
-                elif isinstance(command, SetTrajectoryAcceleration):
-                    sent = actuator_actions.set_trajectory_acceleration(
-                        command.axis, command.value
-                    )
-                    parameter = f"{command.axis}.accel_motor_turns_s2"
-                else:
-                    raise TypeError(f"Unexpected tuning command: {command!r}")
-                if not sent:
-                    reason = reconciler.report_operator_result(decision, parameter)
-                    return SetParametersResult(successful=False, reason=reason)
+            failed_parameter = self._execute_operator_commands(decision.commands)
+            if failed_parameter is not None:
+                reason = reconciler.report_operator_result(decision, failed_parameter)
+                return SetParametersResult(successful=False, reason=reason)
             reconciler.report_operator_result(decision)
             self.get_logger().info("Runtime tuning: " + json.dumps(updates))
             return SetParametersResult(successful=True)
         except (ValueError, TypeError) as error:
             return SetParametersResult(successful=False, reason=str(error))
 
-    def _sync_tuning_parameters(self):
-        """Publish retained speed/accel as the ROS tuning parameters.
+    @staticmethod
+    def _execute_operator_commands(commands):
+        """Execute operator writes; return first rejected parameter, if any."""
+        for command in commands:
+            if isinstance(command, SetTrajectorySpeed):
+                sent = actuator_actions.set_trajectory_speed(
+                    command.axis, command.value, "motor_turns_per_second"
+                )
+                parameter = f"{command.axis}.speed_motor_turns_s"
+            elif isinstance(command, SetTrajectoryAcceleration):
+                sent = actuator_actions.set_trajectory_acceleration(
+                    command.axis, command.value
+                )
+                parameter = f"{command.axis}.accel_motor_turns_s2"
+            else:
+                raise TypeError(f"Unexpected tuning command: {command!r}")
+            if not sent:
+                return parameter
+        return None
 
-        ``TuningReconciler.sync_decision`` decides which parameter
-        values drifted from retained limits; this adapter only reads
-        retained limits and applies the sync through ``set_parameters``
-        under the no-bounce guard.
-        """
+    def _sync_tuning_parameters(self):
+        """Sync ROS tuning parameters to retained limits under no-bounce guard."""
         reconciler = getattr(self, "tuning_reconciler", None)
         set_parameters = getattr(self, "set_parameters", None)
         if reconciler is None or set_parameters is None:
             return
-        decision = reconciler.sync_decision(
-            {
-                axis: (
-                    actuator_actions.get_trajectory_velocity_motor_turns(axis),
-                    actuator_actions.get_trajectory_acceleration_motor_turns(axis),
-                )
-                for axis in self.actuator_names
-            }
-        )
-        changed = decision.parameter_sync
-        if not changed:
-            return
+        changed = reconciler.sync_decision(self._retained_limits()).parameter_sync
+        if changed:
+            self._apply_parameter_sync(reconciler, set_parameters, changed)
+
+    def _retained_limits(self):
+        return {
+            axis: (
+                actuator_actions.get_trajectory_velocity_motor_turns(axis),
+                actuator_actions.get_trajectory_acceleration_motor_turns(axis),
+            )
+            for axis in self.actuator_names
+        }
+
+    def _apply_parameter_sync(self, reconciler, set_parameters, changed):
         self._syncing_tuning_parameters = True
         try:
             results = set_parameters(
@@ -341,8 +343,7 @@ class BodyControlNode(Node):
                 "Tuning parameter sync rejected for: " + ", ".join(failed)
             )
         else:
-            # The _tune guard already recorded these; keep the recorded
-            # tuning exact even if a parameter callback was not invoked.
+            # Record exact sync even if no parameter callback ran.
             reconciler.record_synced_parameters(changed)
 
     def _reboot_controllers(self, request, response):
@@ -544,22 +545,28 @@ class BodyControlNode(Node):
     def _restore_calibration_limits(self):
         """Restore every capped axis, including after partial calibration or abort."""
         reconciler = self.tuning_reconciler
+        results = self._execute_restore_commands(
+            reconciler.calibration_restore_decision().commands, catch_errors=True
+        )
+        return reconciler.report_calibration_restore_result(results)
+
+    @staticmethod
+    def _execute_restore_commands(commands, *, catch_errors):
         results = {}
-        for command in reconciler.calibration_restore_decision().commands:
+        for command in commands:
             assert isinstance(command, RestoreTrajectoryDefault)
             try:
                 results[command.axis] = actuator_actions.configure_trajectory_default(
                     command.axis
                 )
             except (ValueError, RuntimeError, OSError):
+                if not catch_errors:
+                    raise
                 results[command.axis] = False
-        return reconciler.report_calibration_restore_result(results)
+        return results
 
     def _publish_limits(self) -> None:
-        # Reconcile the tuning parameters with retained limits on the
-        # existing 1 Hz cadence, so any path that changed applied limits
-        # without a parameter write (including a partially applied tuning
-        # batch) reaches the panel within a second.
+        # 1 Hz sync catches limit changes made without a parameter write.
         BodyControlNode._sync_tuning_parameters(self)
         limits = {
             name: list(actuator_actions.get_logical_position_limits(name))
@@ -599,32 +606,14 @@ class BodyControlNode(Node):
         self.position_state_publisher.publish(message)
 
     def _push_trajectory_defaults_once(self, snapshots, now):
-        """Push profile trap-traj limits once Foundation startup sees all axes.
-
-        ``TuningReconciler.startup_push_decision`` owns the once/throttle/
-        retry state; this adapter computes per-axis readiness from motor
-        snapshots, executes the restore writes, syncs tuning parameters
-        to the pushed values, and logs the outcome.
-        """
+        """Push profile limits once all axes are ready; reconciler owns retry."""
         reconciler = self.tuning_reconciler
-        ready = {
-            name: (
-                motor.current_state in (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
-                and not motor_actions.has_fault(motor)
-                and heartbeat_available(motor, now, self.heartbeat_timeout_seconds)
-                and encoder_available(motor, now, self.encoder_timeout_seconds)
-            )
-            for name, motor in snapshots.items()
-        }
-        decision = reconciler.startup_push_decision(ready, now)
+        decision = reconciler.startup_push_decision(
+            self._startup_readiness(snapshots, now), now
+        )
         if not decision.commands:
             return
-        results = {}
-        for command in decision.commands:
-            assert isinstance(command, RestoreTrajectoryDefault)
-            results[command.axis] = actuator_actions.configure_trajectory_default(
-                command.axis
-            )
+        results = self._execute_restore_commands(decision.commands, catch_errors=False)
         BodyControlNode._sync_tuning_parameters(self)
         outcome = reconciler.report_startup_push_result(results)
         if outcome.error:
@@ -634,6 +623,17 @@ class BodyControlNode(Node):
         self.get_logger().info(
             "Profile trap-traj speed/acceleration limits pushed to every drive"
         )
+
+    def _startup_readiness(self, snapshots, now):
+        return {
+            name: (
+                motor.current_state in (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
+                and not motor_actions.has_fault(motor)
+                and heartbeat_available(motor, now, self.heartbeat_timeout_seconds)
+                and encoder_available(motor, now, self.encoder_timeout_seconds)
+            )
+            for name, motor in snapshots.items()
+        }
 
     def _update_error_state(self) -> None:
         diagnostic_motors = {}

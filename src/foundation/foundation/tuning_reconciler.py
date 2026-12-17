@@ -1,12 +1,4 @@
-"""Retained trajectory-tuning state and reconciliation decisions.
-
-``TuningReconciler`` owns the operator tuning values, the calibration-cap
-set, and the startup profile-limit push state. It never touches ROS or
-CAN: inputs are plain values supplied by ``BodyControlNode`` and outputs
-are explicit ``TuningDecision`` objects naming the drive writes and
-parameter-sync values for ``BodyControlNode`` to apply. Keeping the
-decisions here lets tests drive retained-state rules without a ROS node.
-"""
+"""Retained tuning decisions, no ROS/CAN; ``BodyControlNode`` applies outputs."""
 
 from dataclasses import dataclass, field
 
@@ -42,20 +34,13 @@ class RestoreTrajectoryDefault:
 
 @dataclass(frozen=True)
 class TuningDecision:
-    """Explicit outputs for ``BodyControlNode`` to apply.
-
-    ``commands`` are drive writes in execution order. ``parameter_sync``
-    maps ROS parameter names to values the tuning panel should show.
-    ``error`` carries startup-push failure state; ``error_changed`` tells
-    the adapter whether that error is new and worth logging.
-    """
+    """Drive writes, parameter-sync values, and startup error for the adapter."""
 
     commands: tuple = ()
     parameter_sync: dict = field(default_factory=dict)
     error: str = ""
     error_changed: bool = False
-    # Proposed tuning values, committed only after every operator write
-    # succeeds; empty for decisions that do not change tuning values.
+    # Proposed values commit only after every operator write succeeds.
     proposed_tuning: dict = field(default_factory=dict)
 
 
@@ -65,60 +50,60 @@ class TuningReconciler:
     def __init__(
         self, actuator_names, joint_groups, initial_limits, ordered_names=None
     ):
-        """Seed tuning values from retained per-axis limits.
-
-        ``initial_limits`` maps each axis to its retained
-        ``(speed_motor_turns_s, accel_motor_turns_s2)`` pair. Group
-        aggregates are the shared value, or -1 when axes differ.
-        """
+        """Seed tuning from retained (speed, accel) pairs; groups use -1 if mixed."""
         self.actuator_names = tuple(actuator_names)
         # Startup writes follow axis-ID order, as before the split.
         self.ordered_names = tuple(ordered_names or actuator_names)
         self.joint_groups = {group: tuple(axes) for group, axes in joint_groups.items()}
-        self.tuning = {}
-        for name in self.actuator_names:
-            speed, accel = initial_limits[name]
-            self.tuning[f"{name}.{SPEED_FIELD}"] = float(speed)
-            self.tuning[f"{name}.{ACCEL_FIELD}"] = float(accel)
-        for group, axes in self.joint_groups.items():
-            for field_name in TRAJECTORY_FIELDS:
-                values = [
-                    self.tuning[f"{axis}.{field_name}"]
-                    for axis in axes
-                    if axis in self.actuator_names
-                ]
-                self.tuning[f"{group}.{field_name}"] = (
-                    values[0]
-                    if values and all(v == values[0] for v in values)
-                    else -1.0
-                )
+        self.tuning = self._seed_axis_tuning(initial_limits)
+        self.tuning.update(self._group_aggregates(self.tuning, include_empty=True))
         self.calibration_capped = set()
         self.trajectory_defaults_pushed = False
         self.trajectory_defaults_attempt_at = float("-inf")
         self.trajectory_defaults_error = ""
 
-    def adopt_declared_parameters(self, values):
-        """Adopt launch-supplied parameter values after validation.
+    def _seed_axis_tuning(self, initial_limits):
+        tuning = {}
+        for name in self.actuator_names:
+            speed, accel = initial_limits[name]
+            tuning[f"{name}.{SPEED_FIELD}"] = float(speed)
+            tuning[f"{name}.{ACCEL_FIELD}"] = float(accel)
+        return tuning
 
-        The -1 group aggregate is the "mixed" sentinel, not an operator
-        limit, so it is exempt from the positive-limit validation.
-        """
+    def _group_aggregates(self, axis_values, *, include_empty=False):
+        aggregates = {}
+        for group, axes in self.joint_groups.items():
+            for field_name in TRAJECTORY_FIELDS:
+                values = [
+                    axis_values[f"{axis}.{field_name}"]
+                    for axis in axes
+                    if axis in self.actuator_names
+                ]
+                if values or include_empty:
+                    aggregates[f"{group}.{field_name}"] = (
+                        values[0]
+                        if values and all(v == values[0] for v in values)
+                        else -1.0
+                    )
+        return aggregates
+
+    def adopt_declared_parameters(self, values):
+        """Adopt validated launch values; -1 group sentinel is exempt."""
         validate_tuning(
             {name: value for name, value in values.items() if value != -1.0}
         )
         self.tuning = dict(values)
 
     def operator_update(self, updates):
-        """Validate an operator tuning batch and plan its drive writes.
-
-        The whole batch validates before any command is planned, so a
-        rejected batch produces no writes. Group updates expand to each
-        axis in the group; combining a group update with a per-axis
-        update for the same field is rejected. The proposed tuning
-        values commit only via :meth:`report_operator_result` after
-        every write succeeds.
-        """
+        """Validate whole batch first; commit only after every write succeeds."""
         validate_tuning(updates)
+        expanded = self._expand_group_updates(updates)
+        return TuningDecision(
+            commands=self._trajectory_commands(expanded),
+            proposed_tuning={**self.tuning, **updates, **expanded},
+        )
+
+    def _expand_group_updates(self, updates):
         expanded = {}
         for key, value in updates.items():
             group, _, field_name = key.rpartition(".")
@@ -133,6 +118,10 @@ class TuningReconciler:
                         expanded[axis_key] = value
             elif group not in self.joint_groups:
                 expanded[key] = value
+        return expanded
+
+    @staticmethod
+    def _trajectory_commands(expanded):
         commands = []
         for key, value in expanded.items():
             axis, _, field_name = key.rpartition(".")
@@ -140,62 +129,22 @@ class TuningReconciler:
                 commands.append(SetTrajectorySpeed(axis, value))
             elif field_name == ACCEL_FIELD:
                 commands.append(SetTrajectoryAcceleration(axis, value))
-        return TuningDecision(
-            commands=tuple(commands),
-            proposed_tuning={**self.tuning, **updates, **expanded},
-        )
+        return tuple(commands)
 
     def report_operator_result(self, decision, failed_parameter=None):
-        """Commit proposed tuning values after successful drive writes.
-
-        On failure the tuning values stay unchanged (earlier writes may
-        have applied; parameter sync repairs the panel from retained
-        limits) and the exact rejection reason is returned.
-        """
+        """Commit proposed values on success; on failure keep tuning, return reason."""
         if failed_parameter is not None:
             return f"CAN rejected {failed_parameter}; earlier writes may have applied"
         self.tuning = dict(decision.proposed_tuning)
         return None
 
     def record_synced_parameters(self, updates):
-        """Record authoritative parameter-sync values without drive writes.
-
-        Sync values come from retained limits, so recording them must
-        never bounce back as an operator tuning request. Group
-        aggregates may be the -1 "mixed" sentinel here.
-        """
+        """Record sync values without writes, so sync never bounces as tuning."""
         self.tuning.update(updates)
 
     def sync_decision(self, retained_limits):
-        """Plan parameter-sync values from retained per-axis limits.
-
-        Retained limits are the authoritative record of the last limits
-        sent to the drives. Paths that change them without a parameter
-        write (startup profile push, calibration restore, explicit
-        trajectory_default reset) leave the Foxglove tuning panel
-        showing pre-reset values until this sync runs. Group aggregates
-        are recomputed (-1 when axes differ), which also repairs a
-        group value made stale by a per-axis update. The calibration
-        cap deliberately does not change retained limits, so the panel
-        keeps showing the operator tuning the restore will re-apply.
-        Only values that drifted from the recorded tuning are returned.
-        """
-        authoritative = {}
-        for axis in self.actuator_names:
-            speed, accel = retained_limits[axis]
-            authoritative[f"{axis}.{SPEED_FIELD}"] = speed
-            authoritative[f"{axis}.{ACCEL_FIELD}"] = accel
-        for group, axes in self.joint_groups.items():
-            for field_name in TRAJECTORY_FIELDS:
-                values = [
-                    authoritative[f"{axis}.{field_name}"]
-                    for axis in axes
-                    if axis in self.actuator_names
-                ]
-                if values:
-                    authoritative[f"{group}.{field_name}"] = (
-                        values[0] if all(v == values[0] for v in values) else -1.0
-                    )
+        """Return drifted panel values; caps leave retained limits unchanged."""
+        authoritative = self._authoritative_parameters(retained_limits)
         changed = {
             name: value
             for name, value in authoritative.items()
@@ -203,26 +152,18 @@ class TuningReconciler:
         }
         return TuningDecision(parameter_sync=changed)
 
-    def startup_push_decision(self, snapshots, now):
-        """Decide whether to push profile trajectory limits at startup.
+    def _authoritative_parameters(self, retained_limits):
+        authoritative = {}
+        for axis in self.actuator_names:
+            speed, accel = retained_limits[axis]
+            authoritative[f"{axis}.{SPEED_FIELD}"] = speed
+            authoritative[f"{axis}.{ACCEL_FIELD}"] = accel
+        authoritative.update(self._group_aggregates(authoritative))
+        return authoritative
 
-        ``snapshots`` maps each axis name to whether that axis is fresh,
-        fault-free, and IDLE or closed-loop (never during calibration
-        or homing, where caps are deliberate); ``BodyControlNode``
-        computes those flags from motor state. The push happens once,
-        throttled to one attempt per second, and never while a
-        calibration cap is active. This initial push is the one place
-        profile limits apply without an operator request; policy enable
-        deliberately does not re-assert them, so operator tuning set
-        after startup stays in effect.
-        """
-        if self.calibration_capped or self.trajectory_defaults_pushed:
-            return TuningDecision()
-        if now - self.trajectory_defaults_attempt_at < 1.0:
-            return TuningDecision()
-        if set(snapshots) != set(self.ordered_names) or not all(
-            snapshots[name] for name in self.ordered_names
-        ):
+    def startup_push_decision(self, snapshots, now):
+        """Plan once-only startup push when ready; 1 Hz, never while capped."""
+        if not self._startup_push_due(snapshots, now):
             return TuningDecision()
         self.trajectory_defaults_attempt_at = now
         self.trajectory_defaults_pushed = False
@@ -232,14 +173,17 @@ class TuningReconciler:
             )
         )
 
-    def report_startup_push_result(self, results):
-        """Record startup-push write outcomes for retry/error state.
+    def _startup_push_due(self, snapshots, now):
+        if self.calibration_capped or self.trajectory_defaults_pushed:
+            return False
+        if now - self.trajectory_defaults_attempt_at < 1.0:
+            return False
+        return set(snapshots) == set(self.ordered_names) and all(
+            snapshots[name] for name in self.ordered_names
+        )
 
-        ``results`` maps axis name to write success. A failure is
-        retried on a later tick, not silently dropped; the returned
-        decision carries the error text and whether it changed, so the
-        adapter logs each distinct failure once.
-        """
+    def report_startup_push_result(self, results):
+        """Record push outcomes; failures retry and log once per distinct error."""
         failed = [name for name in self.ordered_names if not results[name]]
         if failed:
             message = "Profile trap-traj limits not verified for: " + ", ".join(failed)
@@ -251,11 +195,7 @@ class TuningReconciler:
         return TuningDecision()
 
     def mark_calibration_capped(self, axis):
-        """Record an axis as calibration-capped before its cap write.
-
-        Marking before the write means a failed or partial cap send
-        still restores every axis that may have been configured.
-        """
+        """Mark capped before writing, so partial caps still restore."""
         self.calibration_capped.add(axis)
 
     def discard_calibration_capped(self, axis):
@@ -272,11 +212,7 @@ class TuningReconciler:
         )
 
     def report_calibration_restore_result(self, results):
-        """Clear restored axes; return axes whose restore failed.
-
-        ``results`` maps axis name to write success. Failed axes stay
-        capped so the next stop/shutdown retries their restore.
-        """
+        """Clear restored axes; failed axes stay capped for retry."""
         failed = []
         for name in sorted(self.calibration_capped):
             if results[name]:

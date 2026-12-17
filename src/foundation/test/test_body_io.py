@@ -109,6 +109,15 @@ def body_io(monkeypatch):
     node._motor_ready = lambda *args, **kwargs: module.BodyControlNode._motor_ready(
         node, *args, **kwargs
     )
+    node._execute_operator_commands = module.BodyControlNode._execute_operator_commands
+    node._retained_limits = lambda: module.BodyControlNode._retained_limits(node)
+    node._apply_parameter_sync = lambda *args: (
+        module.BodyControlNode._apply_parameter_sync(node, *args)
+    )
+    node._execute_restore_commands = module.BodyControlNode._execute_restore_commands
+    node._startup_readiness = lambda *args: module.BodyControlNode._startup_readiness(
+        node, *args
+    )
     logger = SimpleNamespace(error=Mock(), info=Mock(), warning=Mock())
     node.get_logger = lambda: logger
     monkeypatch.setattr(module, "kinematic_values", Mock(return_value=(True, 0.0, 0.0)))
