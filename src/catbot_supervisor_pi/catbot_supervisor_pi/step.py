@@ -145,7 +145,8 @@ class MotorStep(ActionStepInterface):
             if context.script_link_required and not context.gate_check(False, now):
                 raise RuntimeError(context.gate_reason)
             if context.health_reason(now):
-                raise RuntimeError("Pi health prevents motor operation")
+                msg = "Pi health prevents motor operation"
+                raise RuntimeError(msg)
         if not context.motor_service_ready():
             return None
         if (
@@ -160,9 +161,8 @@ class MotorStep(ActionStepInterface):
                 )
             )
         ):
-            raise RuntimeError(
-                "Cannot arm while an actuator is homing or feedback is stale"
-            )
+            msg = "Cannot arm while an actuator is homing or feedback is stale"
+            raise RuntimeError(msg)
         if self.operation == "state" and self.state in (
             MotorState.FULL_CALIBRATION_SEQUENCE,
             MotorState.HOMING,
@@ -203,12 +203,14 @@ class PositionStep(ActionStepInterface):
             in (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
             for name in self.names
         ):
-            raise RuntimeError("Position move requires fresh idle or closed-loop axes")
+            msg = "Position move requires fresh idle or closed-loop axes"
+            raise RuntimeError(msg)
         if self.armed and not all(
             body[name].ready and body[name].axis_state == MotorState.CLOSED_LOOP_CONTROL
             for name in self.names
         ):
-            raise RuntimeError("Zero position requires selected axes in closed loop")
+            msg = "Zero position requires selected axes in closed loop"
+            raise RuntimeError(msg)
         return context.publish_position(self.names, self.positions, self.armed, now)
 
 

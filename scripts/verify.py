@@ -34,58 +34,67 @@ class ManifestError(ValueError):
 
 def validate_manifest(manifest):
     if not isinstance(manifest, dict):
-        raise ManifestError("manifest must be a JSON object")
+        msg = "manifest must be a JSON object"
+        raise ManifestError(msg)
     if manifest.get("schema_version") != 1:
-        raise ManifestError("manifest schema_version must be 1")
+        msg = "manifest schema_version must be 1"
+        raise ManifestError(msg)
     steps = manifest.get("steps")
     if not isinstance(steps, list) or not steps:
-        raise ManifestError("manifest steps must be a non-empty list")
+        msg = "manifest steps must be a non-empty list"
+        raise ManifestError(msg)
     seen = set()
     for step in steps:
         if not isinstance(step, dict):
-            raise ManifestError("each step must be an object")
+            msg = "each step must be an object"
+            raise ManifestError(msg)
         name = step.get("name")
         if not isinstance(name, str) or not name:
-            raise ManifestError("each step needs a non-empty name")
+            msg = "each step needs a non-empty name"
+            raise ManifestError(msg)
         if name in seen:
-            raise ManifestError(f"duplicate step name: {name}")
+            msg = f"duplicate step name: {name}"
+            raise ManifestError(msg)
         seen.add(name)
         if step.get("scope") not in SCOPES:
-            raise ManifestError(f"step {name}: scope must be one of {SCOPES}")
+            msg = f"step {name}: scope must be one of {SCOPES}"
+            raise ManifestError(msg)
         commands = step.get("commands")
         shell = step.get("shell")
         if bool(commands) == bool(shell):
-            raise ManifestError(
-                f"step {name}: declare exactly one of commands or shell"
-            )
+            msg = f"step {name}: declare exactly one of commands or shell"
+            raise ManifestError(msg)
         if commands is not None:
             if not isinstance(commands, list) or not commands:
-                raise ManifestError(f"step {name}: commands must be a non-empty list")
+                msg = f"step {name}: commands must be a non-empty list"
+                raise ManifestError(msg)
             for command in commands:
                 if (
                     not isinstance(command, list)
                     or not command
                     or not all(isinstance(part, str) and part for part in command)
                 ):
-                    raise ManifestError(
+                    msg = (
                         f"step {name}: each command must be a non-empty "
                         "list of non-empty strings"
                     )
+                    raise ManifestError(msg)
         if shell is not None and (not isinstance(shell, str) or not shell):
-            raise ManifestError(f"step {name}: shell must be a non-empty string")
+            msg = f"step {name}: shell must be a non-empty string"
+            raise ManifestError(msg)
         coverage = step.get("coverage")
         if coverage is not None:
             if not isinstance(coverage, dict) or not coverage.get("report"):
-                raise ManifestError(f"step {name}: coverage needs a report path")
+                msg = f"step {name}: coverage needs a report path"
+                raise ManifestError(msg)
             floor = coverage.get("floor_percent")
             if floor is not None and (
                 not isinstance(floor, (int, float))
                 or isinstance(floor, bool)
                 or not 0 <= floor <= 100
             ):
-                raise ManifestError(
-                    f"step {name}: coverage floor_percent must be null or 0-100"
-                )
+                msg = f"step {name}: coverage floor_percent must be null or 0-100"
+                raise ManifestError(msg)
     return steps
 
 
@@ -93,7 +102,8 @@ def load_manifest(path=DEFAULT_MANIFEST):
     try:
         manifest = json.loads(Path(path).read_text())
     except (OSError, json.JSONDecodeError) as error:
-        raise ManifestError(f"cannot read manifest {path}: {error}") from error
+        msg = f"cannot read manifest {path}: {error}"
+        raise ManifestError(msg) from error
     validate_manifest(manifest)
     return manifest
 
@@ -103,7 +113,8 @@ def select_steps(steps, names=(), include_ci_only=False):
         by_name = {step["name"]: step for step in steps}
         unknown = [name for name in names if name not in by_name]
         if unknown:
-            raise ManifestError(f"unknown verification step(s): {', '.join(unknown)}")
+            msg = f"unknown verification step(s): {', '.join(unknown)}"
+            raise ManifestError(msg)
         return [by_name[name] for name in names]
     return [step for step in steps if include_ci_only or step["scope"] != "ci-only"]
 

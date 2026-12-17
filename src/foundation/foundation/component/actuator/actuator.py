@@ -92,7 +92,8 @@ def logical_position_to_motor_turns(
         )
         return (displacement - offset) / pitch * _direction(actuator)
     if profile.motor_turns_per_actuator_turn is None:
-        raise ValueError("linear actuator profile requires a motor ratio")
+        msg = "linear actuator profile requires a motor ratio"
+        raise ValueError(msg)
     actuator_turns = profile_actions.position_to_actuator_turns(profile, quantity)
     return actuator_turns * profile.motor_turns_per_actuator_turn * _direction(actuator)
 
@@ -122,10 +123,12 @@ def motor_turns_to_position(actuator: Actuator, turns: float, unit="degrees") ->
             return angle
         if unit == "actuator_turns":
             return angle / 360.0
-        raise ValueError(f'unsupported nonlinear position unit "{unit}"')
+        msg = f'unsupported nonlinear position unit "{unit}"'
+        raise ValueError(msg)
     ratio = profile.motor_turns_per_actuator_turn
     if ratio is None:
-        raise ValueError("linear actuator profile requires a motor ratio")
+        msg = "linear actuator profile requires a motor ratio"
+        raise ValueError(msg)
     actuator_turns = turns * _direction(actuator) / ratio
     if unit == "degrees":
         return actuator_turns * 360.0
@@ -133,7 +136,8 @@ def motor_turns_to_position(actuator: Actuator, turns: float, unit="degrees") ->
         return actuator_turns
     if unit == "motor_turns":
         return actuator_turns * ratio
-    raise ValueError(f'unsupported position unit "{unit}"')
+    msg = f'unsupported position unit "{unit}"'
+    raise ValueError(msg)
 
 
 @device_action(ctx)
@@ -147,7 +151,8 @@ def velocity_to_motor_turns(
     profile = _profile(actuator)
     if profile.ballscrew_linkage is not None and unit == "degrees_per_second":
         if position_motor_turns is None:
-            raise ValueError("nonlinear velocity conversion requires motor position")
+            msg = "nonlinear velocity conversion requires motor position"
+            raise ValueError(msg)
         angle = motor_turns_to_position(actuator, position_motor_turns)
         turns_per_degree = _nonlinear_motor_turns_per_degree(actuator, angle)
         return value * turns_per_degree
@@ -168,17 +173,21 @@ def motor_turns_to_velocity(
     profile = _profile(actuator)
     if profile.ballscrew_linkage is not None:
         if unit != "degrees_per_second":
-            raise ValueError(f'unsupported nonlinear velocity unit "{unit}"')
+            msg = f'unsupported nonlinear velocity unit "{unit}"'
+            raise ValueError(msg)
         if position_motor_turns is None:
-            raise ValueError("nonlinear velocity conversion requires motor position")
+            msg = "nonlinear velocity conversion requires motor position"
+            raise ValueError(msg)
         angle = motor_turns_to_position(actuator, position_motor_turns)
         turns_per_degree = _nonlinear_motor_turns_per_degree(actuator, angle)
         if abs(turns_per_degree) <= 1e-12:
-            raise ValueError("nonlinear linkage is singular at this position")
+            msg = "nonlinear linkage is singular at this position"
+            raise ValueError(msg)
         return turns / turns_per_degree
     ratio = profile.motor_turns_per_actuator_turn
     if ratio is None:
-        raise ValueError("linear actuator profile requires a motor ratio")
+        msg = "linear actuator profile requires a motor ratio"
+        raise ValueError(msg)
     actuator_turns = turns * _direction(actuator) / ratio
     if unit == "degrees_per_second":
         return actuator_turns * 360.0
@@ -186,14 +195,16 @@ def motor_turns_to_velocity(
         return actuator_turns
     if unit == "motor_turns_per_second":
         return actuator_turns * ratio
-    raise ValueError(f'unsupported velocity unit "{unit}"')
+    msg = f'unsupported velocity unit "{unit}"'
+    raise ValueError(msg)
 
 
 @device_action(ctx)
 def validate_target_position(actuator: Actuator, value: float, unit="degrees") -> float:
     """Validate a logical target and return its signed raw motor position."""
     if not math.isfinite(value):
-        raise ValueError("target position must be finite")
+        msg = "target position must be finite"
+        raise ValueError(msg)
     profile = _profile(actuator)
     logical_degrees = profile_actions.position_to_degrees(
         profile, profile_actions.MotionQuantity(value, unit)
@@ -201,7 +212,8 @@ def validate_target_position(actuator: Actuator, value: float, unit="degrees") -
     minimum = profile_actions.position_to_degrees(profile, profile.position_min)
     maximum = profile_actions.position_to_degrees(profile, profile.position_max)
     if logical_degrees < minimum or logical_degrees > maximum:
-        raise ValueError("target position is outside the actuator profile bounds")
+        msg = "target position is outside the actuator profile bounds"
+        raise ValueError(msg)
     return position_to_motor_turns(actuator, value, unit)
 
 
@@ -247,14 +259,16 @@ def set_trajectory_speed(
     if profile.ballscrew_linkage is not None and unit == "degrees_per_second":
         position = motor_actions.get_current_position(actuator.motor)
         if position is None:
-            raise ValueError("nonlinear speed conversion requires motor position")
+            msg = "nonlinear speed conversion requires motor position"
+            raise ValueError(msg)
         speed = abs(velocity_to_motor_turns(actuator, value, unit, position))
     else:
         speed = profile_actions.velocity_to_motor_turns(
             profile, profile_actions.MotionQuantity(value, unit)
         )
     if speed <= 0:
-        raise ValueError("trajectory speed must be a positive magnitude")
+        msg = "trajectory speed must be a positive magnitude"
+        raise ValueError(msg)
     if motor_actions.set_trajectory_velocity(actuator.motor, speed):
         actuator.trajectory_velocity_motor_turns = speed
         return True
@@ -265,7 +279,8 @@ def set_trajectory_speed(
 def set_trajectory_acceleration(actuator: Actuator, value: float) -> bool:
     """Set positive motor turns/s² for both acceleration and deceleration."""
     if not math.isfinite(value) or value <= 0:
-        raise ValueError("trajectory acceleration must be finite and positive")
+        msg = "trajectory acceleration must be finite and positive"
+        raise ValueError(msg)
     if motor_actions.set_trajectory_accel(actuator.motor, value):
         actuator.trajectory_acceleration_motor_turns = value
         return True
@@ -313,11 +328,13 @@ def configure_trajectory_capped(
     runtime value, as before.
     """
     if not math.isfinite(cap_motor_turns) or cap_motor_turns <= 0:
-        raise ValueError("trajectory speed cap must be finite and positive")
+        msg = "trajectory speed cap must be finite and positive"
+        raise ValueError(msg)
     if accel_cap_motor_turns_s2 != 0.0 and (
         not math.isfinite(accel_cap_motor_turns_s2) or accel_cap_motor_turns_s2 <= 0
     ):
-        raise ValueError("trajectory acceleration cap must be finite and positive")
+        msg = "trajectory acceleration cap must be finite and positive"
+        raise ValueError(msg)
     profile_velocity, profile_acceleration = _profile_trajectory_limits(actuator)
     acceleration = (
         min(
@@ -377,12 +394,14 @@ def _nonlinear_motor_turns_per_degree(actuator: Actuator, angle: float) -> float
     profile = _profile(actuator)
     linkage = profile.ballscrew_linkage
     if linkage is None:
-        raise ValueError("nonlinear slope requires a ballscrew linkage")
+        msg = "nonlinear slope requires a ballscrew linkage"
+        raise ValueError(msg)
     radians = math.radians(angle)
     offset = linkage.B - linkage.L1 * math.cos(radians)
     root = math.sqrt(max(linkage.L2**2 - offset**2, 0.0))
     if root <= 1e-12:
-        raise ValueError("nonlinear linkage is singular at this position")
+        msg = "nonlinear linkage is singular at this position"
+        raise ValueError(msg)
     dx_per_radian = -linkage.L1 * math.cos(radians) - (
         offset * linkage.L1 * math.sin(radians) / root
     )

@@ -69,7 +69,8 @@ class Context:
         @wraps(func)
         def wrapper(*args, **kwargs):
             if len(args) < 1:
-                raise ValueError("Missing argument")
+                msg = "Missing argument"
+                raise ValueError(msg)
             if not (
                 check_only_class_instance(self, args[0]) or isinstance(args[0], str)
             ):
@@ -79,7 +80,8 @@ class Context:
                 )
             value = self.store.get(args[0]) if isinstance(args[0], str) else args[0]
             if value is None and isinstance(args[0], str):
-                raise ValueError(f"{args[0]} not found in {self}")
+                msg = f"{args[0]} not found in {self}"
+                raise ValueError(msg)
             return func(value, *args[1:], **kwargs)
 
         return cast(Callable[Concatenate[Device | str, Params], Return], wrapper)
@@ -110,7 +112,8 @@ def register_device(ctx: Context, name: str, device):
             + "/".join([x.__name__ for x in ctx.allowed_classes])
         )
     if name in ctx.stored_keys:
-        raise ValueError(f"{name} already exists")
+        msg = f"{name} already exists"
+        raise ValueError(msg)
     ctx.store[name] = device
     ctx.stored_keys.add(name)
 
@@ -246,7 +249,8 @@ def device_action(
         @wraps(func)
         def wrapper(*args, **kwargs):
             if len(args) < 1:
-                raise ValueError("Missing argument")
+                msg = "Missing argument"
+                raise ValueError(msg)
             if not (
                 check_only_class_instance(ctx, args[0]) or isinstance(args[0], str)
             ):
@@ -256,7 +260,8 @@ def device_action(
                 )
             value = ctx.store.get(args[0]) if isinstance(args[0], str) else args[0]
             if value is None and isinstance(args[0], str):
-                raise ValueError(f"{args[0]} not found in {ctx}")
+                msg = f"{args[0]} not found in {ctx}"
+                raise ValueError(msg)
             return func(value, *args[1:], **kwargs)
 
         return cast(Callable[Concatenate[Device | str, Params], Return], wrapper)
@@ -313,18 +318,16 @@ def device(cls):
             if isinstance(value, str):
                 # identifier
                 if not (value in ctx.store or value in ctx.stored_keys):
-                    raise ValueError(
-                        f"{ctx}: {value} does not exist. Unique identifiers: \n{ctx.stored_keys}"
-                    )
+                    msg = f"{ctx}: {value} does not exist. Unique identifiers: \n{ctx.stored_keys}"
+                    raise ValueError(msg)
                 if value not in ctx.stored_keys:
                     ctx.stored_keys.add(value)
 
                 return value
 
             if ctx.parse_device is None:
-                raise ValueError(
-                    f"{ctx}: {key} is an identifier attribute but no parser is registered for this context. Please register a parser using the @device_parser decorator."
-                )
+                msg = f"{ctx}: {key} is an identifier attribute but no parser is registered for this context. Please register a parser using the @device_parser decorator."
+                raise ValueError(msg)
             # when an attribute's parameter is passed in as an attribute value
             newDevice = ctx.parse_device(value, _identifier=_identifier)
             newKey = f"{_identifier}.{key}"
@@ -402,21 +405,18 @@ def configure_device(
         if ctx.masked_from and (casted_devices := config.get("__cast", None)):
             for masked_key, masked_device_identifier in casted_devices.items():
                 if not isinstance(masked_device_identifier, str):
-                    raise TypeError(
-                        f"Masked device {masked_device_identifier} is not a valid identifier in {ctx}"
-                    )
+                    msg = f"Masked device {masked_device_identifier} is not a valid identifier in {ctx}"
+                    raise TypeError(msg)
                 casting_device = ctx.masked_from.store.get(masked_device_identifier)
                 if casting_device is None:
-                    raise ValueError(
-                        f"Masked device {masked_device_identifier} not found in {ctx.masked_from}"
-                    )
+                    msg = f"Masked device {masked_device_identifier} not found in {ctx.masked_from}"
+                    raise ValueError(msg)
                 register_device(ctx, masked_key, casting_device)
             del config["__cast"]
         for key, device_attr in config.items():
             if ctx.parse_device is None:
-                raise ValueError(
-                    f"{ctx}: No parser is registered for this context. Please register a parser using the @device_parser decorator."
-                )
+                msg = f"{ctx}: No parser is registered for this context. Please register a parser using the @device_parser decorator."
+                raise ValueError(msg)
             device = ctx.parse_device(device_attr, _identifier=key)
             register_device(ctx, key, device)
 

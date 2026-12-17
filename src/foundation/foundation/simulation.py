@@ -17,7 +17,8 @@ class SimulationFoundation(Node):
         super().__init__("foundation_node")
         path = str(self.declare_parameter("mapping_file", "").value)
         if not path:
-            raise ValueError("Simulation foundation requires mapping_file")
+            msg = "Simulation foundation requires mapping_file"
+            raise ValueError(msg)
         self.mapping = json.loads(Path(path).expanduser().read_text())
         names = self.mapping["actuator_names"]
         if (
@@ -25,7 +26,8 @@ class SimulationFoundation(Node):
             or any(not isinstance(n, str) or not n.strip() for n in names)
             or len(set(names)) != 12
         ):
-            raise ValueError("Expected 12 unique actuator names")
+            msg = "Expected 12 unique actuator names"
+            raise ValueError(msg)
         self.limits = dict(
             zip(
                 names,
@@ -41,7 +43,8 @@ class SimulationFoundation(Node):
             not math.isfinite(lo) or not math.isfinite(hi) or lo >= hi
             for lo, hi in self.limits.values()
         ):
-            raise ValueError("Invalid mapping limits")
+            msg = "Invalid mapping limits"
+            raise ValueError(msg)
         self.publisher = self.create_publisher(
             ActuatorPositionCommand, "/simulation/control/position", 1
         )
