@@ -516,7 +516,9 @@ class BodyControlNode(Node):
     def _motor_command(self, request, response):
         names = list(request.actuator_names) or self.ordered_motor_names
         try:
-            return BodyControlNode._motor_command_checked(self, names, request, response)
+            return BodyControlNode._motor_command_checked(
+                self, names, request, response
+            )
         except ValueError as error:
             response.success = False
             response.message = str(error)
