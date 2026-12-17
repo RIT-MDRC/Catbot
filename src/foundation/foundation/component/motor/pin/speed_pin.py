@@ -1,7 +1,8 @@
 """
 !!!DEPRECATED!!!: This module is deprecated and will be removed in a future version.
 
-This module is used to control the step pin and direction pin of a motor used by the raw_motor module.
+This module is used to control the step pin and direction pin of a motor used by the
+raw_motor module.
 """
 
 import logging
@@ -30,7 +31,8 @@ def set(speedPin: PWMOutputDevice, speed: int) -> float:
 
     Args:
         speedPin (PWMOutputDevice): the device to set the speed of
-        speed (int): the speed value to set. The code will take an absolute value of the speed
+        speed (int): the speed value to set. The code will take an absolute value of the
+        speed
     """
     logging.getLogger(__name__).info("Setting speed device to %s", speed)
     speedPin.value = abs(speed)

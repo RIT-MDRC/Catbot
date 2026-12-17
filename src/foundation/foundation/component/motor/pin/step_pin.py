@@ -1,7 +1,8 @@
 """
 !!!DEPRECATED!!!: This module is deprecated and will be removed in a future version.
 
-This module is used to control the step pin and direction pin of a motor used by the raw_motor module.
+This module is used to control the step pin and direction pin of a motor used by the
+raw_motor module.
 """
 
 from typing import Annotated

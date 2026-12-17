@@ -264,11 +264,11 @@ def get_error_num(error):
     # errors are flags, which cantools does not properly handle
     # if only 1 flag is present, it returns a "NamedSignalValue"
     # if multiple flags are present, it returns an int
-    # "NamedSignalValue" can not be cast to int, the only way to get the number is to do "error.value", which is invalid if "error" is an int
+    # "NamedSignalValue" can not be cast to int, the only way to get the number is to do
+    # "error.value", which is invalid if "error" is an int
     if isinstance(error, int):
         return error
-    else:
-        return error.value
+    return error.value
 
 
 # endregion
@@ -374,7 +374,9 @@ def set_target_position(
     if motor.position_min is not None and position < motor.position_min:
         if motor.strict_bounds:
             logger.error(
-                "Attempting to set position on motor %s past lower bounds in strict bounds mode. This can be turned off by setting strict_bounds to False in pinconfig.json.",
+                "Attempting to set position on motor %s past lower bounds in strict "
+                "bounds mode. This can be turned off by setting strict_bounds to "
+                "False in pinconfig.json.",
                 motor.axisID,
             )
             return False
@@ -385,7 +387,9 @@ def set_target_position(
     elif motor.position_max is not None and position > motor.position_max:
         if motor.strict_bounds:
             logger.error(
-                "Attempting to set position on motor %s past upper bounds in strict bounds mode. This can be turned off by setting strict_bounds to False in pinconfig.json.",
+                "Attempting to set position on motor %s past upper bounds in strict "
+                "bounds mode. This can be turned off by setting strict_bounds to "
+                "False in pinconfig.json.",
                 motor.axisID,
             )
             return False
@@ -542,7 +546,7 @@ def set_trajectory_accel(
     motor: ODriveMotor, accel: float, decel: float | None = None
 ) -> bool:
     logger.info("Setting trajectory acceleration")
-    deceleration = decel if decel else accel
+    deceleration = decel or accel
     sent = send_message(
         motor,
         "Set_Traj_Accel_Limits",
@@ -625,10 +629,12 @@ def get_current_velocity(motor: ODriveMotor) -> float | None:
 
 ## These are safety limits set by the hardware team. DO NOT CHANGE THESE LIMITS.
 # @device_action(ctx)
-# def set_limits(motor: ODriveMotor, velocity_limit: float, current_limit: float) -> bool:
+# def set_limits(motor: ODriveMotor, velocity_limit: float, current_limit: float) ->
+# bool:
 #     """Set the velocity and current limits for this motor
 #     Consider changing the motor's config instead of using this function"""
-#     return send_message(motor, "Set_Limits", {'Velocity_Limit': velocity_limit, 'Current_Limit': current_limit})
+# return send_message(motor, "Set_Limits", {'Velocity_Limit': velocity_limit,
+# 'Current_Limit': current_limit})
 
 
 @device_action(ctx)
@@ -658,7 +664,8 @@ def set_controller_mode(
         motor.position_min is not None or motor.position_max is not None
     ):
         logger.warning(
-            "Motor %s has position limits, but is being set to non-position control. Position limits can not be enforced under non-position control.",
+            "Motor %s has position limits, but is being set to non-position control. "
+            "Position limits can not be enforced under non-position control.",
             motor.axisID,
         )
     res = send_message(
