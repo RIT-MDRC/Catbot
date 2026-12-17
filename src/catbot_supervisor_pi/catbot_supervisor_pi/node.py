@@ -397,6 +397,43 @@ class RpiSupervisor(Node):
     def body_fresh(self):
         return bool(self.body) and time.monotonic() - self.body_at <= self.body_timeout
 
+    def _orin_fresh(self, now):
+        """Whether the last accepted Orin heartbeat is still current."""
+        at = self.gate.heartbeat_at
+        return at is not None and 0 <= now - at <= self.gate.limits.heartbeat_age
+
+    def _pi_health_reason(self, now=None):
+        """Health verdict from a current sample only; stale never passes.
+
+        The sampler runs every health_period_seconds; three periods
+        tolerates two missed samples before the last verdict stops
+        being presented (or gated on) as current.
+        """
+        sample = self.health_sample
+        if sample is None:
+            return "Pi health not sampled"
+        at = sample.get("sample_monotonic_seconds")
+        now = time.monotonic() if now is None else now
+        period = getattr(self.settings, "health_period_seconds", 1.0)
+        if (
+            isinstance(at, bool)
+            or not isinstance(at, (int, float))
+            or not math.isfinite(at)
+            or not 0 <= now - at <= 3 * period
+        ):
+            return "Pi health sample stale"
+        return health_reason(sample, self.min_headroom, self.max_temperature)
+
+    def _current_health(self, now):
+        """The health sample to publish, or None once it has aged out."""
+        if self.health_sample is None:
+            return None
+        return (
+            None
+            if self._pi_health_reason(now) == "Pi health sample stale"
+            else self.health_sample
+        )
+
     def position_state(self, message):
         names = [a.actuator_name for a in message.actuators]
         if len(names) != len(set(names)) or set(names) != set(self.names):
@@ -421,11 +458,7 @@ class RpiSupervisor(Node):
         return {name: self.positions[name].position_degrees for name in self.names}
 
     def homing_fault(self):
-        if self.health_sample is None:
-            return "Pi health not sampled"
-        reason = health_reason(
-            self.health_sample, self.min_headroom, self.max_temperature
-        )
+        reason = self._pi_health_reason()
         if reason:
             return reason
         if not self.body_fresh():
@@ -455,13 +488,7 @@ class RpiSupervisor(Node):
                 time.monotonic(), require_action=False
             ):
                 raise RuntimeError(self.gate.reason)
-            reason = (
-                health_reason(
-                    self.health_sample, self.min_headroom, self.max_temperature
-                )
-                if self.health_sample is not None
-                else "Pi health not sampled"
-            )
+            reason = self._pi_health_reason()
             if reason:
                 raise RuntimeError(reason)
             if not self.body_fresh() or not all(
@@ -504,9 +531,7 @@ class RpiSupervisor(Node):
                     time.monotonic(), require_action=False
                 ):
                     raise RuntimeError(self.gate.reason)
-                if self.health_sample is None or health_reason(
-                    self.health_sample, self.min_headroom, self.max_temperature
-                ):
+                if self._pi_health_reason():
                     raise RuntimeError("Pi health prevents motor operation")
             if not self.motor.service_is_ready():
                 return None
@@ -571,11 +596,7 @@ class RpiSupervisor(Node):
                 )
             )
         if step.kind in ("wait_preflight", "wait_policy_ready"):
-            fresh = (
-                self.gate.heartbeat_at is not None
-                and time.monotonic() - self.gate.heartbeat_at
-                <= self.gate.limits.heartbeat_age
-            )
+            fresh = self._orin_fresh(time.monotonic())
             return (
                 fresh
                 and self.orin_preflight_passed
@@ -588,20 +609,9 @@ class RpiSupervisor(Node):
             )
 
         if step.kind == "wait_policy_stopped":
-            # policy_active now means ready with a live action stream, so
-            # it drops long before the process is gone. The stop wait must
-            # use policy_present: only a fully stopped, reaped policy (and
-            # no pending restart) clears it.
-            return (
-                self.gate.heartbeat_at is not None
-                and time.monotonic() - self.gate.heartbeat_at
-                <= self.gate.limits.heartbeat_age
-                and not self.orin_policy_present
-            )
+            return self._orin_fresh(time.monotonic()) and not self.orin_policy_present
         if step.kind == "wait_health":
-            return self.health_sample is not None and not health_reason(
-                self.health_sample, self.min_headroom, self.max_temperature
-            )
+            return not self._pi_health_reason()
         if step.kind == "wait_link":
             healthy = self.gate.check(time.monotonic(), require_action=True)
             self.script_link_required = healthy
@@ -663,9 +673,6 @@ class RpiSupervisor(Node):
             and message.session != self.gate.session
         ):
             self.enter_emergency("Orin session changed during script")
-        self.orin_action_sequence = status_sequence(message.action_sequence)
-        self.orin_policy_active = message.policy_active
-        self.orin_policy_present = message.policy_present
         now = time.monotonic()
         self.gate.heartbeat(
             message.session,
@@ -676,6 +683,9 @@ class RpiSupervisor(Node):
             reason=message.reason,
         )
         if self.gate.heartbeat_at == now and self.gate.session == message.session:
+            self.orin_action_sequence = status_sequence(message.action_sequence)
+            self.orin_policy_active = message.policy_active
+            self.orin_policy_present = message.policy_present
             self.orin_preflight_passed = message.preflight_passed
             self.orin_policy_ready = message.policy_ready
             self.orin_policy_verified = message.policy_verified
@@ -765,11 +775,7 @@ class RpiSupervisor(Node):
         return False
 
     def system_reason(self):
-        if self.health_sample is None:
-            return "Pi health not sampled"
-        reason = health_reason(
-            self.health_sample, self.min_headroom, self.max_temperature
-        )
+        reason = self._pi_health_reason()
         if reason:
             return reason
         if not self.body_fresh():
@@ -1044,13 +1050,7 @@ class RpiSupervisor(Node):
             if reason:
                 self.enter_local_emergency(reason)
         if self.runner.active and self.local_script():
-            reason = (
-                health_reason(
-                    self.health_sample, self.min_headroom, self.max_temperature
-                )
-                if self.health_sample is not None
-                else "Pi health not sampled"
-            )
+            reason = self._pi_health_reason()
             if reason or not self.body_fresh():
                 self.enter_emergency(reason or "Foundation state stream stale")
         if (
@@ -1058,14 +1058,8 @@ class RpiSupervisor(Node):
             and now - self.remote_stop_at >= self.settings.remote_stop_retry_seconds
         ):
             self.stop_policy()
-        if (
-            self.runner.active
-            and self.script_link_required
-            and self.health_sample is not None
-        ):
-            reason = health_reason(
-                self.health_sample, self.min_headroom, self.max_temperature
-            )
+        if self.runner.active and self.script_link_required:
+            reason = self._pi_health_reason(now)
             if reason:
                 self.enter_emergency(reason)
         if self.gate.mode in (Mode.READY, Mode.RUNNING):
@@ -1130,13 +1124,16 @@ class RpiSupervisor(Node):
                     self.gate.mode = Mode.READY
         self._auto_recover_heartbeat(now)
         prompt = self.runner.prompt
-        health = self.health_sample
+        health = self._current_health(now)
+        orin_fresh = self._orin_fresh(now)
 
         health_message = SupervisorHealth(
             available=status_bool(health is not None),
+            # Retain the last sample time even once stale, so consumers
+            # can see how old the unavailable health verdict is.
             sample_monotonic_seconds=status_float(
-                health.get("sample_monotonic_seconds", 0.0)
-                if health is not None
+                self.health_sample.get("sample_monotonic_seconds", 0.0)
+                if self.health_sample is not None
                 else 0.0
             ),
             cpu_count=status_uint32(
@@ -1221,13 +1218,21 @@ class RpiSupervisor(Node):
                 session=status_string(self.gate.session),
                 action_sequence=status_sequence(self.gate.action_sequence),
                 heartbeat_sequence=status_sequence(self.gate.heartbeat_sequence),
-                orin_action_sequence=status_sequence(self.orin_action_sequence),
-                orin_policy_active=status_bool(self.orin_policy_active),
-                orin_preflight_passed=status_bool(self.orin_preflight_passed),
-                orin_policy_ready=status_bool(self.orin_policy_ready),
-                orin_policy_verified=status_bool(self.orin_policy_verified),
-                orin_bundle_id=status_string(self.orin_bundle_id),
-                rtt_available=status_bool(self.gate.rtt is not None),
+                # Mask last-known Orin state once the heartbeat ages
+                # out; stored values stay for recovery diagnostics.
+                orin_action_sequence=status_sequence(
+                    self.orin_action_sequence if orin_fresh else 0
+                ),
+                orin_policy_active=status_bool(self.orin_policy_active and orin_fresh),
+                orin_preflight_passed=status_bool(
+                    self.orin_preflight_passed and orin_fresh
+                ),
+                orin_policy_ready=status_bool(self.orin_policy_ready and orin_fresh),
+                orin_policy_verified=status_bool(
+                    self.orin_policy_verified and orin_fresh
+                ),
+                orin_bundle_id=status_string(self.orin_bundle_id if orin_fresh else ""),
+                rtt_available=status_bool(orin_fresh and self.gate.rtt is not None),
                 rtt_ms=status_float(
                     0.0 if self.gate.rtt is None else self.gate.rtt * 1000
                 ),
@@ -1325,6 +1330,7 @@ class RpiSupervisor(Node):
     # axes, health limits) still fail immediately in every stage.
     _TRANSIENT_LOCAL_REASONS = (
         "Pi health not sampled",
+        "Pi health sample stale",
         "Foundation state stream stale",
         "Foundation requires the complete actuator state roster",
         "Foundation actuator heartbeat unavailable:",
@@ -1409,6 +1415,7 @@ class RpiSupervisor(Node):
             return
         if (
             self.gate.session != pending["previous_session"]
+            and self._orin_fresh(now)
             and not self.orin_policy_ready
             and self.orin_load_error
             and self.orin_load_error not in ("loading", "waiting for provider contract")
