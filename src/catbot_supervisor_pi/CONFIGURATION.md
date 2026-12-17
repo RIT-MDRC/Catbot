@@ -5,13 +5,6 @@ checks, Pi state-stream freshness, and Orin policy feedback freshness are separa
 settings even when their default values happen to match. No policy observation,
 action, mapping, or hardware default is changed by this configuration support.
 
-This document describes what the settings mean and how to override them. It
-deliberately does not duplicate default values: `FOUNDATION_DEFAULTS` in
-`src/foundation/foundation/configuration.py` and `RPI_DEFAULTS` in
-`src/catbot_supervisor_pi/catbot_supervisor_pi/rpi_configuration.py` are the
-source of truth, and `ros2 launch catbot_supervisor_pi rpi.launch.py
---show-args` prints the complete launch-argument list with current defaults.
-
 On the Pi, use the existing environment and launch with explicit test overrides:
 
 ```bash
