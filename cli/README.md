@@ -8,9 +8,15 @@ calling a system `python`, `python3`, or `pip` command directly.
 Install the CLI from the repository, then create its user-local environment:
 
 ```bash
+git submodule update --init external/catbot-common
 npm install -g .
 catbot setup
 ```
+
+The installed package carries the pinned `catbot-common` tree, so plain
+`catbot setup` builds the same Pi packages as `catbot setup -D` from a
+checkout. The submodule step is only needed before installing from a
+fresh checkout, so the package can include that pinned tree.
 
 On an Ubuntu 22.04 Raspberry Pi with ROS Humble, `catbot setup` creates
 `~/.local/share/catbot/.venv` from `/usr/bin/python3` so the apt-installed ROS
