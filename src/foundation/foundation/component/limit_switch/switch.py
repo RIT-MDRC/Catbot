@@ -6,8 +6,7 @@ ctx = create_masked_context(input_device_ctx, "limit_switch")
 
 @device_action(ctx)
 def is_limit_switch_active(device: DigitalInputDevice) -> bool:
-    """
-    Check if any limit switch connected to the device is currently enabled.
+    """Check if any limit switch connected to the device is currently enabled.
 
     [TODO: write the rest of these docs]
     """

@@ -619,7 +619,6 @@ def test_enable_stage_timeout_names_the_stage(adapters, stage):
 @pytest.fixture
 def enable_ports(adapters, monkeypatch):
     """Drive public adapter callbacks with real decisions and fake ROS I/O."""
-
     module, _ = adapters
     clock = [100.0]
     monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
@@ -842,7 +841,6 @@ def test_run_waits_for_service_discovery_before_configuring_actuators(
 
 def test_status_ages_out_orin_and_health_then_recovers(adapters, monkeypatch):
     """Stale Orin/health state must not republish as current; fresh restores."""
-
     module, _ = adapters
     clock = [100.0]
     monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
