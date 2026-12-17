@@ -6,6 +6,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import reduce, wraps
+from pathlib import Path
 from typing import (
     Annotated,
     Concatenate,
@@ -83,7 +84,7 @@ class Context:
                 raise ValueError(msg)
             return func(value, *args[1:], **kwargs)
 
-        return cast(Callable[Concatenate[Device | str, Params], Return], wrapper)
+        return cast("Callable[Concatenate[Device | str, Params], Return]", wrapper)
 
     def identifier(self):
         """function used to mark an attribute of a class as an identifier for the device
@@ -268,7 +269,7 @@ def device_action(
                 raise ValueError(msg)
             return func(value, *args[1:], **kwargs)
 
-        return cast(Callable[Concatenate[Device | str, Params], Return], wrapper)
+        return cast("Callable[Concatenate[Device | str, Params], Return]", wrapper)
 
     return decorator
 
@@ -310,7 +311,7 @@ def _identifier_attrs(cls):
 
 def device(cls):
     original_init = cls.__init__
-    needsIdentifier = "_identifier" in inspect.signature(original_init).parameters
+    needs_identifier = "_identifier" in inspect.signature(original_init).parameters
     identifier_attrs = _identifier_attrs(cls)
 
     def new_init(self, _identifier: str | None = None, **kwargs):
@@ -342,13 +343,13 @@ def device(cls):
                 )
                 raise ValueError(msg)
             # when an attribute's parameter is passed in as an attribute value
-            newDevice = ctx.parse_device(value, _identifier=_identifier)
-            newKey = f"{_identifier}.{key}"
-            register_device(ctx, newKey, newDevice)
-            return newKey
+            new_device = ctx.parse_device(value, _identifier=_identifier)
+            new_key = f"{_identifier}.{key}"
+            register_device(ctx, new_key, new_device)
+            return new_key
 
         new_kwargs = {k: convert_value(k, v) for k, v in kwargs.items()}
-        if needsIdentifier:
+        if needs_identifier:
             new_kwargs["_identifier"] = _identifier
         original_init(self, **new_kwargs)
 
@@ -357,7 +358,7 @@ def device(cls):
 
 
 def open_json(file_name: str = "pinconfig.json"):
-    with open(file_name) as file:
+    with Path(file_name).open() as file:
         config = json.load(file, object_pairs_hook=OrderedDict)
     yield from config.items()
 
@@ -445,15 +446,15 @@ def configure_device(
                     raise ValueError(msg)
                 register_device(ctx, masked_key, casting_device)
             del config["__cast"]
-        for key, device_attr in config.items():
+        for device_key, device_attr in config.items():
             if ctx.parse_device is None:
                 msg = (
                     f"{ctx}: No parser is registered for this context. Please register "
                     "a parser using the @device_parser decorator."
                 )
                 raise ValueError(msg)
-            device = ctx.parse_device(device_attr, _identifier=key)
-            register_device(ctx, key, device)
+            device = ctx.parse_device(device_attr, _identifier=device_key)
+            register_device(ctx, device_key, device)
 
     log_states()
     logger.info("Device configuration complete")

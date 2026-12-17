@@ -14,6 +14,7 @@ from unittest.mock import Mock, call, patch
 import pytest
 from textual.widgets import Static, TextArea
 from textual.widgets.text_area import Selection
+from tuning import validate_tuning
 
 FOUNDATION_ROOT = Path(__file__).resolve().parents[1] / "foundation"
 SAMPLES_ROOT = FOUNDATION_ROOT / "samples"
@@ -1130,7 +1131,6 @@ def test_controller_gain_messages_preserve_cascade_and_reject_nonfinite():
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -1.0, 0.0])
 def test_live_motion_tuning_rejects_invalid_limits(value):
-    from tuning import validate_tuning
 
     with pytest.raises(ValueError):
         validate_tuning({"axis.speed_motor_turns_s": value})

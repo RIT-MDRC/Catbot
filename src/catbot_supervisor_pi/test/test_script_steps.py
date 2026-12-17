@@ -283,9 +283,7 @@ def test_registry_returns_script_factories_and_plugins_bypass_budgets(monkeypatc
 
     monkeypatch.setattr(
         "catbot_supervisor_pi.scripts.entry_points",
-        lambda **kwargs: [
-            SimpleNamespace(name="custom", load=lambda: PluginScriptFactory())
-        ],
+        lambda **kwargs: [SimpleNamespace(name="custom", load=PluginScriptFactory)],
     )
     settings = OperationalSettings(health_wait_timeout_seconds=7.0)
     scripts = registry(settings)

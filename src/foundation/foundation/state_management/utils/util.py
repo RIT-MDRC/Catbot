@@ -2,6 +2,7 @@ import json
 import logging
 import os
 from collections.abc import Callable
+from pathlib import Path
 
 from dotenv import load_dotenv
 from gpiozero import DigitalInputDevice, DigitalOutputDevice, PWMOutputDevice
@@ -27,7 +28,7 @@ def is_dev() -> bool:
     return config_data.get("ENV") == "dev"
 
 
-def create_input_device(pin: int, onDev: Callable | None = None):
+def create_input_device(pin: int, on_dev: Callable | None = None):
     """
     Create a new input device.
 
@@ -43,7 +44,7 @@ def create_input_device(pin: int, onDev: Callable | None = None):
     return obj
 
 
-def create_output_device(pin: int, onDev: Callable | None = None):
+def create_output_device(pin: int, on_dev: Callable | None = None):
     """
     Create a new output device.
 
@@ -54,8 +55,8 @@ def create_output_device(pin: int, onDev: Callable | None = None):
         logging.getLogger(__name__).info("dev environment detected")
         logging.getLogger(__name__).info("mocking output device for pin %s", pin)
         obj = FakeDigitalOutputDevice(pin)
-        if onDev is not None:
-            onDev(obj)
+        if on_dev is not None:
+            on_dev(obj)
     else:
         obj = DigitalOutputDevice(pin)
     return obj
@@ -68,7 +69,7 @@ def create_dataclass(dataclass: object, data: dict) -> object:
     return dataclass
 
 
-def create_pwm_device(pin: int, onDev: Callable | None = None):
+def create_pwm_device(pin: int, on_dev: Callable | None = None):
     """
     Create a new output device.
 
@@ -79,8 +80,8 @@ def create_pwm_device(pin: int, onDev: Callable | None = None):
         logging.getLogger(__name__).info("dev environment detected")
         logging.getLogger(__name__).info("mocking output device for pin %s", pin)
         obj = FakePWMOutputDevice(pin)
-        if onDev is not None:
-            onDev(obj)
+        if on_dev is not None:
+            on_dev(obj)
     else:
         obj = PWMOutputDevice(pin)
     return obj
@@ -93,5 +94,5 @@ def get_pinconfig(filepath: str = "src/raspi/pinconfig.json") -> dict:
     :param filepath: the path to the JSON file
     :return: the pin configuration
     """
-    with open(filepath) as file:
+    with Path(filepath).open() as file:
         return json.load(file)

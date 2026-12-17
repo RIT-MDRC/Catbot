@@ -15,122 +15,122 @@ from state_management import (
     output_device_ctx,
 )
 
-step_ctx = create_masked_context(output_device_ctx, "stepPin")
-direction_ctx = create_masked_context(output_device_ctx, "directionPin")
+step_ctx = create_masked_context(output_device_ctx, "step_pin")
+direction_ctx = create_masked_context(output_device_ctx, "direction_pin")
 
 StepPin = Annotated[DigitalOutputDevice, Identifier(step_ctx)]
 DirectionPin = Annotated[DigitalOutputDevice, Identifier(direction_ctx)]
 
 
 @device_action(step_ctx)
-def set_high(stepPin: DigitalOutputDevice) -> None:
+def set_high(step_pin: DigitalOutputDevice) -> None:
     """
     Set the step pin to high
 
     Args:
-        stepPin (DigitalOutputDevice): the step pin to set to high
+        step_pin (DigitalOutputDevice): the step pin to set to high
     """
-    stepPin.on()
+    step_pin.on()
 
 
 @device_action(step_ctx)
-def set_low(stepPin: DigitalOutputDevice) -> None:
+def set_low(step_pin: DigitalOutputDevice) -> None:
     """
     Set the step pin to low
 
     Args:
-        stepPin (DigitalOutputDevice): the step pin to set to low
+        step_pin (DigitalOutputDevice): the step pin to set to low
     """
-    stepPin.off()
+    step_pin.off()
 
 
 @device_action(step_ctx)
-def toggle(stepPin: DigitalOutputDevice) -> None:
+def toggle(step_pin: DigitalOutputDevice) -> None:
     """
     Toggle the step pin
 
     Args:
-        stepPin (DigitalOutputDevice): the step pin to toggle
+        step_pin (DigitalOutputDevice): the step pin to toggle
     """
-    stepPin.toggle()
+    step_pin.toggle()
 
 
 @device_action(step_ctx)
-def check_direction_high(stepPin: DigitalOutputDevice) -> bool:
+def check_direction_high(step_pin: DigitalOutputDevice) -> bool:
     """
     Check if the step pin is high
 
     Args:
-        stepPin (DigitalOutputDevice): the step pin to check
+        step_pin (DigitalOutputDevice): the step pin to check
     """
-    return stepPin.is_active
+    return step_pin.is_active
 
 
 @device_action(step_ctx)
-def check_direction_low(stepPin: DigitalOutputDevice) -> bool:
+def check_direction_low(step_pin: DigitalOutputDevice) -> bool:
     """
     Check if the step pin is low
 
     Args:
-        stepPin (DigitalOutputDevice): the step pin to check
+        step_pin (DigitalOutputDevice): the step pin to check
     """
-    return not stepPin.is_active
+    return not step_pin.is_active
 
 
 @device_action(step_ctx)
-def check_direction_state(stepPin: DigitalOutputDevice) -> bool:
+def check_direction_state(step_pin: DigitalOutputDevice) -> bool:
     """
     Check the state of the step pin
 
     Args:
-        stepPin (DigitalOutputDevice): the step pin to check
+        step_pin (DigitalOutputDevice): the step pin to check
     """
-    return stepPin.value
+    return step_pin.value
 
 
 @device_action(direction_ctx)
-def set_direction_high(directionPin: DigitalOutputDevice) -> None:
+def set_direction_high(direction_pin: DigitalOutputDevice) -> None:
     """
     Set the direction pin to low
 
     Args:
-        directionPin (DigitalOutputDevice): the direction pin to set to low
+        direction_pin (DigitalOutputDevice): the direction pin to set to low
     """
-    directionPin.on()
+    direction_pin.on()
 
 
 @device_action(direction_ctx)
-def set_direction_low(directionPin: DigitalOutputDevice) -> None:
+def set_direction_low(direction_pin: DigitalOutputDevice) -> None:
     """
     Set the direction pin to low
 
     Args:
-        directionPin (DigitalOutputDevice): the direction pin to set to low
+        direction_pin (DigitalOutputDevice): the direction pin to set to low
     """
-    directionPin.off()
+    direction_pin.off()
 
 
 @device_action(direction_ctx)
-def toggle_direction(directionPin: DigitalOutputDevice) -> None:
+def toggle_direction(direction_pin: DigitalOutputDevice) -> None:
     """
     Toggle the direction pin
 
     Args:
-        directionPin (DigitalOutputDevice): the direction pin to toggle
+        direction_pin (DigitalOutputDevice): the direction pin to toggle
     """
-    directionPin.toggle()
+    direction_pin.toggle()
 
 
 @device_action(direction_ctx)
-def set_direction(directionPin: DigitalOutputDevice, direction: int) -> None:
+def set_direction(direction_pin: DigitalOutputDevice, direction: int) -> None:
     """
     Set the direction of the direction pin
 
     Args:
-        directionPin (DigitalOutputDevice): the direction pin to set
+        direction_pin (DigitalOutputDevice): the direction pin to set
         direction (bool): the direction to set
     """
-    directionPin.value = direction
+    direction_pin.value = direction
 
 
 # Preserve the registered step actions before binding the direction actions.
@@ -139,22 +139,22 @@ _check_step_low = check_direction_low
 
 
 @device_action(direction_ctx)
-def check_direction_high(directionPin: DigitalOutputDevice) -> bool:
+def check_direction_high(direction_pin: DigitalOutputDevice) -> bool:
     """
     Check if the direction pin is high
 
     Args:
-        directionPin (DigitalOutputDevice): the direction pin to check
+        direction_pin (DigitalOutputDevice): the direction pin to check
     """
-    return directionPin.is_active
+    return direction_pin.is_active
 
 
 @device_action(direction_ctx)
-def check_direction_low(directionPin: DigitalOutputDevice) -> bool:
+def check_direction_low(direction_pin: DigitalOutputDevice) -> bool:
     """
     Check if the direction pin is low
 
     Args:
-        directionPin (DigitalOutputDevice): the direction pin to check
+        direction_pin (DigitalOutputDevice): the direction pin to check
     """
-    return not directionPin.is_active
+    return not direction_pin.is_active

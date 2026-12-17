@@ -2,9 +2,9 @@
 
 import json
 import math
-import os
 import signal
 import time
+from pathlib import Path
 
 import rclpy
 from body_control import (
@@ -183,7 +183,7 @@ class BodyControlNode(Node):
         self.heartbeat_diagnostic_error_reported = False
         self.get_logger().info(
             "Heartbeat diagnostic log: "
-            + (os.path.expanduser(log_path) if log_path else "disabled")
+            + (str(Path(log_path).expanduser()) if log_path else "disabled")
         )
         self.create_timer(self.state_check_period_seconds, self._update_error_state)
 
@@ -192,7 +192,7 @@ class BodyControlNode(Node):
             profile = resolve_profile(resolved=description)
             base = {}
             if config_path:
-                with open(os.path.expanduser(config_path)) as source:
+                with Path(config_path).expanduser().open() as source:
                     base = json.load(source)
             hardware = foundation_config(base, profile)
             configure_device(file_kv_generator=lambda _: hardware.items())
@@ -204,9 +204,9 @@ class BodyControlNode(Node):
             self.description_pub.publish(String(data=profile_hash(profile)))
         else:
             configure_device(
-                os.path.expanduser(config_path)
+                str(Path(config_path).expanduser())
                 if config_path
-                else os.path.join(os.path.dirname(__file__), "pinconfig.json")
+                else str(Path(__file__).parent / "pinconfig.json")
             )
 
     def _configure_operational_limits(self):

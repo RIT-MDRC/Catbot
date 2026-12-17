@@ -3,10 +3,12 @@ import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, cast
+from typing import TYPE_CHECKING, Annotated, cast
 
 import cantools
-from cantools.database.can import Database
+
+if TYPE_CHECKING:
+    from cantools.database.can import Database
 from catbot_description.protocol import (
     COMMAND_BITS,
     COMMAND_MASK,
@@ -29,7 +31,7 @@ logger = logging.getLogger(__name__)
 # Foundation owns the CAN database. A configured protocol file may
 # point elsewhere, otherwise use the bundled database.
 ODRIVE_CAN_DB = cast(
-    Database,
+    "Database",
     cantools.database.load_file(
         DBC_FILE or str(Path(__file__).with_name("odrive-cansimple.dbc"))
     ),
@@ -197,16 +199,16 @@ def read_heartbeat(motor: ODriveMotor, data):
 
 @event_decorator("Get_Encoder_Estimates")
 def update_estimates(motor: ODriveMotor, data):
-    posEstimate = data["Pos_Estimate"]
-    velEstimate = data["Vel_Estimate"]
+    pos_estimate = data["Pos_Estimate"]
+    vel_estimate = data["Vel_Estimate"]
     now = time.monotonic()
     if (
-        motor.current_position != posEstimate or motor.current_velocity != velEstimate
+        motor.current_position != pos_estimate or motor.current_velocity != vel_estimate
     ) and now - motor.last_encoder_log_time >= motor.encoder_log_period_seconds:
         logger.debug("Axis %s Encoder Estimates %s", motor.axisID, data)
         motor.last_encoder_log_time = now
-    motor.current_position = posEstimate
-    motor.current_velocity = velEstimate
+    motor.current_position = pos_estimate
+    motor.current_velocity = vel_estimate
     motor.last_encoder_estimate_time = now
 
     position = motor.current_position
@@ -366,13 +368,13 @@ def set_position_bounds(motor: ODriveMotor, minimum: float, maximum: float) -> N
 def set_target_position(
     motor: ODriveMotor,
     position: float,
-    velocity_FF: float = 0.0,
-    torque_FF: float = 0.0,
+    velocity_ff: float = 0.0,
+    torque_ff: float = 0.0,
     *,
     auto_arm: bool = True,
 ) -> bool:
     """Select position mode and send a target, optionally entering closed loop."""
-    if not all(math.isfinite(v) for v in (position, velocity_FF, torque_FF)):
+    if not all(math.isfinite(v) for v in (position, velocity_ff, torque_ff)):
         return False
     if motor.position_min is not None and position < motor.position_min:
         if motor.strict_bounds:
@@ -403,7 +405,7 @@ def set_target_position(
     return _send_motion(
         motor,
         "Set_Input_Pos",
-        {"Input_Pos": position, "Vel_FF": velocity_FF, "Torque_FF": torque_FF},
+        {"Input_Pos": position, "Vel_FF": velocity_ff, "Torque_FF": torque_ff},
         ControlMode.POSITION_CONTROL,
         InputMode.TRAP_TRAJ,
         auto_arm=auto_arm,
@@ -521,7 +523,7 @@ def hold_current_position(motor: ODriveMotor) -> bool:
 @device_action(ctx)
 def set_position_control_velocity(
     motor: ODriveMotor,
-    velocity_FF: float = 0.0,
+    velocity_ff: float = 0.0,
 ) -> bool:
     logger.info("Setting position control velocity")
     return send_message(
@@ -529,7 +531,7 @@ def set_position_control_velocity(
         "Set_Input_Pos",
         {
             "Input_Pos": ControlMode.POSITION_CONTROL,
-            "Vel_FF": velocity_FF,
+            "Vel_FF": velocity_ff,
             "Torque_FF": 0.0,
         },
     )
@@ -581,18 +583,18 @@ def get_trajectory_limits(
 def set_target_velocity(
     motor: ODriveMotor,
     velocity: float,
-    torque_FF: float = 0.0,
+    torque_ff: float = 0.0,
     *,
     auto_arm: bool = True,
 ) -> bool:
     """Select velocity/ramp mode without changing the configured ramp rate."""
     logger.info("Setting target velocity to %s", velocity)
-    if not all(math.isfinite(v) for v in (velocity, torque_FF)):
+    if not all(math.isfinite(v) for v in (velocity, torque_ff)):
         return False
     return _send_motion(
         motor,
         "Set_Input_Vel",
-        {"Input_Vel": velocity, "Input_Torque_FF": torque_FF},
+        {"Input_Vel": velocity, "Input_Torque_FF": torque_ff},
         ControlMode.VELOCITY_CONTROL,
         InputMode.VEL_RAMP,
         auto_arm=auto_arm,
