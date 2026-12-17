@@ -1,0 +1,307 @@
+"""StepInterface strategies and ScriptFactory contract, via fake StepContext."""
+
+from concurrent.futures import Future
+from types import SimpleNamespace
+
+import pytest
+from catbot_description.protocol import MotorState
+from catbot_supervisor_pi.rpi_configuration import OperationalSettings
+from catbot_supervisor_pi.scripts import (
+    DelayStep,
+    JobStep,
+    MotorStep,
+    OperatorStep,
+    PositionStep,
+    ScriptFactory,
+    StepInterface,
+    WaitClearStep,
+    WaitCycleStep,
+    WaitHealthStep,
+    WaitLinkStep,
+    WaitPolicyReadyStep,
+    WaitPolicyStoppedStep,
+    WaitPositionStep,
+    WaitPreflightStep,
+    WaitReadyStep,
+    WaitStateStep,
+    registry,
+)
+
+
+def _success():
+    future = Future()
+    future.set_result(SimpleNamespace(success=True))
+    return future
+
+
+def _axis(state=1, ready=True, errors=0):
+    return SimpleNamespace(
+        heartbeat_available=True,
+        axis_state=state,
+        axis_error_flags=errors,
+        motor_error_flags=0,
+        encoder_error_flags=0,
+        sensorless_error_flags=0,
+        controller_error_flags=0,
+        ready=ready,
+    )
+
+
+class FakeStepContext:
+    def __init__(self):
+        self.actuator_names = ("a", "b")
+        self.script_name = ""
+        self.script_link_required = False
+        self.positions_at = 10.0
+        self.script_position_at = 9.0
+        self.body_timeout = 0.5
+        self.gate_reason = "gate closed"
+        self.gate_result = True
+        self.health = ""
+        self.body = {"a": _axis(), "b": _axis()}
+        self.positions = {
+            name: SimpleNamespace(
+                valid=True, position_degrees=0.0, velocity_degrees_per_second=0.0
+            )
+            for name in self.actuator_names
+        }
+        self.snapshot = SimpleNamespace(
+            orin_fresh=True,
+            orin_preflight_passed=True,
+            orin_policy_ready=True,
+            orin_policy_verified=True,
+            orin_bundle_id="b" * 64,
+            orin_policy_present=False,
+            health_reason="",
+        )
+        self.motor_ready = True
+        self.job_ready = True
+        self.calls = []
+        self.cycle = None
+
+    def now(self):
+        return 10.1
+
+    def before_dispatch(self, step):
+        self.calls.append(("before_dispatch", step.kind))
+
+    def gate_check(self, require_action):
+        self.calls.append(("gate_check", require_action))
+        return self.gate_result
+
+    def health_reason(self):
+        return self.health
+
+    def link_health_snapshot(self):
+        return self.snapshot
+
+    def body_fresh(self):
+        return True
+
+    def body_axes(self):
+        return self.body
+
+    def position_axes(self):
+        return self.positions
+
+    def position_tolerances(self):
+        return (1.0, 1.0)
+
+    def motor_service_ready(self):
+        return self.motor_ready
+
+    def job_service_ready(self):
+        return self.job_ready
+
+    def motor_command(self, names, operation, state, value, accel_value):
+        self.calls.append(
+            ("motor_command", names, operation, state, value, accel_value)
+        )
+        return _success()
+
+    def supervisor_job(self, name, start, operation):
+        self.calls.append(("supervisor_job", name, start, operation))
+        return _success()
+
+    def publish_position(self, names, positions, armed):
+        self.calls.append(("publish_position", names, positions, armed))
+        return _success()
+
+    def begin_state_cycle(self, names, state):
+        self.calls.append(("begin_state_cycle", names, state))
+
+    def current_state_cycle(self):
+        return self.cycle
+
+
+def test_motor_step_dispatch_checks_gate_health_and_service():
+    context = FakeStepContext()
+    step = MotorStep("state", ("a",), MotorState.HOMING)
+    assert step.dispatch(context).done()
+    assert ("begin_state_cycle", ("a",), MotorState.HOMING) in context.calls
+    assert context.calls[-1][0] == "motor_command"
+
+    context.script_link_required = True
+    context.gate_result = False
+    with pytest.raises(RuntimeError, match="gate closed"):
+        MotorStep("state", ("a",), 8).dispatch(context)
+    # Exempt operations skip gate and health checks.
+    context.health = "Pi hot"
+    assert MotorStep("idle").dispatch(context).done()
+    context.gate_result = True
+    with pytest.raises(RuntimeError, match="Pi health prevents"):
+        MotorStep("state", ("a",), 8).dispatch(context)
+    context.health = ""
+    context.motor_ready = False
+    assert MotorStep("state", ("a",), 8).dispatch(context) is None
+
+
+def test_motor_step_refuses_arm_while_homing_in_home_scripts():
+    context = FakeStepContext()
+    context.script_name = "home_robot"
+    context.body["a"].axis_state = MotorState.HOMING
+    with pytest.raises(RuntimeError, match="Cannot arm"):
+        MotorStep("state", ("b",), MotorState.CLOSED_LOOP_CONTROL).dispatch(context)
+
+
+def test_position_step_dispatch_checks_axes_and_armed_state():
+    context = FakeStepContext()
+    context.body = {
+        name: _axis(state=MotorState.CLOSED_LOOP_CONTROL) for name in ("a", "b")
+    }
+    step = PositionStep(names=("a",), positions=(0.0,), armed=True)
+    assert step.kind == "position_armed"
+    assert step.dispatch(context).done()
+    assert context.calls[-1] == ("publish_position", ("a",), (0.0,), True)
+    context.body["a"].ready = False
+    with pytest.raises(RuntimeError, match="closed loop"):
+        step.dispatch(context)
+    context.body["a"].ready = True
+    context.body["a"].axis_state = MotorState.HOMING
+    with pytest.raises(RuntimeError, match="fresh idle or closed-loop"):
+        PositionStep(names=("a",), positions=(0.0,)).dispatch(context)
+
+
+def test_job_step_dispatch_and_timeout_policies():
+    context = FakeStepContext()
+    assert JobStep("policy", "start").dispatch(context).done()
+    assert context.calls[-1] == ("supervisor_job", "policy", True, "start")
+    assert JobStep("policy", "start").timeout_policy == "job_restart_timeout_seconds"
+    assert JobStep("policy", "stop").timeout_policy == "policy_stop_timeout_seconds"
+    assert (
+        JobStep("policy", "clear_errors").timeout_policy
+        == "script_step_timeout_seconds"
+    )
+    context.job_ready = False
+    assert JobStep("policy", "stop").dispatch(context) is None
+
+
+def test_wait_body_steps_satisfied_from_body_axes():
+    context = FakeStepContext()
+    assert WaitStateStep(state=1).satisfied(context)
+    assert WaitClearStep().satisfied(context)
+    context.body = {
+        name: _axis(state=MotorState.CLOSED_LOOP_CONTROL) for name in ("a", "b")
+    }
+    assert WaitReadyStep().satisfied(context)
+    context.body["a"].axis_error_flags = 4
+    assert not WaitClearStep().satisfied(context)
+    assert "wait_clear" in WaitClearStep().describe_timeout(context)
+
+
+def test_wait_cycle_step_requires_matching_completed_cycle():
+    context = FakeStepContext()
+    context.cycle = SimpleNamespace(
+        names=("a",), state=MotorState.HOMING, complete=lambda body: True
+    )
+    step = WaitCycleStep(names=("a",), state=MotorState.HOMING)
+    assert step.satisfied(context)
+    assert step.timeout_policy == "homing_timeout_seconds"
+    calibration = WaitCycleStep(
+        names=("a",), state=MotorState.FULL_CALIBRATION_SEQUENCE
+    )
+    assert calibration.timeout_policy == "calibration_timeout_seconds"
+    assert not calibration.satisfied(context)
+
+
+def test_wait_position_and_link_health_steps():
+    context = FakeStepContext()
+    assert WaitPositionStep(names=("a", "b"), positions=(0.0, 0.0)).satisfied(context)
+    assert WaitPreflightStep().satisfied(context)
+    assert WaitPolicyReadyStep().satisfied(context)
+    assert WaitPolicyStoppedStep().satisfied(context)
+    assert WaitHealthStep().satisfied(context)
+    context.snapshot.orin_fresh = False
+    assert not WaitPolicyReadyStep().satisfied(context)
+    assert not WaitPolicyStoppedStep().satisfied(context)
+
+
+def test_wait_link_step_records_link_requirement():
+    context = FakeStepContext()
+    assert WaitLinkStep().satisfied(context)
+    assert context.script_link_required is True
+    context.gate_result = False
+    assert not WaitLinkStep().satisfied(context)
+    assert context.script_link_required is False
+
+
+def test_operator_and_delay_step_contract():
+    operator = OperatorStep("Check clearance", timeout=120.0)
+    assert operator.is_wait and operator.prompt_text == "Check clearance"
+    assert operator.timeout_policy == "operator_timeout_seconds"
+    delay = DelayStep(timeout=15.0)
+    assert delay.complete_at_deadline
+    assert delay.timeout_policy == "homing_delay_seconds"
+
+
+def test_named_timeout_policies_replace_sentinel_values():
+    settings = OperationalSettings(
+        homing_timeout_seconds=47,
+        state_transition_timeout_seconds=4,
+        zero_ready_timeout_seconds=6,
+        arm_timeout_seconds=2,
+    )
+    homing_wait = WaitStateStep(
+        names=("a",), state=1, timeout=30.0, timeout_policy="homing_timeout_seconds"
+    )
+    assert settings.apply_timeout(homing_wait).timeout == 47
+    assert settings.apply_timeout(WaitStateStep(state=1)).timeout == 4
+    zero_wait = WaitReadyStep(
+        names=("a",), timeout=5.0, timeout_policy="zero_ready_timeout_seconds"
+    )
+    assert settings.apply_timeout(zero_wait).timeout == 6
+    assert settings.apply_timeout(WaitReadyStep(names=("a",))).timeout == 2
+
+
+def test_registry_returns_script_factories_and_plugins_bypass_budgets(monkeypatch):
+    class PluginScriptFactory(ScriptFactory):
+        def build(self, names):
+            return [WaitHealthStep(timeout=99.0)]
+
+    monkeypatch.setattr(
+        "catbot_supervisor_pi.scripts.entry_points",
+        lambda **kwargs: [
+            SimpleNamespace(name="custom", load=lambda: PluginScriptFactory())
+        ],
+    )
+    settings = OperationalSettings(health_wait_timeout_seconds=7.0)
+    scripts = registry(settings)
+    assert all(isinstance(factory, ScriptFactory) for factory in scripts.values())
+    # Built-in factory steps get OperationalSettings budgets.
+    assert scripts["startup"].build(("a",))[0].timeout == 7.0
+    # Plugin factory steps keep constructed timeouts.
+    assert scripts["custom"].build(("a",))[0].timeout == 99.0
+    assert all(
+        isinstance(step, StepInterface) for step in scripts["startup"].build(("a",))
+    )
+
+
+def test_plugin_must_load_to_script_factory(monkeypatch):
+    monkeypatch.setattr(
+        "catbot_supervisor_pi.scripts.entry_points",
+        lambda **kwargs: [
+            SimpleNamespace(name="custom", load=lambda: lambda names: [])
+        ],
+    )
+    with pytest.raises(TypeError, match="ScriptFactory"):
+        registry()

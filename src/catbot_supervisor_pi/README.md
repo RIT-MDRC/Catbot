@@ -156,11 +156,14 @@ after closed-loop feedback so controller startup cannot overwrite them.
 Service success means the request was sent; scripts wait for body-state
 confirmation before advancing.
 Install a Python entry point under `catbot_supervisor.scripts` to add a script
-without editing the node. The factory receives the complete actuator-name tuple
-and returns `Step` objects from `catbot_supervisor_pi.scripts`. Existing script names
-cannot be overridden. Supported steps are `motor`, `job_start`, `job_stop`,
-`wait_state`, `wait_cycle`, `wait_clear`, `wait_ready`, `wait_link`, `wait_health`, and
-`wait_policy_stopped`. Startup waits for previous policy cleanup; shutdown waits
+without editing the node. The entry point loads to a `ScriptFactory` instance
+from `catbot_supervisor_pi.scripts`; `ScriptFactory.build(names)` receives the
+complete actuator-name tuple and returns `StepInterface` strategy objects such
+as `MotorStep`, `JobStep`, `WaitStateStep`, `WaitCycleStep`, `WaitClearStep`,
+`WaitReadyStep`, `WaitLinkStep`, `WaitHealthStep`, and `WaitPolicyStoppedStep`.
+Existing script names cannot be overridden. Plugin factory steps keep their
+constructed timeouts; `OperationalSettings` timeout budgets apply only to
+built-in factory steps through each step's named `timeout_policy`. Startup waits for previous policy cleanup; shutdown waits
 for the Orin heartbeat to confirm that the policy process group was reaped.
 Every step has a timeout. An emergency replaces the active runner without waiting
 for a pending remote response. Custom scripts run under the same closed gate and

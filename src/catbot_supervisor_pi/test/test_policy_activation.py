@@ -619,7 +619,9 @@ def enable_ports(adapters, monkeypatch):
     node.gate = module.ActionGate()
     node.gate.mode = module.Mode.HOLDING
     node.manual = ManualControl()
-    node.runner = ScriptRunner(node.dispatch, node.satisfied)
+    node.script_name = ""
+    node.script_position_at = float("inf")
+    node.runner = ScriptRunner(node)
     node.policy_enable = None
     node.policy_startup_error = ""
     node.script_link_required = False
