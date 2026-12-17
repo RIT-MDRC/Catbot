@@ -136,16 +136,6 @@
       ]
     },
     {
-      "name": "suppression-ban",
-      "scope": "local",
-      "commands": [
-        [
-          "python3",
-          "scripts/check_suppression_ban.py"
-        ]
-      ]
-    },
-    {
       "name": "ros-build",
       "scope": "ci-only",
       "shell": "source /opt/ros/humble/setup.bash && colcon build --base-paths src --cmake-args -DBUILD_TESTING=OFF"

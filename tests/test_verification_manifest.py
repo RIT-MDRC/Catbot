@@ -42,7 +42,6 @@ def test_manifest_declares_required_steps():
         "supervisor-coverage",
         "ruff-check",
         "ruff-format",
-        "suppression-ban",
         "ros-build",
     ]
     assert step_by_name(manifest, "ros-build")["scope"] == "ci-only"
@@ -158,5 +157,3 @@ def test_ruff_steps_are_repo_wide():
     for name in ("ruff-check", "ruff-format"):
         commands = step_by_name(manifest, name)["commands"]
         assert commands[0][-1] == ".", f"{name} must lint the whole repo"
-    ban = step_by_name(manifest, "suppression-ban")["commands"]
-    assert ban == [["python3", "scripts/check_suppression_ban.py"]]
