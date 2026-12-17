@@ -2,7 +2,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from catbot_supervisor.script_errors import ERROR_FIELDS, clear_timeout_reason
-from catbot_supervisor_pi.scripts import ScriptRunner, Step
+from catbot_supervisor_pi.scripts import ScriptRunner
+from catbot_supervisor_pi.step import MotorStep, WaitClearStep
 
 
 def state(**updates):
@@ -22,13 +23,18 @@ def test_timeout_reports_only_blocking_axes_and_their_decoded_faults():
         "bla": state(),
         "frk": state(heartbeat_available=False),
     }
-    describe = lambda step: clear_timeout_reason(body, step.names, step.timeout, True)
-    dispatch = Mock()
-    runner = ScriptRunner(dispatch, lambda step: False, describe)
+    motor_command = Mock()
+    context = SimpleNamespace(
+        actuator_names=tuple(body),
+        body_fresh=lambda now: True,
+        body_axes=lambda: body,
+        motor_command=motor_command,
+    )
+    runner = ScriptRunner(context)
     runner.start(
         [
-            Step("wait_clear", names=tuple(body), timeout=3),
-            Step("motor", "state", state=3),
+            WaitClearStep(names=tuple(body), timeout=3),
+            MotorStep("state", state=3),
         ]
     )
     runner.tick(0)
@@ -40,7 +46,7 @@ def test_timeout_reports_only_blocking_axes_and_their_decoded_faults():
     assert "frk: no fresh CAN heartbeat" in runner.error
     assert "bla:" not in runner.error
     assert not runner.active
-    dispatch.assert_not_called()
+    motor_command.assert_not_called()
 
 
 def test_missing_stale_and_already_cleared_feedback_have_distinct_messages():
