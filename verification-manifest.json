@@ -147,6 +147,23 @@
       ]
     },
     {
+      "name": "ty-check",
+      "scope": "local",
+      "commands": [
+        [
+          "uv",
+          "run",
+          "--locked",
+          "--group",
+          "dev",
+          "ty",
+          "check",
+          "--baseline",
+          "ty-baseline.json"
+        ]
+      ]
+    },
+    {
       "name": "ros-build",
       "scope": "ci-only",
       "shell": "source /opt/ros/humble/setup.bash && colcon build --base-paths src --cmake-args -DBUILD_TESTING=OFF"

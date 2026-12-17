@@ -34,6 +34,11 @@ package = false
 [tool.ty]
 baseline = "ty-baseline.json"
 
+# Samples are excluded from lint and ty (plan of record); symlinked
+# catbot-common packages are type-checked in catbot-common itself.
+[tool.ty.src]
+exclude = ["src/foundation/foundation/samples/**", "external/**"]
+
 [tool.ty.environment]
 extra-paths = ["./typings"]
 # ROS packages have their own source roots; Foundation also runs scripts directly.

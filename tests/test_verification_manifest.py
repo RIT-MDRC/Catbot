@@ -43,6 +43,7 @@ def test_manifest_declares_required_steps():
         "ruff-check",
         "ruff-format",
         "suppression-ban",
+        "ty-check",
         "ros-build",
     ]
     assert step_by_name(manifest, "ros-build")["scope"] == "ci-only"
