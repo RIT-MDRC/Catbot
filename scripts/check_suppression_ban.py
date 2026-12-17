@@ -18,7 +18,6 @@ import re
 import sys
 from pathlib import Path
 
-# Built from fragments so this file does not contain the banned tokens.
 _PATTERN_PARTS = (
     "no" + "qa",
     "type" + ": ignore",

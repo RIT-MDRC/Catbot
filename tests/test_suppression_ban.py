@@ -14,7 +14,6 @@ SPEC = importlib.util.spec_from_file_location(
 ban = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ban)
 
-# Built dynamically so this test file does not trip the ban itself.
 PLANTED = "x = 1  # " + "no" + "qa: F401\n"
 PLANTED_RUFF_IGN = "x = 1  # " + "ruff" + ": ignore[F401]\n"
 PLANTED_RUFF_FILE_IGN = "# " + "ruff" + ": file-ignore[F401]\n"

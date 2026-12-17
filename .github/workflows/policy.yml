@@ -42,10 +42,6 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: 'uv.lock'
-      # Strict lint (lint-plan-2026-12-17): repo-wide Ruff check and
-      # format check with the exact-pinned Ruff from the dev group, plus
-      # the inline-suppression ban. Symlinked catbot-common packages are
-      # excluded in ruff.toml and linted in catbot-common itself.
       - name: Ruff check
         run: uv run --locked --group dev ruff check .
       - name: Ruff format check
