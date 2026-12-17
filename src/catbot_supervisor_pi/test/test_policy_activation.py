@@ -601,6 +601,7 @@ def enable_ports(adapters, monkeypatch):
     node.script_link_required = False
     node.state_cycle = None
     node.health_sample = {
+        "sample_monotonic_seconds": clock[0],
         "errors": [],
         "interface_state": "up",
         "temperature_c": 40,
@@ -622,6 +623,7 @@ def enable_ports(adapters, monkeypatch):
     heartbeat_sequence = [0]
 
     def sample(*, session="old", ready=False):
+        node.health_sample["sample_monotonic_seconds"] = clock[0]
         node.body_state(
             SimpleNamespace(
                 actuators=[
@@ -769,3 +771,162 @@ def test_run_waits_for_service_discovery_before_configuring_actuators(
         assert ports.acknowledgements[-1].forwarded is True
 
     asyncio.run(exercise())
+
+
+def test_status_ages_out_orin_and_health_then_recovers(adapters, monkeypatch):
+    """Stale Orin/health state must not republish as current; fresh restores."""
+    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
+
+    module, _ = adapters
+    clock = [100.0]
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    node = object.__new__(module.RpiSupervisor)
+    node.names = ("left", "right")
+    node.axis_ids = (0, 1)
+    node.settings = OperationalSettings()
+    node.gate = module.ActionGate()
+    node.gate.mode = module.Mode.IDLE
+    node.manual = SimpleNamespace(drag_timeout=0.5, tick=lambda now, feedback: [])
+    node.get_parameter = lambda name: SimpleNamespace(value=0.5)
+    node.get_logger = lambda: Mock()
+    node.get_clock = lambda: SimpleNamespace(
+        now=lambda: SimpleNamespace(to_msg=lambda: SimpleNamespace())
+    )
+    axis = lambda axis_id: SimpleNamespace(
+        axis_id=axis_id,
+        ready=True,
+        heartbeat_available=True,
+        heartbeat_monotonic_seconds=clock[0],
+        axis_state=8,
+        axis_error_flags=0,
+        motor_error_flags=0,
+        encoder_error_flags=0,
+        sensorless_error_flags=0,
+        controller_error_flags=0,
+    )
+    node.body = {"left": axis(0), "right": axis(1)}
+    node.positions = {
+        name: SimpleNamespace(
+            valid=True, position_degrees=0.0, velocity_degrees_per_second=0.0
+        )
+        for name in node.names
+    }
+    node.body_at = node.positions_at = clock[0]
+    node.body_timeout = 0.5
+    node.min_headroom = 10.0
+    node.max_temperature = 80.0
+
+    def fresh_health():
+        return {
+            "sample_monotonic_seconds": clock[0],
+            "cpu_count": 4,
+            "interface": "eth0",
+            "interface_state": "up",
+            "temperature_c": 40.0,
+            "system_cpu_headroom_percent": 50.0,
+            "foundation_cpu_percent_one_core": 10.0,
+            "policy_only_baseline_percent_one_core": 50.0,
+            "baseline_source": "test",
+            "foundation_pid": 123,
+            "errors": [],
+        }
+
+    node.health_sample = fresh_health()
+    node.policy_enable = None
+    node.policy_startup_error = ""
+    node.recovery_deadline = None
+    node.recovery_clear_at = None
+    node.reboot_wait = None
+    node.reboot_since = {}
+    node.runner = SimpleNamespace(
+        active=False, error="", prompt=None, index=0, tick=lambda now: None
+    )
+    node.script_name = ""
+    node.script_link_required = False
+    node.state_cycle = None
+    node.hold_healthy = False
+    node.remote_stop_at = float("-inf")
+    node.emergency_attempt = float("-inf")
+    node.heartbeat_recovery = SimpleNamespace(kind=None)
+    node.scripts = {}
+    node.orin_action_sequence = 0
+    node.orin_policy_active = False
+    node.orin_policy_present = False
+    node.orin_preflight_passed = False
+    node.orin_policy_ready = False
+    node.orin_policy_verified = False
+    node.orin_load_error = ""
+    node.orin_bundle_id = ""
+    published = []
+    node.status = SimpleNamespace(publish=published.append)
+
+    def heartbeat(sequence):
+        node.heartbeat(
+            SimpleNamespace(
+                session="orin-session",
+                sequence=sequence,
+                action_sequence=sequence,
+                policy_active=True,
+                policy_present=True,
+                degraded=False,
+                probe_id=node.gate.probe(clock[0]),
+                reason="",
+                preflight_passed=True,
+                policy_ready=True,
+                policy_verified=True,
+                bundle_id="b" * 64,
+                load_error="",
+            )
+        )
+
+    def tick():
+        # Keep Foundation streams fresh so only Orin/health aging is tested.
+        node.body_at = node.positions_at = clock[0]
+        node.tick()
+        return published[-1]
+
+    heartbeat(1)
+    status = tick()
+    assert status.orin_policy_active is True
+    assert status.orin_preflight_passed is True
+    assert status.orin_policy_ready is True
+    assert status.orin_policy_verified is True
+    assert status.orin_bundle_id == "b" * 64
+    assert status.health.available is True
+    assert status.hardware_ready is True
+
+    # Boundary: exactly heartbeat_age old is still fresh (gate uses <=).
+    clock[0] += node.gate.limits.heartbeat_age
+    assert tick().orin_policy_ready is True
+
+    # Aged heartbeat: Orin fields clear; health (1 s old) is still current.
+    clock[0] += 0.01
+    status = tick()
+    assert status.orin_action_sequence == 0
+    assert status.orin_policy_active is False
+    assert status.orin_preflight_passed is False
+    assert status.orin_policy_ready is False
+    assert status.orin_policy_verified is False
+    assert status.orin_bundle_id == ""
+    assert status.health.available is True
+
+    # A replayed heartbeat must not resurrect the cleared fields.
+    heartbeat(1)
+    assert tick().orin_policy_active is False
+
+    # Aged health sample: unavailable, timestamp retained, not hardware-ready.
+    clock[0] += 2.0
+    status = tick()
+    assert status.health.available is False
+    assert status.health.sample_monotonic_seconds == 100.0
+    assert status.hardware_ready is False
+    assert node.system_reason() == "Pi health sample stale"
+
+    # Recovery needs no operator action: next heartbeat + fresh sample.
+    heartbeat(2)
+    node.health_sample = fresh_health()
+    status = tick()
+    assert status.orin_policy_active is True
+    assert status.orin_policy_ready is True
+    assert status.health.available is True
+    assert status.hardware_ready is True
