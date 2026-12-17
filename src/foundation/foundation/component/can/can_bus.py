@@ -63,14 +63,14 @@ class CanBus:
     last_callback_seconds: float = field(default=0.0, init=False, repr=False)
     peak_callback_seconds: float = field(default=0.0, init=False, repr=False)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.busConfig = {**DEFAULT_BUS_CONFIG, **self.busConfig}
         bus_factory = typing.cast("typing.Callable[..., can.BusABC]", can.Bus)
         self.bus = bus_factory(**self.busConfig)
         self.notifier = can.Notifier(self.bus, [lambda msg: read_message(self, msg)])
 
 
-def read_message(can_bus: CanBus, msg) -> None:
+def read_message(can_bus: CanBus, msg: can.Message) -> None:
     started = time.monotonic()
     can_bus.rx_count += 1
     can_bus.last_rx_monotonic = started
@@ -112,7 +112,7 @@ def get_names() -> tuple[str, ...]:
     return tuple(ctx.store)
 
 
-def socket_memory_health(sock):
+def socket_memory_health(sock: socket.socket | None) -> dict:
     """Read Linux socket memory/drop counters without receiving or opening sockets."""
     if sock is None or sys.platform != "linux":
         return None
@@ -183,7 +183,7 @@ def get_receive_health(bus: CanBus) -> dict:
 
 @device_action(ctx)
 def send_message(
-    bus: CanBus, arbitration_id: int, data, is_extended_id: bool = False
+    bus: CanBus, arbitration_id: int, data: bytes, is_extended_id: bool = False
 ) -> bool:
     """Sends a message through the can bus. Returns whether the send was successful."""
     msg = can.Message(
@@ -226,7 +226,7 @@ def request_message(
 
 @device_action(ctx)
 def send_message_recurring(
-    bus: CanBus, arbitration_id: int, data, options: RecurringMessageOptions
+    bus: CanBus, arbitration_id: int, data: bytes, options: RecurringMessageOptions
 ) -> object:
     """Repeatedly sends a message through the can bus. Returns a task for it."""
     msg = can.Message(

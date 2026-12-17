@@ -27,7 +27,7 @@ class Actuator:
     trajectory_velocity_motor_turns: float = field(init=False)
     trajectory_acceleration_motor_turns: float = field(init=False)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         profile = profile_actions.get_profile(self.profile)
         minimum = logical_position_to_motor_turns(self, profile.position_min)
         maximum = logical_position_to_motor_turns(self, profile.position_max)
@@ -101,7 +101,9 @@ def logical_position_to_motor_turns(
 
 
 @device_action(ctx)
-def position_to_motor_turns(actuator: Actuator, value: float, unit="degrees") -> float:
+def position_to_motor_turns(
+    actuator: Actuator, value: float, unit: str = "degrees"
+) -> float:
     """Convert a logical position to signed raw motor turns."""
     return logical_position_to_motor_turns(
         actuator, profile_actions.MotionQuantity(value, unit)
@@ -109,7 +111,9 @@ def position_to_motor_turns(actuator: Actuator, value: float, unit="degrees") ->
 
 
 @device_action(ctx)
-def motor_turns_to_position(actuator: Actuator, turns: float, unit="degrees") -> float:
+def motor_turns_to_position(
+    actuator: Actuator, turns: float, unit: str = "degrees"
+) -> float:
     """Convert signed raw motor turns to a logical position."""
     profile = _profile(actuator)
     if profile.ballscrew_linkage is not None:
@@ -146,7 +150,7 @@ def motor_turns_to_position(actuator: Actuator, turns: float, unit="degrees") ->
 def velocity_to_motor_turns(
     actuator: Actuator,
     value: float,
-    unit="degrees_per_second",
+    unit: str = "degrees_per_second",
     position_motor_turns: float | None = None,
 ) -> float:
     """Convert a logical signed velocity to raw motor turns per second."""
@@ -168,7 +172,7 @@ def velocity_to_motor_turns(
 def motor_turns_to_velocity(
     actuator: Actuator,
     turns: float,
-    unit="degrees_per_second",
+    unit: str = "degrees_per_second",
     position_motor_turns: float | None = None,
 ) -> float:
     """Convert raw signed motor velocity to logical velocity."""
@@ -202,7 +206,9 @@ def motor_turns_to_velocity(
 
 
 @device_action(ctx)
-def validate_target_position(actuator: Actuator, value: float, unit="degrees") -> float:
+def validate_target_position(
+    actuator: Actuator, value: float, unit: str = "degrees"
+) -> float:
     """Validate a logical target and return its signed raw motor position."""
     if not math.isfinite(value):
         msg = "target position must be finite"
@@ -221,7 +227,7 @@ def validate_target_position(actuator: Actuator, value: float, unit="degrees") -
 
 @device_action(ctx)
 def set_target_position(
-    actuator: Actuator, value: float, unit="degrees", *, auto_arm=True
+    actuator: Actuator, value: float, unit: str = "degrees", *, auto_arm: bool = True
 ) -> bool:
     """Validate a logical target against the profile and send it to the motor."""
     return motor_actions.set_target_position(
@@ -232,14 +238,16 @@ def set_target_position(
 
 
 @device_action(ctx)
-def get_current_position(actuator: Actuator, unit="degrees") -> float | None:
+def get_current_position(actuator: Actuator, unit: str = "degrees") -> float | None:
     """Read the latest motor position in logical coordinates."""
     value = motor_actions.get_current_position(actuator.motor)
     return None if value is None else motor_turns_to_position(actuator, value, unit)
 
 
 @device_action(ctx)
-def get_current_velocity(actuator: Actuator, unit="degrees_per_second") -> float | None:
+def get_current_velocity(
+    actuator: Actuator, unit: str = "degrees_per_second"
+) -> float | None:
     """Read the latest motor velocity in logical coordinates."""
     value = motor_actions.get_current_velocity(actuator.motor)
     if value is None:
@@ -254,7 +262,7 @@ def get_current_velocity(actuator: Actuator, unit="degrees_per_second") -> float
 
 @device_action(ctx)
 def set_trajectory_speed(
-    actuator: Actuator, value: float, unit="degrees_per_second"
+    actuator: Actuator, value: float, unit: str = "degrees_per_second"
 ) -> bool:
     """Set this actuator's positive runtime speed without changing its profile."""
     profile = _profile(actuator)

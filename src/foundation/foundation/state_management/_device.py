@@ -2,7 +2,7 @@ import inspect
 import json
 import logging
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import reduce, wraps
@@ -23,6 +23,7 @@ from .utils.logger import configure_logger
 logger = logging.getLogger(__name__)
 
 Device = TypeVar("Device")
+DeviceT = TypeVar("DeviceT")
 Params = ParamSpec("Params")
 Return = TypeVar("Return")
 
@@ -43,8 +44,8 @@ class Context:
     on_exit: Callable | None
     masked_from: "Context|None" = None
 
-    def device_parser(self, func):
-        def wrapped_func(value, _identifier):
+    def device_parser(self, func: Callable[..., object]) -> Callable[..., object]:
+        def wrapped_func(value: float, _identifier: str) -> func:
             if isinstance(value, dict):
                 value["_identifier"] = _identifier
             return func(value)
@@ -54,7 +55,7 @@ class Context:
             DEVICE_CONTEXT_COLLECTION[sub_context].parse_device = wrapped_func
         return wrapped_func
 
-    def device_exit(self, func):
+    def device_exit(self, func: Callable[..., object]) -> Callable[..., object]:
         self.on_exit = func
         return func
 
@@ -67,7 +68,7 @@ class Context:
             func._func_path = f"{self.context_name}/{func.__name__}"
 
         @wraps(func)
-        def wrapper(*args, **kwargs):
+        def wrapper(*args: object, **kwargs: object) -> func:
             if len(args) < 1:
                 msg = "Missing argument"
                 raise ValueError(msg)
@@ -86,7 +87,7 @@ class Context:
 
         return cast("Callable[Concatenate[Device | str, Params], Return]", wrapper)
 
-    def identifier(self):
+    def identifier(self) -> Identifier:
         """function used to mark an attribute of a class as an identifier for the device
         decorator to find and correctly parse the device.
 
@@ -103,11 +104,11 @@ class Context:
 DEVICE_CONTEXT_COLLECTION = {}
 
 
-def check_only_class_instance(ctx: Context, x):
+def check_only_class_instance(ctx: Context, x: object) -> reduce:
     return reduce(lambda res, y: res or isinstance(x, y), ctx.allowed_classes, False)
 
 
-def register_device(ctx: Context, name: str, device):
+def register_device(ctx: Context, name: str, device: object) -> None:
     if not check_only_class_instance(ctx, device):
         raise ValueError(
             f"{device} must be a identifier(string) or "
@@ -122,10 +123,10 @@ def register_device(ctx: Context, name: str, device):
 
 def create_generic_context(
     generic_device_name: str,
-    device_classes,
-    parser_func=None,
-    on_exit=None,
-):
+    device_classes: list[str],
+    parser_func: Callable[..., object] | None = None,
+    on_exit: Callable[..., object] | None = None,
+) -> Context:
     if isinstance(device_classes, list):
         device_classes = tuple(device_classes)
     elif not isinstance(device_classes, tuple):
@@ -145,10 +146,10 @@ def create_generic_context(
 
 def create_context(
     generic_device_name: str,
-    device_classes,
-    parser_func=None,
-    on_exit=None,
-):
+    device_classes: list[str],
+    parser_func: Callable[..., object] | None = None,
+    on_exit: Callable[..., object] | None = None,
+) -> Context:
     return create_generic_context(
         generic_device_name, device_classes, parser_func, on_exit
     )
@@ -156,7 +157,7 @@ def create_context(
 
 def create_masked_context(
     ctx: Context, device_name: str, extra_classes: list | None = None
-):
+) -> Context:
     if extra_classes is not None:
         ctx.allowed_classes += extra_classes
     new_ctx = Context(
@@ -181,7 +182,7 @@ def get_context(device_name: str) -> Context | None:
     return DEVICE_CONTEXT_COLLECTION.get(device_name)
 
 
-def device_parser(ctx: Context):
+def device_parser(ctx: Context) -> Callable[..., object]:
     """DEPRECATED: See Context.device_parser
     This function is used to mark a function as a device parser. This will be used to
     parse the device from the pinconfig file.
@@ -192,8 +193,8 @@ def device_parser(ctx: Context):
         callable: decorated function that will be used to parse the device.
     """
 
-    def decorator(func):
-        def wrapped_func(value, _identifier):
+    def decorator(func: Callable[..., object]) -> Callable[..., object]:
+        def wrapped_func(value: float, _identifier: str) -> func:
             if isinstance(value, dict):
                 value["_identifier"] = _identifier
             return func(value)
@@ -206,7 +207,7 @@ def device_parser(ctx: Context):
     return decorator
 
 
-def device_exit(ctx: Context):
+def device_exit(ctx: Context) -> Callable[..., object]:
     """DEPRECATED: See Context.device_exit
     This function is used to mark a function as a device exit. This will run when the
     script is exiting when using the context manager.
@@ -218,7 +219,7 @@ def device_exit(ctx: Context):
         callable: decorator function that will be used to clean up the device.
     """
 
-    def decorator(func):
+    def decorator(func: Callable[..., object]) -> Callable[..., object]:
         ctx.on_exit = func
         return func
 
@@ -252,7 +253,7 @@ def device_action(
             func._func_path = f"{ctx.context_name}/{func.__name__}"
 
         @wraps(func)
-        def wrapper(*args, **kwargs):
+        def wrapper(*args: object, **kwargs: object) -> func:
             if len(args) < 1:
                 msg = "Missing argument"
                 raise ValueError(msg)
@@ -274,7 +275,7 @@ def device_action(
     return decorator
 
 
-def identifier(ctx: Context):
+def identifier(ctx: Context) -> Identifier:
     """DEPRECATED: function used to mark an attribute of a class as an identifier for
     the device decorator to find and correctly parse the device.
 
@@ -288,7 +289,7 @@ def identifier(ctx: Context):
     return Identifier(ctx)
 
 
-def _identifier_attrs(cls):
+def _identifier_attrs(cls: type) -> dict[str, Context]:
     """Map identifier attribute names to their device contexts.
 
     Markers come from ``Annotated[Type, Identifier(ctx)]`` field
@@ -309,13 +310,15 @@ def _identifier_attrs(cls):
     return attrs
 
 
-def device(cls):
+def device(cls: type[DeviceT]) -> type[DeviceT]:
     original_init = cls.__init__
     needs_identifier = "_identifier" in inspect.signature(original_init).parameters
     identifier_attrs = _identifier_attrs(cls)
 
-    def new_init(self, _identifier: str | None = None, **kwargs):
-        def convert_value(key, value):
+    def new_init(
+        self: object, _identifier: str | None = None, **kwargs: object
+    ) -> None:
+        def convert_value(key: str, value: float) -> str:
             if key not in identifier_attrs or check_only_class_instance(
                 (ctx := identifier_attrs[key]), value
             ):
@@ -357,13 +360,13 @@ def device(cls):
     return cls
 
 
-def open_json(file_name: str = "pinconfig.json"):
+def open_json(file_name: str = "pinconfig.json") -> dict[str, object]:
     with Path(file_name).open() as file:
         config = json.load(file, object_pairs_hook=OrderedDict)
     yield from config.items()
 
 
-def log_states():
+def log_states() -> None:
     logger.info("Device configuration complete")
     logger.info("Total of %s device parsers configured", len(DEVICE_CONTEXT_COLLECTION))
     logger.debug("Device parsers: \n%s", "\n".join(DEVICE_CONTEXT_COLLECTION.keys()))
@@ -387,9 +390,9 @@ def log_states():
 
 def configure_device(
     file_name: str = "pinconfig.json",
-    file_kv_generator=open_json,
+    file_kv_generator: Iterable[tuple[str, object]] = open_json,
     log_level: str = "Debug",
-):
+) -> None:
     """configure the devices from the pinconfig file. This will parse the devices and
     store them in the global store.
 
@@ -461,9 +464,9 @@ def configure_device(
 @contextmanager
 def configure_device_w_context(
     file_name: str = "pinconfig.json",
-    file_kv_generator=open_json,
+    file_kv_generator: Iterable[tuple[str, object]] = open_json,
     log_level: str = "Debug",
-):
+) -> object:
     configure_device(
         file_name=file_name, file_kv_generator=file_kv_generator, log_level=log_level
     )

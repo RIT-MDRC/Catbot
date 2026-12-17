@@ -30,6 +30,7 @@ from component.motor.odrive_enums import (
     MotorState,
     SensorlessError,
 )
+from component.motor.odrive_motor import ODriveMotorState
 from heartbeat_diagnostics import HeartbeatDiagnostics
 from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.executors import ExternalShutdownException
@@ -76,7 +77,7 @@ class BodyControlNode(Node):
     error_request_period_seconds: float
     limits_publish_period_seconds: float
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__("foundation_node")
         config_path = self.declare_parameter(
             "hardware_config_file",
@@ -186,7 +187,7 @@ class BodyControlNode(Node):
         )
         self.create_timer(self.state_check_period_seconds, self._update_error_state)
 
-    def _configure_hardware(self, config_path, description):
+    def _configure_hardware(self, config_path: str, description: str) -> None:
         if description:
             profile = resolve_profile(resolved=description)
             base = {}
@@ -208,7 +209,7 @@ class BodyControlNode(Node):
                 else str(Path(__file__).parent / "pinconfig.json")
             )
 
-    def _configure_operational_limits(self):
+    def _configure_operational_limits(self) -> None:
         defaults = FOUNDATION_DEFAULTS
         values = {}
         for name, default in defaults.items():
@@ -235,7 +236,7 @@ class BodyControlNode(Node):
             )
             motor_actions.set_encoder_log_period(name, self.encoder_log_period_seconds)
 
-    def _ready_motor_names(self, *, allow_idle=False) -> set[str]:
+    def _ready_motor_names(self, *, allow_idle: bool = False) -> set[str]:
         ready = set()
         for name in self.ordered_motor_names:
             motor = motor_actions.get_state_snapshot(name)
@@ -246,7 +247,14 @@ class BodyControlNode(Node):
                 ready.add(name)
         return ready
 
-    def _motor_ready(self, name, motor, now, *, allow_idle=False) -> bool:
+    def _motor_ready(
+        self,
+        name: str,
+        motor: ODriveMotorState,
+        now: float,
+        *,
+        allow_idle: bool = False,
+    ) -> bool:
         return (
             heartbeat_available(motor, now, self.heartbeat_timeout_seconds)
             and motor.current_state
@@ -262,7 +270,7 @@ class BodyControlNode(Node):
             )[0]
         )
 
-    def _tune(self, parameters):
+    def _tune(self, parameters: list[str]) -> SetParametersResult:
         reconciler = self.tuning_reconciler
         updates = {p.name: p.value for p in parameters if p.name in reconciler.tuning}
         if getattr(self, "_syncing_tuning_parameters", False):
@@ -281,7 +289,7 @@ class BodyControlNode(Node):
             return SetParametersResult(successful=False, reason=str(error))
 
     @staticmethod
-    def _execute_operator_commands(commands):
+    def _execute_operator_commands(commands: list[str]) -> str:
         """Execute operator writes; return first rejected parameter, if any."""
         for command in commands:
             if isinstance(command, SetTrajectorySpeed):
@@ -301,7 +309,7 @@ class BodyControlNode(Node):
                 return parameter
         return None
 
-    def _sync_tuning_parameters(self):
+    def _sync_tuning_parameters(self) -> None:
         """Sync ROS tuning parameters to retained limits under no-bounce guard."""
         reconciler = getattr(self, "tuning_reconciler", None)
         set_parameters = getattr(self, "set_parameters", None)
@@ -311,7 +319,7 @@ class BodyControlNode(Node):
         if changed:
             self._apply_parameter_sync(reconciler, set_parameters, changed)
 
-    def _retained_limits(self):
+    def _retained_limits(self) -> dict[str, tuple[float, float]]:
         return {
             axis: (
                 actuator_actions.get_trajectory_velocity_motor_turns(axis),
@@ -320,7 +328,12 @@ class BodyControlNode(Node):
             for axis in self.actuator_names
         }
 
-    def _apply_parameter_sync(self, reconciler, set_parameters, changed):
+    def _apply_parameter_sync(
+        self,
+        reconciler: TuningReconciler,
+        set_parameters: list[str],
+        changed: dict[str, float],
+    ) -> None:
         self._syncing_tuning_parameters = True
         try:
             results = set_parameters([
@@ -345,7 +358,7 @@ class BodyControlNode(Node):
         else:
             reconciler.record_synced_parameters(changed)
 
-    def _reboot_controllers(self, request, response):
+    def _reboot_controllers(self, request: object, response: object) -> object:
         names = set(request.actuator_names)
         axes = {
             name: motor_actions.get_state_snapshot(name)
@@ -391,7 +404,8 @@ class BodyControlNode(Node):
         )
         return response
 
-    def _validate_motor_batch(self, names, request):
+    def _validate_motor_batch(self, names: list[str], request: object) -> None:
+        # Validate the entire batch before issuing any non-idle operation.
         for name in names:
             motor = motor_actions.get_state_snapshot(name)
             if request.operation not in ("idle", "emergency", "clear_errors"):
@@ -418,7 +432,7 @@ class BodyControlNode(Node):
                     msg = f"No fresh encoder for {name}"
                     raise ValueError(msg)
 
-    def _fault_stop(self, names, response):
+    def _fault_stop(self, names: list[str], response: object) -> object:
         self.motion_inhibited = True
         keep = set() if self.emergency_disarm else self._ready_motor_names()
         failed = []
@@ -439,7 +453,7 @@ class BodyControlNode(Node):
         )
         return response
 
-    def _recover_command(self, names, response):
+    def _recover_command(self, names: list[str], response: object) -> object:
         allow_hold = not self.emergency_disarm
         ready = self._ready_motor_names() if allow_hold else set()
         if any(
@@ -471,7 +485,7 @@ class BodyControlNode(Node):
         )
         return response
 
-    def _dispatch_motor_command(self, names, request):
+    def _dispatch_motor_command(self, names: list[str], request: object) -> list:
         failed = []
         for name in names:
             if request.operation in ("idle", "emergency"):
@@ -499,7 +513,9 @@ class BodyControlNode(Node):
                 failed.append(name)
         return failed
 
-    def _motor_command_checked(self, names, request, response):
+    def _motor_command_checked(
+        self, names: list[str], request: object, response: object
+    ) -> object:
         validate_motor_command(
             names, self.actuator_names, request.operation, request.state
         )
@@ -532,7 +548,7 @@ class BodyControlNode(Node):
         response.message = "sent" if not failed else "Send failed: " + ", ".join(failed)
         return response
 
-    def _motor_command(self, request, response):
+    def _motor_command(self, request: object, response: object) -> object:
         names = list(request.actuator_names) or self.ordered_motor_names
         try:
             return BodyControlNode._motor_command_checked(
@@ -558,7 +574,7 @@ class BodyControlNode(Node):
                 BodyControlNode._sync_tuning_parameters(self)
         return response
 
-    def _restore_calibration_limits(self):
+    def _restore_calibration_limits(self) -> str | None:
         """Restore every capped axis, including after partial calibration or abort."""
         reconciler = self.tuning_reconciler
         results = self._execute_restore_commands(
@@ -567,7 +583,9 @@ class BodyControlNode(Node):
         return reconciler.report_calibration_restore_result(results)
 
     @staticmethod
-    def _execute_restore_commands(commands, *, catch_errors):
+    def _execute_restore_commands(
+        commands: list[str], *, catch_errors: list[str]
+    ) -> dict:
         results = {}
         for command in commands:
             if not isinstance(command, RestoreTrajectoryDefault):
@@ -624,7 +642,7 @@ class BodyControlNode(Node):
         self.invalid_kinematics = invalid_kinematics
         self.position_state_publisher.publish(message)
 
-    def _push_trajectory_defaults_once(self, snapshots, now):
+    def _push_trajectory_defaults_once(self, snapshots: list[str], now: float) -> None:
         """Push profile limits once all axes are ready; reconciler owns retry."""
         reconciler = self.tuning_reconciler
         decision = reconciler.startup_push_decision(
@@ -643,7 +661,7 @@ class BodyControlNode(Node):
             "Profile trap-traj speed/acceleration limits pushed to every drive"
         )
 
-    def _startup_readiness(self, snapshots, now):
+    def _startup_readiness(self, snapshots: list[str], now: float) -> dict[str, bool]:
         return {
             name: (
                 motor.current_state in (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
@@ -724,7 +742,9 @@ class BodyControlNode(Node):
     def _move_position_callback(self, message: ActuatorPositionCommand) -> None:
         self._position_callback(message, auto_arm=True)
 
-    def _checked_position_targets(self, message, auto_arm):
+    def _checked_position_targets(
+        self, message: str, auto_arm: bool
+    ) -> prepare_position_targets:
         if self.motion_inhibited:
             msg = "Motion inhibited by emergency; recover first"
             raise ValueError(msg)
@@ -746,7 +766,7 @@ class BodyControlNode(Node):
         return targets
 
     def _position_callback(
-        self, message: ActuatorPositionCommand, *, auto_arm=False
+        self, message: ActuatorPositionCommand, *, auto_arm: bool = False
     ) -> None:
         try:
             targets = BodyControlNode._checked_position_targets(self, message, auto_arm)
@@ -778,7 +798,7 @@ class BodyControlNode(Node):
                 "Profile limit restore failed: " + ", ".join(failed)
             )
 
-        def close_can_bus(bus_name):
+        def close_can_bus(bus_name: str) -> None:
             try:
                 can_actions.close(bus_name)
             except (OSError, ValueError) as error:
@@ -793,7 +813,7 @@ class BodyControlNode(Node):
             diagnostics.close()
 
 
-def main(args=None):
+def main(args: object = None) -> None:
     """Run the Catbot body-control node."""
     # Keep ROS usable until hardware cleanup finishes, including on launch SIGTERM.
     rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)

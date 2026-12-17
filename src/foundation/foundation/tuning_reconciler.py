@@ -47,8 +47,12 @@ class TuningReconciler:
     """Retained trajectory tuning/limits state and reconciliation logic."""
 
     def __init__(
-        self, actuator_names, joint_groups, initial_limits, ordered_names=None
-    ):
+        self,
+        actuator_names: list[str],
+        joint_groups: list[str],
+        initial_limits: list[str],
+        ordered_names: list[str] | None = None,
+    ) -> None:
         """Seed tuning from retained (speed, accel) pairs; groups use -1 if mixed."""
         self.actuator_names = tuple(actuator_names)
         self.ordered_names = tuple(ordered_names or actuator_names)
@@ -60,7 +64,7 @@ class TuningReconciler:
         self.trajectory_defaults_attempt_at = float("-inf")
         self.trajectory_defaults_error = ""
 
-    def _seed_axis_tuning(self, initial_limits):
+    def _seed_axis_tuning(self, initial_limits: list[str]) -> dict:
         tuning = {}
         for name in self.actuator_names:
             speed, accel = initial_limits[name]
@@ -68,7 +72,9 @@ class TuningReconciler:
             tuning[f"{name}.{ACCEL_FIELD}"] = float(accel)
         return tuning
 
-    def _group_aggregates(self, axis_values, *, include_empty=False):
+    def _group_aggregates(
+        self, axis_values: list[str], *, include_empty: bool = False
+    ) -> dict:
         aggregates = {}
         for group, axes in self.joint_groups.items():
             for field_name in TRAJECTORY_FIELDS:
@@ -85,14 +91,14 @@ class TuningReconciler:
                     )
         return aggregates
 
-    def adopt_declared_parameters(self, values):
+    def adopt_declared_parameters(self, values: list[str]) -> None:
         """Adopt validated launch values; -1 group sentinel is exempt."""
         validate_tuning({
             name: value for name, value in values.items() if value != -1.0
         })
         self.tuning = dict(values)
 
-    def operator_update(self, updates):
+    def operator_update(self, updates: dict[str, float]) -> TuningDecision:
         """Validate whole batch first; commit only after every write succeeds."""
         validate_tuning(updates)
         expanded = self._expand_group_updates(updates)
@@ -101,7 +107,14 @@ class TuningReconciler:
             proposed_tuning={**self.tuning, **updates, **expanded},
         )
 
-    def _expand_group_field(self, expanded, updates, group, field_name, value):
+    def _expand_group_field(
+        self,
+        expanded: dict[str, float],
+        updates: dict[str, float],
+        group: str,
+        field_name: str,
+        value: float,
+    ) -> None:
         for axis in self.joint_groups[group]:
             if axis not in self.actuator_names:
                 continue
@@ -111,7 +124,7 @@ class TuningReconciler:
                 raise ValueError(msg)
             expanded[axis_key] = value
 
-    def _expand_group_updates(self, updates):
+    def _expand_group_updates(self, updates: dict[str, float]) -> dict:
         expanded = {}
         for key, value in updates.items():
             group, _, field_name = key.rpartition(".")
@@ -122,7 +135,7 @@ class TuningReconciler:
         return expanded
 
     @staticmethod
-    def _trajectory_commands(expanded):
+    def _trajectory_commands(expanded: dict[str, float]) -> tuple:
         commands = []
         for key, value in expanded.items():
             axis, _, field_name = key.rpartition(".")
@@ -132,18 +145,20 @@ class TuningReconciler:
                 commands.append(SetTrajectoryAcceleration(axis, value))
         return tuple(commands)
 
-    def report_operator_result(self, decision, failed_parameter=None):
+    def report_operator_result(
+        self, decision: TuningDecision, failed_parameter: str | None = None
+    ) -> str | None:
         """Commit proposed values on success; on failure keep tuning, return reason."""
         if failed_parameter is not None:
             return f"CAN rejected {failed_parameter}; earlier writes may have applied"
         self.tuning = dict(decision.proposed_tuning)
         return None
 
-    def record_synced_parameters(self, updates):
+    def record_synced_parameters(self, updates: dict[str, float]) -> None:
         """Record sync values without writes, so sync never bounces as tuning."""
         self.tuning.update(updates)
 
-    def sync_decision(self, retained_limits):
+    def sync_decision(self, retained_limits: list[str]) -> TuningDecision:
         """Return drifted panel values; caps leave retained limits unchanged."""
         authoritative = self._authoritative_parameters(retained_limits)
         changed = {
@@ -153,7 +168,7 @@ class TuningReconciler:
         }
         return TuningDecision(parameter_sync=changed)
 
-    def _authoritative_parameters(self, retained_limits):
+    def _authoritative_parameters(self, retained_limits: list[str]) -> dict:
         authoritative = {}
         for axis in self.actuator_names:
             speed, accel = retained_limits[axis]
@@ -162,7 +177,7 @@ class TuningReconciler:
         authoritative.update(self._group_aggregates(authoritative))
         return authoritative
 
-    def startup_push_decision(self, snapshots, now):
+    def startup_push_decision(self, snapshots: list[str], now: float) -> TuningDecision:
         """Plan once-only startup push when ready; 1 Hz, never while capped."""
         if not self._startup_push_due(snapshots, now):
             return TuningDecision()
@@ -174,7 +189,7 @@ class TuningReconciler:
             )
         )
 
-    def _startup_push_due(self, snapshots, now):
+    def _startup_push_due(self, snapshots: list[str], now: float) -> bool:
         if self.calibration_capped or self.trajectory_defaults_pushed:
             return False
         if now - self.trajectory_defaults_attempt_at < 1.0:
@@ -183,7 +198,7 @@ class TuningReconciler:
             snapshots[name] for name in self.ordered_names
         )
 
-    def report_startup_push_result(self, results):
+    def report_startup_push_result(self, results: list[str]) -> TuningDecision:
         """Record push outcomes; failures retry and log once per distinct error."""
         failed = [name for name in self.ordered_names if not results[name]]
         if failed:
@@ -195,15 +210,15 @@ class TuningReconciler:
         self.trajectory_defaults_error = ""
         return TuningDecision()
 
-    def mark_calibration_capped(self, axis):
+    def mark_calibration_capped(self, axis: str) -> None:
         """Mark capped before writing, so partial caps still restore."""
         self.calibration_capped.add(axis)
 
-    def discard_calibration_capped(self, axis):
+    def discard_calibration_capped(self, axis: str) -> None:
         """Clear an axis cap record after an explicit profile reset."""
         self.calibration_capped.discard(axis)
 
-    def calibration_restore_decision(self):
+    def calibration_restore_decision(self) -> TuningDecision:
         """Plan restoring every capped axis, including after an abort."""
         return TuningDecision(
             commands=tuple(
@@ -212,7 +227,7 @@ class TuningReconciler:
             )
         )
 
-    def report_calibration_restore_result(self, results):
+    def report_calibration_restore_result(self, results: list[str]) -> list:
         """Clear restored axes; failed axes stay capped for retry."""
         failed = []
         for name in sorted(self.calibration_capped):

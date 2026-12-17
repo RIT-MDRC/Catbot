@@ -8,6 +8,7 @@ live in catbot_supervisor_pi.scripts, which imports this module.
 """
 
 from abc import ABC, abstractmethod
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from typing import ClassVar, Protocol
 
@@ -38,7 +39,7 @@ class StepContext(Protocol):
 
     def health_reason(self, now: float) -> str: ...
 
-    def link_health_snapshot(self, now: float): ...
+    def link_health_snapshot(self, now: float) -> None: ...
 
     def body_fresh(self, now: float) -> bool: ...
 
@@ -52,15 +53,24 @@ class StepContext(Protocol):
 
     def job_service_ready(self) -> bool: ...
 
-    def motor_command(self, names, operation, state, value, accel_value): ...
+    def motor_command(
+        self,
+        names: list[str],
+        operation: str,
+        state: int,
+        value: float,
+        accel_value: float,
+    ) -> None: ...
 
-    def supervisor_job(self, name, start, operation): ...
+    def supervisor_job(self, name: str, start: bool, operation: str) -> None: ...
 
-    def publish_position(self, names, positions, armed, now): ...
+    def publish_position(
+        self, names: list[str], positions: list[str], armed: bool, now: float
+    ) -> None: ...
 
-    def begin_state_cycle(self, names, state) -> None: ...
+    def begin_state_cycle(self, names: list[str], state: int) -> None: ...
 
-    def current_state_cycle(self): ...
+    def current_state_cycle(self) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -85,7 +95,7 @@ class StepInterface(ABC):
     complete_at_deadline: ClassVar[bool] = False
     default_timeout_policy: ClassVar[str] = "script_step_timeout_seconds"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.timeout_policy is None:
             object.__setattr__(self, "timeout_policy", self.timeout_policy_name())
 
@@ -101,7 +111,7 @@ class StepInterface(ABC):
         return f"{self.kind} {getattr(self, 'operation', '')}"
 
     @abstractmethod
-    def dispatch(self, context: StepContext, now: float):
+    def dispatch(self, context: StepContext, now: float) -> Future | None:
         """Start the step effect; return a future, or None to retry."""
 
     @abstractmethod
@@ -126,7 +136,7 @@ class WaitStepInterface(StepInterface):
 
     is_wait: ClassVar[bool] = True
 
-    def dispatch(self, context: StepContext, now: float):
+    def dispatch(self, context: StepContext, now: float) -> None:
         return None
 
 
@@ -142,7 +152,7 @@ class MotorStep(ActionStepInterface):
 
     kind: ClassVar[str] = "motor"
 
-    def dispatch(self, context: StepContext, now: float):
+    def dispatch(self, context: StepContext, now: float) -> None:
         if self.operation not in ("idle", "emergency", "clear_errors"):
             if context.script_link_required and not context.gate_check(False, now):
                 raise RuntimeError(context.gate_reason)
@@ -191,7 +201,7 @@ class PositionStep(ActionStepInterface):
     def kind(self) -> str:
         return "position_armed" if self.armed else "position"
 
-    def dispatch(self, context: StepContext, now: float):
+    def dispatch(self, context: StepContext, now: float) -> Future | None:
         if context.script_link_required and not context.gate_check(False, now):
             raise RuntimeError(context.gate_reason)
         reason = context.health_reason(now)
@@ -238,7 +248,7 @@ class JobStep(ActionStepInterface):
             "stop": "policy_stop_timeout_seconds",
         }.get(self.operation, "script_step_timeout_seconds")
 
-    def dispatch(self, context: StepContext, now: float):
+    def dispatch(self, context: StepContext, now: float) -> None:
         if not context.job_service_ready():
             return None
         return context.supervisor_job(
@@ -262,7 +272,7 @@ class WaitBodyStepInterface(WaitStepInterface):
         return self.body_satisfied(context, values)
 
     @abstractmethod
-    def body_satisfied(self, context: StepContext, values) -> bool:
+    def body_satisfied(self, context: StepContext, values: list[str]) -> bool:
         """Return whether fresh body axes satisfy this wait step."""
 
 
@@ -275,7 +285,7 @@ class WaitStateStep(WaitBodyStepInterface):
     kind: ClassVar[str] = "wait_state"
     default_timeout_policy: ClassVar[str] = "state_transition_timeout_seconds"
 
-    def body_satisfied(self, context: StepContext, values) -> bool:
+    def body_satisfied(self, context: StepContext, values: list[str]) -> bool:
         return all(
             axis.heartbeat_available and axis.axis_state == self.state
             for axis in values
@@ -289,7 +299,7 @@ class WaitClearStep(WaitBodyStepInterface):
     kind: ClassVar[str] = "wait_clear"
     default_timeout_policy: ClassVar[str] = "clear_errors_timeout_seconds"
 
-    def body_satisfied(self, context: StepContext, values) -> bool:
+    def body_satisfied(self, context: StepContext, values: list[str]) -> bool:
         return all(
             axis.heartbeat_available and not axis.axis_error_flags for axis in values
         )
@@ -310,7 +320,7 @@ class WaitReadyStep(WaitBodyStepInterface):
     kind: ClassVar[str] = "wait_ready"
     default_timeout_policy: ClassVar[str] = "arm_timeout_seconds"
 
-    def body_satisfied(self, context: StepContext, values) -> bool:
+    def body_satisfied(self, context: StepContext, values: list[str]) -> bool:
         return all(
             axis.ready
             and axis.axis_state == MotorState.CLOSED_LOOP_CONTROL
@@ -326,7 +336,7 @@ class WaitFaultStopStep(WaitBodyStepInterface):
 
     kind: ClassVar[str] = "wait_fault_stop"
 
-    def body_satisfied(self, context: StepContext, values) -> bool:
+    def body_satisfied(self, context: StepContext, values: list[str]) -> bool:
         return all(
             axis.heartbeat_available
             and (
@@ -352,7 +362,7 @@ class WaitCycleStep(WaitBodyStepInterface):
             else "homing_timeout_seconds"
         )
 
-    def body_satisfied(self, context: StepContext, values) -> bool:
+    def body_satisfied(self, context: StepContext, values: list[str]) -> bool:
         cycle = context.current_state_cycle()
         return (
             cycle is not None
