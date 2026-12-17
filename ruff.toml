@@ -1,8 +1,8 @@
 # Strict lint config, identical rule set across the Catbot trio
 # (Catbot, catbot-orin, catbot-common); per-file-ignores differ per repo.
-# Plan of record: lint-plan-2026-12-17. Per-line suppressions are fine;
-# broader exceptions go in named per-file-ignores entries below, visible
-# in review.
+# Plan of record: lint-plan-2026-12-17. Inline suppressions are banned
+# outright (scripts/check_suppression_ban.py); the only escape hatch is a
+# named per-file-ignores entry below, visible in review.
 target-version = "py310"
 line-length = 88
 # Symlinked catbot-common packages are linted in catbot-common itself.
@@ -20,8 +20,7 @@ extend-exclude = [
 # their codes here cumulatively.
 select = ["I", "UP", "RUF"]
 # TRY003/TRY004: exception-message cosmetics and deliberate ValueError
-# contracts. RUF100 (unused noqa) stays off; per-line suppressions are
-# fine as-is.
+# contracts. RUF100 is redundant once noqa is banned outright.
 ignore = ["TRY003", "TRY004", "RUF100"]
 
 [lint.per-file-ignores]
@@ -32,7 +31,7 @@ ignore = ["TRY003", "TRY004", "RUF100"]
 "**/test/**" = ["S101", "T20", "ANN", "D", "PLR", "SLF"]
 # ROS launch files need path setup and lazy hardware imports.
 "**/launch/*.py" = ["PLC0415", "E402"]
-# Named legacy exceptions converted from inline suppressions.
+# Named legacy exceptions converted from pre-ban inline suppressions.
 # BLE001: deliberate broad-except sentinels that must not raise
 # (hardware failure sentinel / enable must resolve / sync must not
 # break I/O).
