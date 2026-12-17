@@ -91,11 +91,15 @@ def body_io(monkeypatch):
         motion_inhibited=False,
         emergency_disarm=False,
         invalid_kinematics=set(),
-        calibration_capped=set(),
         heartbeat_timeout_seconds=0.4,
         encoder_timeout_seconds=0.2,
         error_request_period_seconds=1.0,
-        gain_scale_step=0.05,
+        tuning_reconciler=module.TuningReconciler(
+            ("a", "b"),
+            module.JOINT_GROUPS,
+            {"a": (1.0, 1.0), "b": (1.0, 1.0)},
+            ordered_names=["a", "b"],
+        ),
     )
     restore_limits = module.BodyControlNode._restore_calibration_limits
     node._restore_calibration_limits = lambda: restore_limits(node)
@@ -104,6 +108,15 @@ def body_io(monkeypatch):
     )
     node._motor_ready = lambda *args, **kwargs: module.BodyControlNode._motor_ready(
         node, *args, **kwargs
+    )
+    node._execute_operator_commands = module.BodyControlNode._execute_operator_commands
+    node._retained_limits = lambda: module.BodyControlNode._retained_limits(node)
+    node._apply_parameter_sync = lambda *args: (
+        module.BodyControlNode._apply_parameter_sync(node, *args)
+    )
+    node._execute_restore_commands = module.BodyControlNode._execute_restore_commands
+    node._startup_readiness = lambda *args: module.BodyControlNode._startup_readiness(
+        node, *args
     )
     logger = SimpleNamespace(error=Mock(), info=Mock(), warning=Mock())
     node.get_logger = lambda: logger
@@ -115,6 +128,18 @@ def body_io(monkeypatch):
         module.actuator_actions, "set_target_position", Mock(return_value=True)
     )
     return module, node, snapshots
+
+
+def set_axes(module, node, names, speed=2.0, accel=3.0):
+    """Point the node double and its TuningReconciler at a new axis roster."""
+    node.actuator_names = tuple(names)
+    node.ordered_motor_names = list(names)
+    node.tuning_reconciler = module.TuningReconciler(
+        node.actuator_names,
+        module.JOINT_GROUPS,
+        {name: (speed, accel) for name in node.actuator_names},
+        ordered_names=node.ordered_motor_names,
+    )
 
 
 def test_limits_topic_reports_each_active_profile(body_io, monkeypatch):
@@ -624,35 +649,58 @@ def test_main_disarms_and_closes_can_before_context_shutdown(
     )
 
 
-def test_tuning_validates_whole_batch_before_can_and_ramps_gains(body_io, monkeypatch):
+def test_tuning_validates_whole_batch_before_can(body_io, monkeypatch):
     module, node = body_io[:2]
     node.get_logger = lambda: Mock()
-    node.tuning = {
-        "policy_gain_scale": 0.1,
-        "a.speed_motor_turns_s": 1.0,
-        "a.accel_motor_turns_s2": 1.0,
-        "a.position_gain": 20.0,
-        "a.velocity_gain": 0.2,
-        "a.integrator_gain": 0.3,
-    }
-    node.actuator_names = ("a",)
+    set_axes(module, node, ("a",), speed=1.0, accel=1.0)
     speed = Mock(return_value=True)
-    gains = Mock(return_value=True)
     monkeypatch.setattr(module.actuator_actions, "set_trajectory_speed", speed)
-    monkeypatch.setattr(module.actuator_actions, "set_controller_gains", gains)
     bad = [
         SimpleNamespace(name="a.speed_motor_turns_s", value=2.0),
-        SimpleNamespace(name="policy_gain_scale", value=4.0),
+        SimpleNamespace(name="a.accel_motor_turns_s2", value=-1.0),
     ]
     assert not module.BodyControlNode._tune(node, bad).successful
     speed.assert_not_called()
     assert module.BodyControlNode._tune(
-        node, [SimpleNamespace(name="policy_gain_scale", value=0.5)]
+        node, [SimpleNamespace(name="a.speed_motor_turns_s", value=2.0)]
     ).successful
-    node.applied_gain_scale = 0.1
-    module.BodyControlNode._apply_gains(node)
-    assert node.applied_gain_scale == pytest.approx(0.15)
-    assert gains.call_args.args[1:] == pytest.approx((3.0, 0.03, 0.045))
+    speed.assert_called_once_with("a", 2.0, "motor_turns_per_second")
+    assert node.tuning_reconciler.tuning["a.speed_motor_turns_s"] == 2.0
+
+
+def test_operator_tuning_rejects_unexpected_restore_command(body_io, monkeypatch):
+    module, node = body_io[:2]
+    node.get_logger = lambda: Mock()
+    set_axes(module, node, ("a",), speed=1.0, accel=1.0)
+    speed = Mock(return_value=True)
+    acceleration = Mock(return_value=True)
+    monkeypatch.setattr(module.actuator_actions, "set_trajectory_speed", speed)
+    monkeypatch.setattr(
+        module.actuator_actions, "set_trajectory_acceleration", acceleration
+    )
+    monkeypatch.setattr(
+        node.tuning_reconciler,
+        "operator_update",
+        lambda updates: SimpleNamespace(
+            commands=(module.RestoreTrajectoryDefault("a"),),
+            proposed_tuning={
+                **node.tuning_reconciler.tuning,
+                "a.speed_motor_turns_s": 2.0,
+            },
+        ),
+    )
+
+    result = module.BodyControlNode._tune(
+        node, [SimpleNamespace(name="a.speed_motor_turns_s", value=2.0)]
+    )
+
+    assert not result.successful
+    assert result.reason == (
+        "Unexpected tuning command: RestoreTrajectoryDefault(axis='a')"
+    )
+    assert node.tuning_reconciler.tuning["a.speed_motor_turns_s"] == 1.0
+    speed.assert_not_called()
+    acceleration.assert_not_called()
 
 
 def test_joint_group_tuning_validates_and_updates_only_selected_axes(
@@ -660,37 +708,20 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
 ):
     module, node = body_io[:2]
     node.get_logger = lambda: Mock()
-    node.actuator_names = tuple(
-        axis for axes in module.JOINT_GROUPS.values() for axis in axes
+    set_axes(
+        module,
+        node,
+        tuple(axis for axes in module.JOINT_GROUPS.values() for axis in axes),
     )
-    node.tuning = {"policy_gain_scale": 1.0}
-    for group, axes in module.JOINT_GROUPS.items():
-        node.tuning[f"{group}.speed_motor_turns_s"] = 2.0
-        node.tuning[f"{group}.accel_motor_turns_s2"] = 3.0
-        node.tuning[f"{group}.gain_scale"] = 1.0
-        for gain in ("position", "velocity", "integrator"):
-            node.tuning[f"{group}.{gain}_gain"] = -1.0
-        for axis in axes:
-            node.tuning[f"{axis}.speed_motor_turns_s"] = 2.0
-            node.tuning[f"{axis}.accel_motor_turns_s2"] = 3.0
-            for gain, value in (
-                ("position", 20.0),
-                ("velocity", 0.2),
-                ("integrator", 0.3),
-            ):
-                node.tuning[f"{axis}.{gain}_gain"] = value
     speed = Mock(return_value=True)
     acceleration = Mock(return_value=True)
-    gains = Mock(return_value=True)
     monkeypatch.setattr(module.actuator_actions, "set_trajectory_speed", speed)
     monkeypatch.setattr(
         module.actuator_actions, "set_trajectory_acceleration", acceleration
     )
-    monkeypatch.setattr(module.actuator_actions, "set_controller_gains", gains)
     params = [
         SimpleNamespace(name="flexion.speed_motor_turns_s", value=4.0),
         SimpleNamespace(name="knee.accel_motor_turns_s2", value=5.0),
-        SimpleNamespace(name="abduction.gain_scale", value=0.5),
     ]
     assert module.BodyControlNode._tune(node, params).successful
     assert {call.args[0] for call in speed.call_args_list} == set(
@@ -699,12 +730,8 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
     assert {call.args[0] for call in acceleration.call_args_list} == set(
         module.JOINT_GROUPS["knee"]
     )
-    node.applied_gain_scale = 1.0
-    node.applied_group_scales = {group: 1.0 for group in module.JOINT_GROUPS}
-    module.BodyControlNode._apply_gains(node)
-    assert node.applied_group_scales["abduction"] == pytest.approx(0.95)
-    assert node.applied_group_scales["knee"] == 1.0
-    assert gains.call_count == 12
+    assert node.tuning_reconciler.tuning["flexion.speed_motor_turns_s"] == 4.0
+    assert node.tuning_reconciler.tuning["knee.accel_motor_turns_s2"] == 5.0
     speed.reset_mock()
     assert not module.BodyControlNode._tune(
         node,
@@ -714,17 +741,12 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
         ],
     ).successful
     speed.assert_not_called()
-    node.tuning["fla.position_gain"] = -1.0
-    assert not module.BodyControlNode._tune(
-        node, [SimpleNamespace(name="abduction.gain_scale", value=0.4)]
-    ).successful
 
 
 def test_group_speed_failure_reports_partial_can_writes(body_io, monkeypatch):
     module, node = body_io[:2]
     node.get_logger = lambda: Mock()
-    node.actuator_names = module.JOINT_GROUPS["knee"]
-    node.tuning = {"knee.speed_motor_turns_s": 2.0}
+    set_axes(module, node, module.JOINT_GROUPS["knee"])
     send = Mock(side_effect=[True, False])
     monkeypatch.setattr(module.actuator_actions, "set_trajectory_speed", send)
     result = module.BodyControlNode._tune(
@@ -732,28 +754,8 @@ def test_group_speed_failure_reports_partial_can_writes(body_io, monkeypatch):
     )
     assert not result.successful
     assert "earlier writes may have applied" in result.reason
-    assert node.tuning["knee.speed_motor_turns_s"] == 2.0
+    assert node.tuning_reconciler.tuning["knee.speed_motor_turns_s"] == 2.0
     assert send.call_count == 2
-
-
-def test_group_gain_baselines_enable_group_scale_in_one_batch(body_io):
-    module, node = body_io[:2]
-    node.get_logger = lambda: Mock()
-    node.actuator_names = module.JOINT_GROUPS["flexion"]
-    node.tuning = {"flexion.gain_scale": 1.0}
-    for gain in ("position", "velocity", "integrator"):
-        node.tuning[f"flexion.{gain}_gain"] = -1.0
-        for axis in node.actuator_names:
-            node.tuning[f"{axis}.{gain}_gain"] = -1.0
-    params = [
-        SimpleNamespace(name=f"flexion.{gain}_gain", value=value)
-        for gain, value in (("position", 20.0), ("velocity", 0.2), ("integrator", 0.3))
-    ]
-    params.append(SimpleNamespace(name="flexion.gain_scale", value=0.5))
-    assert module.BodyControlNode._tune(node, params).successful
-    assert all(
-        node.tuning[f"{axis}.position_gain"] == 20.0 for axis in node.actuator_names
-    )
 
 
 def test_reboot_checks_disarm_and_attempts_each_selected_board(body_io, monkeypatch):
@@ -912,7 +914,7 @@ def test_trajectory_defaults_pushed_once_when_all_axes_fresh_and_idle(body_io):
         call("a"),
         call("b"),
     ]
-    assert node.trajectory_defaults_pushed
+    assert node.tuning_reconciler.trajectory_defaults_pushed
     push(node, snapshots, 11.1)
     assert module.actuator_actions.configure_trajectory_default.call_count == 2
 
@@ -922,8 +924,8 @@ def test_trajectory_defaults_failure_logs_and_retries(body_io):
     module.actuator_actions.configure_trajectory_default.side_effect = [True, False]
     push = module.BodyControlNode._push_trajectory_defaults_once
     push(node, snapshots, 10.1)
-    assert not node.trajectory_defaults_pushed
-    assert "b" in node.trajectory_defaults_error
+    assert not node.tuning_reconciler.trajectory_defaults_pushed
+    assert "b" in node.tuning_reconciler.trajectory_defaults_error
     node.get_logger().error.assert_called_once()
     # Throttled retry, then success clears the error.
     push(node, snapshots, 10.5)
@@ -933,8 +935,8 @@ def test_trajectory_defaults_failure_logs_and_retries(body_io):
     for motor in snapshots.values():
         motor.last_heartbeat_time = motor.last_encoder_estimate_time = 11.1
     push(node, snapshots, 11.2)
-    assert node.trajectory_defaults_pushed
-    assert node.trajectory_defaults_error == ""
+    assert node.tuning_reconciler.trajectory_defaults_pushed
+    assert node.tuning_reconciler.trajectory_defaults_error == ""
 
 
 @pytest.mark.parametrize("operation", ["idle", "emergency", "fault_stop", "recover"])
@@ -942,28 +944,28 @@ def test_stop_restores_all_capped_axes_even_if_recovery_is_rejected(
     body_io, monkeypatch, operation
 ):
     module, node, _ = body_io
-    node.calibration_capped.update(node.actuator_names)
+    node.tuning_reconciler.calibration_capped.update(node.actuator_names)
     restore = Mock(return_value=True)
     monkeypatch.setattr(
         module.actuator_actions, "configure_trajectory_default", restore
     )
     command(body_io, operation)
     assert restore.call_args_list == [call("a"), call("b")]
-    assert not node.calibration_capped
+    assert not node.tuning_reconciler.calibration_capped
 
 
 def test_restore_failure_is_reported_and_retried(body_io, monkeypatch):
     module, node, _ = body_io
-    node.calibration_capped.update(node.actuator_names)
+    node.tuning_reconciler.calibration_capped.update(node.actuator_names)
     restore = Mock(side_effect=[False, True, True])
     monkeypatch.setattr(
         module.actuator_actions, "configure_trajectory_default", restore
     )
     result = command(body_io, "emergency")
     assert not result.success and "Profile limit restore failed: a" == result.message
-    assert node.calibration_capped == {"a"}
+    assert node.tuning_reconciler.calibration_capped == {"a"}
     assert command(body_io, "emergency").success
-    assert not node.calibration_capped
+    assert not node.tuning_reconciler.calibration_capped
 
 
 def test_failed_cap_send_still_restores_partially_configured_axes(body_io, monkeypatch):
@@ -983,14 +985,14 @@ def test_failed_cap_send_still_restores_partially_configured_axes(body_io, monke
     )
     result = module.BodyControlNode._motor_command(node, request, SimpleNamespace())
     assert not result.success
-    assert node.calibration_capped == {"a", "b"}
+    assert node.tuning_reconciler.calibration_capped == {"a", "b"}
     assert command(body_io, "emergency").success
     assert restore.call_args_list == [call("a"), call("b")]
 
 
 def test_shutdown_restores_caps_before_closing_can(body_io, monkeypatch):
     module, node, _ = body_io
-    node.calibration_capped.update(node.actuator_names)
+    node.tuning_reconciler.calibration_capped.update(node.actuator_names)
     events = []
     monkeypatch.setattr(
         module.motor_actions,
@@ -1018,7 +1020,7 @@ def test_shutdown_restores_caps_before_closing_can(body_io, monkeypatch):
 
 def test_foundation_startup_does_not_overwrite_caps_between_calibration_states(body_io):
     module, node, snapshots = body_io
-    node.calibration_capped.add("a")
+    node.tuning_reconciler.calibration_capped.add("a")
     module.BodyControlNode._push_trajectory_defaults_once(node, snapshots, 10.1)
     module.actuator_actions.configure_trajectory_default.assert_not_called()
 
@@ -1028,17 +1030,10 @@ def test_trajectory_default_reset_syncs_tuning_parameters(body_io, monkeypatch):
     trajectory_default) must reach the tuning panel: parameters are synced
     to the retained profile values instead of showing pre-reset tuning."""
     module, node, snapshots = body_io
-    node.actuator_names = module.JOINT_GROUPS["knee"]
-    node.ordered_motor_names = list(node.actuator_names)
+    # Operator had tuned knee to 7/9; profile retained values are 1/40.
+    set_axes(module, node, module.JOINT_GROUPS["knee"], speed=7.0, accel=9.0)
     for axis in node.actuator_names:
         snapshots[axis] = SimpleNamespace(**vars(snapshots["a"]))
-    # Operator had tuned knee to 7/9; profile retained values are 1/40.
-    node.tuning = {}
-    for axis in node.actuator_names:
-        node.tuning[f"{axis}.speed_motor_turns_s"] = 7.0
-        node.tuning[f"{axis}.accel_motor_turns_s2"] = 9.0
-    node.tuning["knee.speed_motor_turns_s"] = 7.0
-    node.tuning["knee.accel_motor_turns_s2"] = 9.0
     monkeypatch.setattr(
         module.actuator_actions,
         "get_trajectory_velocity_motor_turns",
@@ -1067,8 +1062,8 @@ def test_trajectory_default_reset_syncs_tuning_parameters(body_io, monkeypatch):
         ("knee.speed_motor_turns_s", 1.0),
         ("knee.accel_motor_turns_s2", 40.0),
     }
-    assert node.tuning["knee.speed_motor_turns_s"] == 1.0
-    assert node.tuning["knee.accel_motor_turns_s2"] == 40.0
+    assert node.tuning_reconciler.tuning["knee.speed_motor_turns_s"] == 1.0
+    assert node.tuning_reconciler.tuning["knee.accel_motor_turns_s2"] == 40.0
     # Sync records only; it must not bounce back as CAN tuning writes.
     speed_write.assert_not_called()
 
@@ -1077,14 +1072,7 @@ def test_tuning_sync_recomputes_mixed_group_and_skips_when_current(
     body_io, monkeypatch
 ):
     module, node, _ = body_io
-    node.actuator_names = module.JOINT_GROUPS["flexion"]
-    node.tuning = {
-        "flexion.speed_motor_turns_s": 2.0,
-        "flexion.accel_motor_turns_s2": 3.0,
-    }
-    for axis in node.actuator_names:
-        node.tuning[f"{axis}.speed_motor_turns_s"] = 2.0
-        node.tuning[f"{axis}.accel_motor_turns_s2"] = 3.0
+    set_axes(module, node, module.JOINT_GROUPS["flexion"])
     speeds = dict(zip(node.actuator_names, (2.0, 2.0, 5.0, 2.0)))
     monkeypatch.setattr(
         module.actuator_actions,
@@ -1107,7 +1095,7 @@ def test_tuning_sync_recomputes_mixed_group_and_skips_when_current(
         (f"{node.actuator_names[2]}.speed_motor_turns_s", 5.0),
         ("flexion.speed_motor_turns_s", -1.0),
     }
-    assert node.tuning["flexion.speed_motor_turns_s"] == -1.0
+    assert node.tuning_reconciler.tuning["flexion.speed_motor_turns_s"] == -1.0
     sent.clear()
     module.BodyControlNode._sync_tuning_parameters(node)
     assert sent == []
