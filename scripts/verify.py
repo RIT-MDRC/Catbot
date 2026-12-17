@@ -33,7 +33,7 @@ class ManifestError(ValueError):
     """verification-manifest.json is malformed."""
 
 
-def _validate_coverage(step, name):
+def _validate_coverage(step: dict[str, object], name: str) -> None:
     coverage = step.get("coverage")
     if coverage is not None:
         if not isinstance(coverage, dict) or not coverage.get("report"):
@@ -49,7 +49,7 @@ def _validate_coverage(step, name):
             raise ManifestError(msg)
 
 
-def _validate_step(step, seen):
+def _validate_step(step: dict[str, object], seen: set[str]) -> None:
     if not isinstance(step, dict):
         msg = "each step must be an object"
         raise ManifestError(msg)
@@ -90,7 +90,7 @@ def _validate_step(step, seen):
     _validate_coverage(step, name)
 
 
-def validate_manifest(manifest):
+def validate_manifest(manifest: dict[str, object]) -> list[dict[str, object]]:
     if not isinstance(manifest, dict):
         msg = "manifest must be a JSON object"
         raise ManifestError(msg)
@@ -107,7 +107,7 @@ def validate_manifest(manifest):
     return steps
 
 
-def load_manifest(path=DEFAULT_MANIFEST):
+def load_manifest(path: str = DEFAULT_MANIFEST) -> dict[str, object]:
     try:
         manifest = json.loads(Path(path).read_text())
     except (OSError, json.JSONDecodeError) as error:
@@ -117,7 +117,9 @@ def load_manifest(path=DEFAULT_MANIFEST):
     return manifest
 
 
-def select_steps(steps, names=(), include_ci_only=False):
+def select_steps(
+    steps: list[str], names: tuple = (), include_ci_only: bool = False
+) -> list[dict[str, object]]:
     if names:
         by_name = {step["name"]: step for step in steps}
         unknown = [name for name in names if name not in by_name]
@@ -128,7 +130,7 @@ def select_steps(steps, names=(), include_ci_only=False):
     return [step for step in steps if include_ci_only or step["scope"] != "ci-only"]
 
 
-def check_coverage_floor(step, root=ROOT):
+def check_coverage_floor(step: dict[str, object], root: Path = ROOT) -> str | None:
     """Return an error message when the declared floor is not met."""
     coverage = step.get("coverage")
     if not coverage or coverage.get("floor_percent") is None:
@@ -151,7 +153,7 @@ def check_coverage_floor(step, root=ROOT):
     return None
 
 
-def run_step(step, root=ROOT):
+def run_step(step: dict[str, object], root: Path = ROOT) -> int:
     print(f"== verification step: {step['name']} ({step['scope']})", flush=True)
     if step.get("shell"):
         print(f"+ {step['shell']}", flush=True)
@@ -178,7 +180,12 @@ def run_step(step, root=ROOT):
     return 0
 
 
-def run_manifest(manifest, names=(), include_ci_only=False, root=ROOT):
+def run_manifest(
+    manifest: dict[str, object],
+    names: tuple = (),
+    include_ci_only: bool = False,
+    root: Path = ROOT,
+) -> int:
     steps = select_steps(manifest["steps"], names, include_ci_only)
     for step in steps:
         code = run_step(step, root=root)
@@ -192,7 +199,7 @@ def run_manifest(manifest, names=(), include_ci_only=False, root=ROOT):
     return 0
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
     parser.add_argument(

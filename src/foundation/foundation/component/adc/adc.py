@@ -18,17 +18,17 @@ MAX_CHANNEL = 7
 class ADCAnalogInputDevice:
     address: int
 
-    def __init__(self, adc, address):
+    def __init__(self, adc: "ADC", address: int) -> None:
         """Create a channel.
 
         Address: int = address of the device on the adc (not including
-        the adc address). adc: ADC = ADC object.
+        the adc address). adc: "ADC" = ADC object.
         """
         self.adc = adc
         self.address = address
 
     @property
-    def value(self):
+    def value(self) -> int:
         return int.from_bytes(self.adc.read_data(self.address)[1], "big")
 
 
@@ -58,7 +58,7 @@ ctx = create_context("adc", ADC)
 
 
 @device_parser(ctx)
-def parse_adc(config: dict):
+def parse_adc(config: dict) -> ADC:
     """Parse a new adc device.
 
     Config:

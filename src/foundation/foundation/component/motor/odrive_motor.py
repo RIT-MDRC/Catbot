@@ -1,6 +1,7 @@
 import logging
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, cast
@@ -8,6 +9,7 @@ from typing import TYPE_CHECKING, Annotated, cast
 import cantools
 
 if TYPE_CHECKING:
+    import can
     from cantools.database.can import Database
 from catbot_description.protocol import (
     COMMAND_BITS,
@@ -85,7 +87,7 @@ class ODriveMotor:
 
     strict_bounds: bool = True
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if type(self.axisID) is not int or not 0 <= self.axisID < (
             1 << (11 - COMMAND_BITS)
         ):
@@ -136,7 +138,7 @@ EVENT_IGNORE = [
 ]
 
 
-def read_message(motor: ODriveMotor, msg):
+def read_message(motor: ODriveMotor, msg: "can.Message") -> None:
     msg_id = msg.arbitration_id & COMMAND_MASK
     msg_db = ODRIVE_CAN_DB.get_message_by_frame_id(msg_id)
     if msg_db.name in EVENT_HANDLE:
@@ -147,8 +149,8 @@ def read_message(motor: ODriveMotor, msg):
         )
 
 
-def event_decorator(name):
-    def wrapper(func):
+def event_decorator(name: str) -> Callable[..., object]:
+    def wrapper(func: Callable[..., object]) -> Callable[..., object]:
         EVENT_HANDLE[name] = func
         return func
 
@@ -156,7 +158,7 @@ def event_decorator(name):
 
 
 @event_decorator("Heartbeat")
-def read_heartbeat(motor: ODriveMotor, data):
+def read_heartbeat(motor: ODriveMotor, data: bytes) -> None:
     state = data["Axis_State"].value
     axis_error = data["Axis_Error"]
     motor.last_heartbeat_time = time.monotonic()
@@ -198,7 +200,7 @@ def read_heartbeat(motor: ODriveMotor, data):
 
 
 @event_decorator("Get_Encoder_Estimates")
-def update_estimates(motor: ODriveMotor, data):
+def update_estimates(motor: ODriveMotor, data: bytes) -> None:
     pos_estimate = data["Pos_Estimate"]
     vel_estimate = data["Vel_Estimate"]
     now = time.monotonic()
@@ -231,14 +233,14 @@ def update_estimates(motor: ODriveMotor, data):
 
 
 @event_decorator("Get_Motor_Error")
-def report_motor_error(motor: ODriveMotor, data):
+def report_motor_error(motor: ODriveMotor, data: bytes) -> None:
     motor.motor_error = get_error_num(data["Motor_Error"])
     if motor.motor_error:
         logger.error("Motor Error on axis %s w/ following data: %s", motor.axisID, data)
 
 
 @event_decorator("Get_Encoder_Error")
-def report_encoder_error(motor: ODriveMotor, data):
+def report_encoder_error(motor: ODriveMotor, data: bytes) -> None:
     motor.encoder_error = get_error_num(data["Encoder_Error"])
     if motor.encoder_error:
         logger.error(
@@ -247,7 +249,7 @@ def report_encoder_error(motor: ODriveMotor, data):
 
 
 @event_decorator("Get_Sensorless_Error")
-def report_sensorless_error(motor: ODriveMotor, data):
+def report_sensorless_error(motor: ODriveMotor, data: bytes) -> None:
     motor.sensorless_error = get_error_num(data["Sensorless_Error"])
     if motor.sensorless_error:
         logger.error(
@@ -256,7 +258,7 @@ def report_sensorless_error(motor: ODriveMotor, data):
 
 
 @event_decorator("Get_Controller_Error")
-def report_controller_error(motor: ODriveMotor, data):
+def report_controller_error(motor: ODriveMotor, data: bytes) -> None:
     motor.controller_error = get_error_num(data["Controller_Error"])
     if motor.controller_error:
         logger.error(
@@ -264,7 +266,7 @@ def report_controller_error(motor: ODriveMotor, data):
         )
 
 
-def get_error_num(error):
+def get_error_num(error: int) -> int:
     # errors are flags, which cantools does not properly handle
     # if only 1 flag is present, it returns a "NamedSignalValue"
     # if multiple flags are present, it returns an int
@@ -294,7 +296,7 @@ def get_names() -> tuple[str, ...]:
     return tuple(ctx.store)
 
 
-def validate_feedback_timeouts(heartbeat, encoder, arm):
+def validate_feedback_timeouts(heartbeat: object, encoder: object, arm: bool) -> None:
     for name, value in (
         ("heartbeat", heartbeat),
         ("encoder", encoder),
@@ -311,7 +313,9 @@ def validate_feedback_timeouts(heartbeat, encoder, arm):
 
 
 @device_action(ctx)
-def set_feedback_timeouts(motor: ODriveMotor, heartbeat, encoder, arm):
+def set_feedback_timeouts(
+    motor: ODriveMotor, heartbeat: object, encoder: object, arm: bool
+) -> None:
     """Configure feedback gates without changing controller state or targets."""
     validate_feedback_timeouts(heartbeat, encoder, arm)
     motor.heartbeat_timeout_seconds = heartbeat
@@ -320,7 +324,7 @@ def set_feedback_timeouts(motor: ODriveMotor, heartbeat, encoder, arm):
 
 
 @device_action(ctx)
-def set_encoder_log_period(motor: ODriveMotor, period_seconds: float):
+def set_encoder_log_period(motor: ODriveMotor, period_seconds: float) -> None:
     """Bound routine receive-thread logging without suppressing controller faults."""
     if (
         isinstance(period_seconds, bool)
@@ -411,7 +415,7 @@ def set_target_position(
     )
 
 
-def has_fault(motor) -> bool:
+def has_fault(motor: ODriveMotor) -> bool:
     """Check axis and detailed fault state without sending a request."""
     return any(
         getattr(motor, key, 0)
@@ -429,7 +433,14 @@ def has_fault(motor) -> bool:
     )
 
 
-def _send_motion(motor, command, values, modes, *, auto_arm):
+def _send_motion(
+    motor: ODriveMotor,
+    command: str,
+    values: dict[str, float],
+    modes: tuple[ControlMode, InputMode],
+    *,
+    auto_arm: bool,
+) -> bool:
     control_mode, input_mode = modes
     """Select mode and enable motion, sending idle-axis targets after state 8."""
     now = time.monotonic()
@@ -601,7 +612,7 @@ def set_target_velocity(
 
 
 @device_action(ctx)
-def stop(motor: ODriveMotor):
+def stop(motor: ODriveMotor) -> None:
     logger.info("Stopping motor(Axis: %s)", motor.axisID)
     if motor.current_state != MotorState.CLOSED_LOOP_CONTROL:
         return
@@ -688,7 +699,7 @@ def set_controller_mode(
 
 
 @device_action(ctx)
-def clear_error_message(motor: ODriveMotor):
+def clear_error_message(motor: ODriveMotor) -> bool:
     result = send_message(motor, "Clear_Errors", {})
     if result:
         motor.motor_error = 0

@@ -27,7 +27,9 @@ def is_dev() -> bool:
     return config_data.get("ENV") == "dev"
 
 
-def create_input_device(pin: int, on_dev: Callable | None = None):
+def create_input_device(
+    pin: int, on_dev: Callable | None = None
+) -> DigitalInputDevice | FakeDigitalInputDevice:
     """Create a new input device.
 
     :param pin: the pin number of the device
@@ -42,7 +44,9 @@ def create_input_device(pin: int, on_dev: Callable | None = None):
     return obj
 
 
-def create_output_device(pin: int, on_dev: Callable | None = None):
+def create_output_device(
+    pin: int, on_dev: Callable | None = None
+) -> DigitalOutputDevice | FakeDigitalOutputDevice:
     """Create a new output device.
 
     :param pin: the pin number of the device
@@ -66,7 +70,9 @@ def create_dataclass(dataclass: object, data: dict) -> object:
     return dataclass
 
 
-def create_pwm_device(pin: int, on_dev: Callable | None = None):
+def create_pwm_device(
+    pin: int, on_dev: Callable | None = None
+) -> FakePWMOutputDevice | PWMOutputDevice:
     """Create a new output device.
 
     :param pin: the pin number of the device

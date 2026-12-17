@@ -19,7 +19,7 @@ I2cBus = Annotated[SMBus, Identifier(ctx)]
 
 
 @device_parser(ctx)
-def parse_smbus2(config):
+def parse_smbus2(config: dict[str, object]) -> SMBus:
     """Parse a new smbus2 device.
 
     Args:
@@ -34,7 +34,7 @@ def parse_smbus2(config):
 
 
 @device_action(ctx)
-def write_byte(smbus2: SMBus, address, value) -> None:
+def write_byte(smbus2: SMBus, address: int, value: float) -> None:
     """Write a byte to the smbus2 device.
 
     Args:
@@ -47,7 +47,7 @@ def write_byte(smbus2: SMBus, address, value) -> None:
 
 
 @device_action(ctx)
-def read_byte(smbus2: SMBus, address, length=1) -> int:
+def read_byte(smbus2: SMBus, address: int, length: int = 1) -> int:
     """Read bytes from the smbus2 device.
 
     Args:
@@ -63,7 +63,7 @@ def read_byte(smbus2: SMBus, address, length=1) -> int:
 
 
 @device_action(ctx)
-def i2c_wrrd(smbus2: SMBus, address, write_data, read_length) -> list:
+def i2c_wrrd(smbus2: SMBus, address: int, write_data: bytes, read_length: int) -> list:
     """Write and read data from the smbus2 device in that order.
 
     Args:
@@ -87,7 +87,7 @@ def i2c_wrrd(smbus2: SMBus, address, write_data, read_length) -> list:
 
 
 @device_action(ctx)
-def i2c_rdwr(smbus2: SMBus, *actions) -> list:
+def i2c_rdwr(smbus2: SMBus, *actions: object) -> list:
     """Read bytes or write bytes from the smbus2 device in any order in a unspecified
     amount given in actions argument.
 

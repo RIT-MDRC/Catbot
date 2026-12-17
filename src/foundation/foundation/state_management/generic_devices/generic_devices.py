@@ -33,7 +33,9 @@ returns: (device_action, register_device, get_device,
 
 
 @device_parser(input_device_ctx)
-def parse_input_device(config):
+def parse_input_device(
+    config: dict[str, object],
+) -> DigitalInputDevice | FakeDigitalInputDevice:
     """Parse a new input device.
 
     Args:
@@ -71,7 +73,9 @@ returns: (device_action, register_device, get_device,
 
 
 @device_parser(output_device_ctx)
-def parse_output_device(config):
+def parse_output_device(
+    config: dict[str, object],
+) -> DigitalOutputDevice | FakeDigitalOutputDevice:
     """Parse a new output device.
 
     Args:
@@ -96,7 +100,9 @@ pwm_output_device_ctx = create_generic_context(
 
 
 @device_parser(pwm_output_device_ctx)
-def parse_pwm_output_device(config):
+def parse_pwm_output_device(
+    config: dict[str, object],
+) -> FakePWMOutputDevice | PWMOutputDevice:
     """Parse a new pwm output device.
 
     Args:
@@ -121,7 +127,7 @@ class AnalogInputDevice:
     pin: int
 
     @property
-    def value(self):
+    def value(self) -> bool:
         raise NotImplementedError("AnalogInputDevice must implement value method")
 
 
@@ -131,7 +137,7 @@ analog_input_device_ctx = create_generic_context(
 
 
 @device_parser(analog_input_device_ctx)
-def parse_analog_input_device(config):
+def parse_analog_input_device(config: dict[str, object]) -> AnalogInputDevice:
     """Parse a new pwm output device.
 
     Args:

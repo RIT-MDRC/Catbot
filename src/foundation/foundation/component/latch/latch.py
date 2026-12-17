@@ -20,7 +20,7 @@ ENABLE_DURATION = 0.1
 # helper method to convert an integer to a bitfield
 # used for converting address of the devices hooked on the latch to a bitfield
 # returns a list of 1s and 0s
-def bitfield(n, length=3):
+def bitfield(n: int, length: int = 3) -> float:
     res = [1 if digit == "1" else 0 for digit in f"{n:b}"]
     return [0] * (length - len(res)) + res
 
@@ -29,26 +29,26 @@ class VirtualDigitalOutputDevice:
     _value: int
     latch: "Latch"
 
-    def __init__(self, latch: "Latch", addr):
+    def __init__(self, latch: "Latch", addr: int) -> None:
         self.latch = latch
         self.addr = addr
         self._value = 0
         self.pin = addr  # debugging purposes
 
     @value_change
-    def on(self):
+    def on(self) -> None:
         self.value = 1
 
     @value_change
-    def off(self):
+    def off(self) -> None:
         self.value = 0
 
     @value_change
-    def toggle(self):
+    def toggle(self) -> None:
         new_val = 1 - self._value
         self.value = new_val
 
-    def set_value(self, value):
+    def set_value(self, value: float) -> None:
         logging.getLogger(__name__).info("setting VirtualDigitalOutputDevice value")
         if self._value == value:
             return
@@ -58,11 +58,11 @@ class VirtualDigitalOutputDevice:
         self._value = value
 
     @property
-    def value(self):
+    def value(self) -> bool:
         return self._value
 
     @value.setter
-    def value(self, value: int):
+    def value(self, value: int) -> None:
         if value not in [0, 1]:
             msg = "Value must be 0 or 1"
             raise ValueError(msg)
@@ -90,7 +90,7 @@ class Latch:
         if not self.lock:
             self.process_queue()
 
-    def process_queue(self):
+    def process_queue(self) -> None:
         logging.getLogger(__name__).info("Processing Queue on the latch")
         self.lock = True
         while len(self.queue) > 0:
@@ -99,7 +99,7 @@ class Latch:
             # not using asyncio.sleep because real output devices are not async
         self.lock = False
 
-    def _set_one_device(self, addr, new_state):
+    def _set_one_device(self, addr: int, new_state: bool) -> None:
         b0, b1, b2 = bitfield(addr)
         latch_pin_actions.set_addr(self.addr_1, b0)
         latch_pin_actions.set_addr(self.addr_2, b1)

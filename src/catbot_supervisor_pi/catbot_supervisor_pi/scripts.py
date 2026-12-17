@@ -7,6 +7,7 @@ against a StepContext implemented by RpiSupervisor.
 
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Collection
 from dataclasses import dataclass
 from importlib.metadata import entry_points
 from uuid import uuid4
@@ -35,7 +36,7 @@ from catbot_supervisor_pi.step import (
 )
 
 
-def maintenance(names, state=None):
+def maintenance(names: list[str], state: int | None = None) -> list[StepInterface]:
     steps = [
         MotorStep("idle"),
         WaitStateStep(state=MotorState.IDLE),
@@ -57,7 +58,7 @@ def maintenance(names, state=None):
     return steps + arm_steps(names)
 
 
-def arm_steps(names):
+def arm_steps(names: list[str]) -> list:
     """Request closed loop only, without configuration or target writes."""
     steps = []
     for name in names:
@@ -72,7 +73,7 @@ class ScriptFactory(ABC):
     """Factory interface building one named script step list."""
 
     @abstractmethod
-    def build(self, names) -> list[StepInterface]:
+    def build(self, names: list[str]) -> list[StepInterface]:
         """Build StepInterface strategies for the actuator roster."""
 
 
@@ -82,17 +83,17 @@ class BuiltInScriptFactory(ScriptFactory):
 
     settings: OperationalSettings
 
-    def build(self, names) -> list[StepInterface]:
+    def build(self, names: list[str]) -> list[StepInterface]:
         return [self.settings.apply_timeout(step) for step in self.build_steps(names)]
 
     @abstractmethod
-    def build_steps(self, names) -> list[StepInterface]:
+    def build_steps(self, names: list[str]) -> list[StepInterface]:
         """Build built-in StepInterface strategies before timeout budgets."""
 
 
 @dataclass(frozen=True)
 class StartupScriptFactory(BuiltInScriptFactory):
-    def build_steps(self, names):
+    def build_steps(self, names: list[str]) -> list[StepInterface]:
         return [
             WaitHealthStep(timeout=5.0),
             WaitPolicyStoppedStep(timeout=8.0),
@@ -106,7 +107,7 @@ class StartupScriptFactory(BuiltInScriptFactory):
 
 @dataclass(frozen=True)
 class ShutdownScriptFactory(BuiltInScriptFactory):
-    def build_steps(self, names):
+    def build_steps(self, names: list[str]) -> list[StepInterface]:
         return [
             MotorStep("idle"),
             WaitStateStep(state=MotorState.IDLE),
@@ -117,7 +118,7 @@ class ShutdownScriptFactory(BuiltInScriptFactory):
 
 @dataclass(frozen=True)
 class RestartPolicyScriptFactory(BuiltInScriptFactory):
-    def build_steps(self, names):
+    def build_steps(self, names: list[str]) -> list[StepInterface]:
         return [
             WaitHealthStep(timeout=5.0),
             WaitPreflightStep(timeout=120.0),
@@ -132,7 +133,7 @@ class RestartPolicyScriptFactory(BuiltInScriptFactory):
 
 @dataclass(frozen=True)
 class EmergencyScriptFactory(BuiltInScriptFactory):
-    def build_steps(self, names):
+    def build_steps(self, names: list[str]) -> list[StepInterface]:
         return [
             MotorStep("emergency"),
             WaitStateStep(state=MotorState.IDLE),
@@ -141,13 +142,13 @@ class EmergencyScriptFactory(BuiltInScriptFactory):
 
 @dataclass(frozen=True)
 class HomeScriptFactory(BuiltInScriptFactory):
-    def build_steps(self, names):
+    def build_steps(self, names: list[str]) -> list[StepInterface]:
         return maintenance(names, MotorState.HOMING)
 
 
 @dataclass(frozen=True)
 class CalibrateScriptFactory(BuiltInScriptFactory):
-    def build_steps(self, names):
+    def build_steps(self, names: list[str]) -> list[StepInterface]:
         return calibrate_robot(
             names,
             front_flexion_degrees=self.settings.front_flexion_clearance_degrees,
@@ -158,7 +159,7 @@ class CalibrateScriptFactory(BuiltInScriptFactory):
 
 @dataclass(frozen=True)
 class ClearErrorsScriptFactory(BuiltInScriptFactory):
-    def build_steps(self, names):
+    def build_steps(self, names: list[str]) -> list[StepInterface]:
         return [
             JobStep("policy", "stop"),
             WaitPolicyStoppedStep(timeout=8.0),
@@ -171,13 +172,13 @@ class ClearErrorsScriptFactory(BuiltInScriptFactory):
 class PromptedMaintenanceScriptFactory(BuiltInScriptFactory):
     state: int
 
-    def build_steps(self, names):
+    def build_steps(self, names: list[str]) -> list[StepInterface]:
         return prompted_maintenance(names, self.state)
 
 
 @dataclass(frozen=True)
 class HomeRobotScriptFactory(BuiltInScriptFactory):
-    def build_steps(self, names):
+    def build_steps(self, names: list[str]) -> list[StepInterface]:
         return home_robot(
             names,
             front_flexion_degrees=self.settings.front_flexion_clearance_degrees,
@@ -186,7 +187,7 @@ class HomeRobotScriptFactory(BuiltInScriptFactory):
 
 @dataclass(frozen=True)
 class ZeroAllScriptFactory(BuiltInScriptFactory):
-    def build_steps(self, names):
+    def build_steps(self, names: list[str]) -> list[StepInterface]:
         return zero_all(names)
 
 
@@ -194,11 +195,11 @@ class ZeroAllScriptFactory(BuiltInScriptFactory):
 class ZeroAxisScriptFactory(BuiltInScriptFactory):
     axis: str
 
-    def build_steps(self, names):
+    def build_steps(self, names: list[str]) -> list[StepInterface]:
         return zero_position(names, (self.axis,))
 
 
-def registry(settings: OperationalSettings | None = None):
+def registry(settings: OperationalSettings | None = None) -> dict[str, ScriptFactory]:
     """Return script name to ScriptFactory, built-ins plus entry-point plugins.
 
     Entry-point plugins under ``catbot_supervisor.scripts`` load to a
@@ -239,7 +240,7 @@ def registry(settings: OperationalSettings | None = None):
     return scripts
 
 
-def zero_all(names):
+def zero_all(names: list[str]) -> list:
     names = tuple(names)
     steps = zero_position(names, names)
     return [
@@ -253,7 +254,7 @@ def zero_all(names):
     ]
 
 
-def zero_position(names, selected):
+def zero_position(names: list[str], selected: Collection[str]) -> list:
     """Move selected already-ready axes to logical zero without arming them."""
     names, selected = tuple(names), tuple(selected)
     if (
@@ -278,12 +279,12 @@ def zero_position(names, selected):
 
 
 def calibrate_robot(
-    names,
+    names: list[str],
     *,
-    front_flexion_degrees=30.0,
-    speed_cap_motor_turns_s=10.0,
-    accel_cap_motor_turns_s2=20.0,
-):
+    front_flexion_degrees: float = 30.0,
+    speed_cap_motor_turns_s: float = 10.0,
+    accel_cap_motor_turns_s2: float = 20.0,
+) -> list:
     """Calibrate, hold abduction, home in order, then settle every joint at zero.
 
     All calibration motion runs with the trajectory speed capped at
@@ -370,7 +371,7 @@ def calibrate_robot(
     ]
 
 
-def home_robot(names, *, front_flexion_degrees=30.0):
+def home_robot(names: list[str], *, front_flexion_degrees: float = 30.0) -> list:
     """Home knees/flexion together, then approved abduction. Never clear faults."""
     groups = (
         ("flk", "frk", "blk", "brk", "flf", "frf", "blf", "brf"),
@@ -424,7 +425,9 @@ def home_robot(names, *, front_flexion_degrees=30.0):
     return steps
 
 
-def enable_policy_steps(names=(), *, policy_present):
+def enable_policy_steps(
+    names: tuple = (), *, policy_present: bool
+) -> list[StepInterface]:
     """One-press RUN sequence: worker, then readiness.
 
     Speed/acceleration are deliberately not touched here: whatever the
@@ -441,7 +444,7 @@ def enable_policy_steps(names=(), *, policy_present):
     return [*steps, WaitPolicyReadyStep()]
 
 
-def prompted_maintenance(names, state):
+def prompted_maintenance(names: list[str], state: int) -> list:
     """Example: confirm the setup, then approve each axis before it can move.
 
     State 11 is controller homing; state 4 is motor calibration, not joint-zero
@@ -477,7 +480,7 @@ class ScriptRunner:
     run, so the node does not emergency-replace the runner mid-cleanup.
     """
 
-    def __init__(self, context: StepContext):
+    def __init__(self, context: StepContext) -> None:
         self.context = context
         self.steps = []
         self.index = 0
@@ -490,15 +493,15 @@ class ScriptRunner:
         self._pending_error = ""
 
     @property
-    def active(self):
+    def active(self) -> bool:
         return self.index < len(self.steps) and not self.error
 
-    def _carried_cleanup(self):
+    def _carried_cleanup(self) -> list:
         if self._cleanup_started:
             return list(self.steps[self.index :])
         return list(self._cleanup)
 
-    def start(self, steps):
+    def start(self, steps: list[str]) -> None:
         carried = self._carried_cleanup()
         steps = list(steps)
         main = [step for step in steps if not step.cleanup]
@@ -514,7 +517,7 @@ class ScriptRunner:
         self._pending_error = ""
         self.prompt = None
 
-    def respond(self, token, now):
+    def respond(self, token: str, now: float) -> None:
         if not self.active or self.prompt is None or token != self.prompt["id"]:
             msg = "No matching operator prompt"
             raise ValueError(msg)
@@ -525,11 +528,11 @@ class ScriptRunner:
         self.deadline = self.future = self.prompt = None
         self._finish_if_done()
 
-    def _finish_if_done(self):
+    def _finish_if_done(self) -> None:
         if self.index >= len(self.steps) and self._pending_error:
             self.error, self._pending_error = self._pending_error, ""
 
-    def _fail(self, message):
+    def _fail(self, message: str) -> None:
         self.prompt = None
         self.deadline = self.future = None
         if self._cleanup_started:
@@ -549,7 +552,7 @@ class ScriptRunner:
             return
         self.error = message
 
-    def _tick_checked(self, step, now):
+    def _tick_checked(self, step: dict[str, object], now: float) -> None:
         if self.deadline is None:
             self.deadline = now + step.timeout
         if step.complete_at_deadline:
@@ -583,7 +586,7 @@ class ScriptRunner:
         self.deadline = self.future = None
         self._finish_if_done()
 
-    def tick(self, now):
+    def tick(self, now: float) -> None:
         if not self.active:
             return
         step = self.steps[self.index]

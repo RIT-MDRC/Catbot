@@ -3,7 +3,7 @@
 import math
 
 
-def validate_tuning(values):
+def validate_tuning(values: list[str]) -> None:
     for name, value in values.items():
         if not isinstance(value, (int, float)) or not math.isfinite(value):
             msg = f"{name} must be finite"

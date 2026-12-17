@@ -23,10 +23,10 @@ class MuscleObj:
     valve: valve_actions.Valve
     pressure_threshold: int = 0.3
 
-    def __getitem__(self, key):
+    def __getitem__(self, key: str) -> getattr:
         return getattr(self, key)
 
-    def __setitem__(self, key, value):
+    def __setitem__(self, key: str, value: float) -> None:
         setattr(self, key, value)
 
 

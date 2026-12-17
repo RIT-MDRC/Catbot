@@ -24,7 +24,7 @@ def map_level(level: str) -> int:
     return LOG_LEVEL.get(level, logging.DEBUG)
 
 
-def set_log_event_function(callback: callable):
+def set_log_event_function(callback: callable) -> None:
     """Set a callback function to be called when a log is done. The callback function
     must accept logRecord as the first argument and return True to be recorded or
     False to be ignored.
@@ -37,7 +37,7 @@ def set_log_event_function(callback: callable):
     logging.root.addFilter(callback)
 
 
-def configure_logger(level: str = "Debug"):
+def configure_logger(level: str = "Debug") -> None:
     """Configure the logger.
 
     Keep the latest five runs for this program, including the current run.

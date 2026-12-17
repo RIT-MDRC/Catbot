@@ -4,7 +4,7 @@ from catbot_description.protocol import MotorState
 from catbot_supervisor.script_errors import ERROR_FIELDS
 
 
-def recovery_axes(body, names):
+def recovery_axes(body: dict[str, object], names: list[str]) -> tuple:
     if not names or set(body) != set(names):
         msg = "Recovery requires the complete actuator state roster"
         raise ValueError(msg)

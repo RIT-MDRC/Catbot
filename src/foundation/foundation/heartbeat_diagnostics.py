@@ -8,14 +8,14 @@ import time
 from pathlib import Path
 
 
-def _read_counter(name):
+def _read_counter(name: str) -> int:
     try:
         return int((Path("/sys/class/net/can0/statistics") / name).read_text())
     except OSError:
         return None
 
 
-def host_health():
+def host_health() -> dict:
     result = {"process_cpu_seconds": time.process_time(), "pid": os.getpid()}
     counters = {}
     for name in (
@@ -38,13 +38,13 @@ def host_health():
 class HeartbeatDiagnostics:
     def __init__(
         self,
-        path,
-        receive_health,
+        path: str,
+        receive_health: object,
         *,
-        host=host_health,
-        max_bytes=5 * 1024 * 1024,
-        queue_size=32,
-    ):
+        host: str = host_health,
+        max_bytes: list[str] = 5 * 1024 * 1024,
+        queue_size: int = 32,
+    ) -> None:
         self.path = Path(path).expanduser()
         self.receive_health, self.host, self.max_bytes = receive_health, host, max_bytes
         self.queue = queue.Queue(maxsize=queue_size)
@@ -60,7 +60,9 @@ class HeartbeatDiagnostics:
         )
         self.thread.start()
 
-    def observe(self, message, motors, now=None):
+    def observe(
+        self, message: str, motors: list[str], now: float | None = None
+    ) -> None:
         now = time.monotonic() if now is None else now
         pattern = tuple(a.heartbeat_available for a in message.actuators)
         initial = self.pattern is None
@@ -141,7 +143,7 @@ class HeartbeatDiagnostics:
             self.changes.clear()
             self.loss_peaks.clear()
 
-    def _write(self):
+    def _write(self) -> None:
         while not self.stop.is_set() or not self.queue.empty():
             try:
                 record = self.queue.get(timeout=0.2)
@@ -178,6 +180,6 @@ class HeartbeatDiagnostics:
             finally:
                 self.queue.task_done()
 
-    def close(self):
+    def close(self) -> None:
         self.stop.set()
         self.thread.join(timeout=1.0)
