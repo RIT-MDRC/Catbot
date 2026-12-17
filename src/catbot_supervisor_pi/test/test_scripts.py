@@ -454,12 +454,10 @@ def _enable_runner(policy_present, ready, dispatched):
     context.dispatched = dispatched
     settings = OperationalSettings(policy_startup_timeout_seconds=10.0)
     runner = ScriptRunner(context)
-    runner.start(
-        [
-            settings.apply_timeout(step)
-            for step in enable_policy_steps(("a",), policy_present=policy_present)
-        ]
-    )
+    runner.start([
+        settings.apply_timeout(step)
+        for step in enable_policy_steps(("a",), policy_present=policy_present)
+    ])
     return runner
 
 
@@ -604,14 +602,12 @@ def _cleanup_runner(dispatched, fail_operations=()):
 def test_cleanup_runs_after_failure_and_preserves_original_error():
     dispatched = []
     runner = _cleanup_runner(dispatched, fail_operations=("state",))
-    runner.start(
-        [
-            MotorStep("trajectory_cap", ("a",)),
-            MotorStep("state", ("a",), 11),
-            MotorStep("hold"),
-            MotorStep("trajectory_default", ("a",), cleanup=True),
-        ]
-    )
+    runner.start([
+        MotorStep("trajectory_cap", ("a",)),
+        MotorStep("state", ("a",), 11),
+        MotorStep("hold"),
+        MotorStep("trajectory_default", ("a",), cleanup=True),
+    ])
     for tick in range(5):
         runner.tick(tick * 0.02)
     assert [step.operation for step in dispatched] == [
@@ -626,12 +622,10 @@ def test_cleanup_runs_after_failure_and_preserves_original_error():
 def test_cleanup_runs_after_timeout_and_on_success():
     dispatched = []
     runner = _cleanup_runner(dispatched)
-    runner.start(
-        [
-            WaitStateStep(state=11, timeout=1.0),
-            MotorStep("trajectory_default", ("a",), cleanup=True),
-        ]
-    )
+    runner.start([
+        WaitStateStep(state=11, timeout=1.0),
+        MotorStep("trajectory_default", ("a",), cleanup=True),
+    ])
     runner.tick(0)
     runner.tick(1.0)
     runner.tick(1.02)
@@ -640,12 +634,10 @@ def test_cleanup_runs_after_timeout_and_on_success():
 
     dispatched.clear()
     runner = _cleanup_runner(dispatched)
-    runner.start(
-        [
-            MotorStep("state", ("a",), 11),
-            MotorStep("trajectory_default", ("a",), cleanup=True),
-        ]
-    )
+    runner.start([
+        MotorStep("state", ("a",), 11),
+        MotorStep("trajectory_default", ("a",), cleanup=True),
+    ])
     runner.tick(0)
     runner.tick(0.02)
     assert [step.operation for step in dispatched] == [
@@ -660,13 +652,11 @@ def test_cleanup_runs_after_timeout_and_on_success():
 def test_cleanup_is_carried_after_preempting_script(preempt):
     dispatched = []
     runner = _cleanup_runner(dispatched)
-    runner.start(
-        [
-            MotorStep("trajectory_cap", ("a",)),
-            WaitStateStep(state=11, timeout=60.0),
-            MotorStep("trajectory_default", ("a",), cleanup=True),
-        ]
-    )
+    runner.start([
+        MotorStep("trajectory_cap", ("a",)),
+        WaitStateStep(state=11, timeout=60.0),
+        MotorStep("trajectory_default", ("a",), cleanup=True),
+    ])
     runner.tick(0)
     runner.tick(0.02)
     runner.start(registry()[preempt].build(("a",)))
@@ -684,12 +674,10 @@ def test_cleanup_failure_surfaces_without_masking_original_error():
     runner = _cleanup_runner(
         dispatched, fail_operations=("state", "trajectory_default")
     )
-    runner.start(
-        [
-            MotorStep("state", ("a",), 11),
-            MotorStep("trajectory_default", ("a",), cleanup=True),
-        ]
-    )
+    runner.start([
+        MotorStep("state", ("a",), 11),
+        MotorStep("trajectory_default", ("a",), cleanup=True),
+    ])
     runner.tick(0)
     runner.tick(0.02)
     assert not runner.active

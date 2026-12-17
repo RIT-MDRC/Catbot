@@ -96,32 +96,28 @@ class HeartbeatDiagnostics:
             motor = motors[a.actuator_name]
             hb = motor.last_heartbeat_time
             encoder = motor.last_encoder_estimate_time
-            axes.append(
-                {
-                    "name": a.actuator_name,
-                    "axis_id": a.axis_id,
-                    "state": a.axis_state,
-                    "heartbeat": a.heartbeat_available,
-                    "ready": a.ready,
-                    "heartbeat_age_ms": None if hb is None else (now - hb) * 1000,
-                    "encoder_age_ms": None
-                    if encoder is None
-                    else (now - encoder) * 1000,
-                    "faults": {
-                        field: {
-                            "flags": getattr(a, field + "_error_flags"),
-                            "messages": list(getattr(a, field + "_error_messages")),
-                        }
-                        for field in (
-                            "axis",
-                            "motor",
-                            "encoder",
-                            "sensorless",
-                            "controller",
-                        )
-                    },
-                }
-            )
+            axes.append({
+                "name": a.actuator_name,
+                "axis_id": a.axis_id,
+                "state": a.axis_state,
+                "heartbeat": a.heartbeat_available,
+                "ready": a.ready,
+                "heartbeat_age_ms": None if hb is None else (now - hb) * 1000,
+                "encoder_age_ms": None if encoder is None else (now - encoder) * 1000,
+                "faults": {
+                    field: {
+                        "flags": getattr(a, field + "_error_flags"),
+                        "messages": list(getattr(a, field + "_error_messages")),
+                    }
+                    for field in (
+                        "axis",
+                        "motor",
+                        "encoder",
+                        "sensorless",
+                        "controller",
+                    )
+                },
+            })
         record = {
             "version": 1,
             "event": "startup"

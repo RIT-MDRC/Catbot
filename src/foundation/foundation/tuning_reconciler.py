@@ -87,9 +87,9 @@ class TuningReconciler:
 
     def adopt_declared_parameters(self, values):
         """Adopt validated launch values; -1 group sentinel is exempt."""
-        validate_tuning(
-            {name: value for name, value in values.items() if value != -1.0}
-        )
+        validate_tuning({
+            name: value for name, value in values.items() if value != -1.0
+        })
         self.tuning = dict(values)
 
     def operator_update(self, updates):
@@ -101,21 +101,22 @@ class TuningReconciler:
             proposed_tuning={**self.tuning, **updates, **expanded},
         )
 
+    def _expand_group_field(self, expanded, updates, group, field_name, value):
+        for axis in self.joint_groups[group]:
+            if axis not in self.actuator_names:
+                continue
+            axis_key = f"{axis}.{field_name}"
+            if axis_key in updates:
+                msg = f"Cannot combine group and per-axis updates for {axis_key}"
+                raise ValueError(msg)
+            expanded[axis_key] = value
+
     def _expand_group_updates(self, updates):
         expanded = {}
         for key, value in updates.items():
             group, _, field_name = key.rpartition(".")
             if group in self.joint_groups and field_name in TRAJECTORY_FIELDS:
-                for axis in self.joint_groups[group]:
-                    if axis in self.actuator_names:
-                        axis_key = f"{axis}.{field_name}"
-                        if axis_key in updates:
-                            msg = (
-                                "Cannot combine group and per-axis updates for "
-                                f"{axis_key}"
-                            )
-                            raise ValueError(msg)
-                        expanded[axis_key] = value
+                self._expand_group_field(expanded, updates, group, field_name, value)
             elif group not in self.joint_groups:
                 expanded[key] = value
         return expanded

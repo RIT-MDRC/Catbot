@@ -9,9 +9,24 @@ from component.motor import motor_actions
 from component.motor.odrive_enums import MotorState
 
 
-def validate_motor_command(
-    names, configured, operation, state, value=0.0, accel_value=0.0
-):
+def validate_trajectory_caps(operation, value, accel_value):
+    """Validate trajectory_cap speed/acceleration caps for an operation."""
+    if operation == "trajectory_cap":
+        if not math.isfinite(value) or value <= 0:
+            msg = "trajectory_cap requires a finite positive speed cap"
+            raise ValueError(msg)
+        if accel_value != 0.0 and (not math.isfinite(accel_value) or accel_value <= 0):
+            msg = "trajectory_cap acceleration cap must be finite and positive"
+            raise ValueError(msg)
+    elif value != 0.0:
+        msg = "Motor command value is only used by trajectory_cap"
+        raise ValueError(msg)
+    elif accel_value != 0.0:
+        msg = "Motor command accel_value is only used by trajectory_cap"
+        raise ValueError(msg)
+
+
+def validate_motor_command(names, configured, operation, state):
     """Validate an immediate command batch before touching hardware."""
     if (
         not names
@@ -33,19 +48,6 @@ def validate_motor_command(
         "state",
     }:
         msg = "Unknown immediate motor operation"
-        raise ValueError(msg)
-    if operation == "trajectory_cap":
-        if not math.isfinite(value) or value <= 0:
-            msg = "trajectory_cap requires a finite positive speed cap"
-            raise ValueError(msg)
-        if accel_value != 0.0 and (not math.isfinite(accel_value) or accel_value <= 0):
-            msg = "trajectory_cap acceleration cap must be finite and positive"
-            raise ValueError(msg)
-    elif value != 0.0:
-        msg = "Motor command value is only used by trajectory_cap"
-        raise ValueError(msg)
-    elif accel_value != 0.0:
-        msg = "Motor command accel_value is only used by trajectory_cap"
         raise ValueError(msg)
     if operation == "state" and state not in {
         int(MotorState.IDLE),

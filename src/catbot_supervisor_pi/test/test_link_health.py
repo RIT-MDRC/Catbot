@@ -1,7 +1,7 @@
 """LinkHealthStatus freshness rules hold without RpiSupervisor or ROS."""
 
 import pytest
-from catbot_supervisor_pi.link_health import LinkHealthStatus
+from catbot_supervisor_pi.link_health import AcceptedHeartbeat, LinkHealthStatus
 
 
 def make_link_health():
@@ -16,14 +16,16 @@ def make_link_health():
 def record_heartbeat(link_health, now=100.0):
     link_health.record_accepted_heartbeat(
         now,
-        action_sequence=7,
-        policy_active=True,
-        policy_present=True,
-        preflight_passed=True,
-        policy_ready=True,
-        policy_verified=True,
-        bundle_id="b" * 64,
-        load_error="",
+        AcceptedHeartbeat(
+            action_sequence=7,
+            policy_active=True,
+            policy_present=True,
+            preflight_passed=True,
+            policy_ready=True,
+            policy_verified=True,
+            bundle_id="b" * 64,
+            load_error="",
+        ),
     )
 
 

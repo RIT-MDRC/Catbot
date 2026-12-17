@@ -373,17 +373,15 @@ def log_states():
     )
     logger.debug(
         "Devices: \n%s",
-        "\n".join(
-            [
-                f"\n{z}:\n\t\t{w}"
-                for z, w in {
-                    f'"{x}"': "\n\t\t".join(
-                        [f'"{i}":{j}' for i, j in y.store.items() if i in y.stored_keys]
-                    )
-                    for x, y in DEVICE_CONTEXT_COLLECTION.items()
-                }.items()
-            ]
-        ),
+        "\n".join([
+            f"\n{z}:\n\t\t{w}"
+            for z, w in {
+                f'"{x}"': "\n\t\t".join([
+                    f'"{i}":{j}' for i, j in y.store.items() if i in y.stored_keys
+                ])
+                for x, y in DEVICE_CONTEXT_COLLECTION.items()
+            }.items()
+        ]),
     )
 
 
