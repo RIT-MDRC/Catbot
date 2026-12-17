@@ -46,12 +46,14 @@ from odrive_position_test import (
     position_target_degrees,
     report_bus_errors,
 )
+from state_management import get_context
+from tuning import validate_tuning
 
 
 def make_motor() -> ODriveMotor:
     """Create an ODrive instance without opening a CAN interface."""
     motor = object.__new__(ODriveMotor)
-    motor.axisID = 0
+    motor.axis_id = 0
     motor.control_mode = ControlMode.VELOCITY_CONTROL
     motor.input_mode = InputMode.PASSTHROUGH
     motor.position_min = -35.0
@@ -325,8 +327,6 @@ def test_sample_import_registers_parsers_without_opening_can() -> None:
     with patch("can.Bus", side_effect=AssertionError("CAN opened during import")):
         importlib.reload(motor_test_sample)
 
-    from state_management import get_context
-
     for name in ("can_bus", "odrive_motor", "actuator_motion_profile", "actuator"):
         context = get_context(name)
         assert context is not None, name
@@ -420,11 +420,11 @@ def test_motor_test_tui_submits_commands_and_retains_history() -> None:
 
 
 def test_motor_test_tui_reports_can_error_changes() -> None:
-    motor = SimpleNamespace(axisID=3, axis_error=0)
+    motor = SimpleNamespace(axis_id=3, axis_error=0)
     motors = {
         "front": motor,
-        "flf": SimpleNamespace(axisID=8, axis_error=0),
-        "frf": SimpleNamespace(axisID=9, axis_error=0),
+        "flf": SimpleNamespace(axis_id=8, axis_error=0),
+        "frf": SimpleNamespace(axis_id=9, axis_error=0),
     }
 
     def fake_run_motor_test(
@@ -531,7 +531,7 @@ def test_motor_fault_values_include_detail_errors_and_heartbeat_flags() -> None:
 def test_describe_motors_includes_names_and_axis_ids() -> None:
     first = make_motor()
     second = make_motor()
-    second.axisID = 7
+    second.axis_id = 7
 
     assert describe_motors({"odrive_7": second, "odrive_1": first}) == (
         "odrive_1 (axis 0), odrive_7 (axis 7)"
@@ -541,7 +541,7 @@ def test_describe_motors_includes_names_and_axis_ids() -> None:
 def test_find_motors_accepts_name_or_axis_id() -> None:
     first = make_motor()
     second = make_motor()
-    second.axisID = 7
+    second.axis_id = 7
     motors = {"front": first, "rear": second}
 
     assert find_motors(motors, "front") == [("front", first)]
@@ -551,9 +551,9 @@ def test_find_motors_accepts_name_or_axis_id() -> None:
 
 def test_find_motors_wildcard_returns_every_motor_by_axis_id() -> None:
     first = make_motor()
-    first.axisID = 7
+    first.axis_id = 7
     second = make_motor()
-    second.axisID = 2
+    second.axis_id = 2
 
     assert find_motors({"later": first, "earlier": second}, "*") == [
         ("earlier", second),
@@ -564,9 +564,9 @@ def test_find_motors_wildcard_returns_every_motor_by_axis_id() -> None:
 def test_find_motors_accepts_comma_separated_names_and_axis_ids() -> None:
     first = make_motor()
     second = make_motor()
-    second.axisID = 2
+    second.axis_id = 2
     third = make_motor()
-    third.axisID = 3
+    third.axis_id = 3
     motors = {"front": first, "middle": second, "rear": third}
 
     assert find_motors(motors, "front, 2,rear") == [
@@ -579,7 +579,7 @@ def test_find_motors_accepts_comma_separated_names_and_axis_ids() -> None:
 def test_find_motors_comma_selection_is_atomic_and_deduplicated() -> None:
     first = make_motor()
     second = make_motor()
-    second.axisID = 2
+    second.axis_id = 2
     motors = {"front": first, "rear": second}
 
     assert find_motors(motors, "front,front,2") == [
@@ -604,7 +604,7 @@ def test_report_bus_errors_lists_faulted_motors(capsys) -> None:
     healthy = make_motor()
     healthy.axis_error = 0
     faulted = make_motor()
-    faulted.axisID = 4
+    faulted.axis_id = 4
     faulted.axis_error = 0x300
 
     assert report_bus_errors({"healthy": healthy, "faulted": faulted}) is True
@@ -741,7 +741,7 @@ def command_runtime(monkeypatch):
     """Exercise real command dispatch with simulated CAN and actuator actions."""
     front = make_motor()
     rear = make_motor()
-    rear.axisID = 1
+    rear.axis_id = 1
     for motor in (front, rear):
         motor.current_state = MotorState.IDLE
         motor.current_position = 0.0
@@ -1098,7 +1098,6 @@ def test_controller_gain_messages_preserve_cascade_and_reject_nonfinite():
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -1.0, 0.0])
 def test_live_motion_tuning_rejects_invalid_limits(value):
-    from tuning import validate_tuning
 
     with pytest.raises(ValueError):
         validate_tuning({"axis.speed_motor_turns_s": value})

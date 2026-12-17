@@ -1,12 +1,19 @@
 import json
+import struct
 import sys
 import threading
 from pathlib import Path
-from types import SimpleNamespace as NS
-from typing import cast
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock
 
+import can
 import pytest
+from component.can import can_bus
+
+if TYPE_CHECKING:
+    from can.bus import BusABC
+    from can.notifier import Notifier
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "foundation"))
 from component.can.can_bus import CanBus, get_receive_health, read_message
@@ -18,7 +25,7 @@ def feedback(available=True):
     for field in ("axis", "motor", "encoder", "sensorless", "controller"):
         flags[field + "_error_flags"] = 0
         flags[field + "_error_messages"] = []
-    axis = NS(
+    axis = SimpleNamespace(
         actuator_name="fra",
         axis_id=7,
         axis_state=8,
@@ -26,8 +33,8 @@ def feedback(available=True):
         heartbeat_available=available,
         **flags,
     )
-    return NS(actuators=[axis]), {
-        "fra": NS(last_heartbeat_time=0, last_encoder_estimate_time=0)
+    return SimpleNamespace(actuators=[axis]), {
+        "fra": SimpleNamespace(last_heartbeat_time=0, last_encoder_estimate_time=0)
     }
 
 
@@ -117,21 +124,18 @@ def test_log_io_failure_is_reported_without_breaking_observe(tmp_path):
 def test_existing_can_callback_reports_processing_delay_without_swallowing_errors(
     monkeypatch,
 ):
-    from can.bus import BusABC
-    from can.notifier import Notifier
-    from component.can import can_bus
 
     bus = object.__new__(CanBus)
     callback = Mock(side_effect=ValueError("bad frame"))
     bus.silence = True
     bus.heartbeat_counts, bus.heartbeat_dispatch, bus.heartbeat_kernel = {}, {}, {}
     bus.listeners = {7: callback}
-    bus.bus = cast(BusABC, NS(socket=None))
-    bus.notifier = cast(Notifier, NS(exception=None))
+    bus.bus = cast("BusABC", SimpleNamespace(socket=None))
+    bus.notifier = cast("Notifier", SimpleNamespace(exception=None))
     clock = iter((10, 10.02, 10.03))
     monkeypatch.setattr(can_bus.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(can_bus.time, "time", lambda: 100)
-    message = NS(arbitration_id=7 << 5 | 1, timestamp=99.5)
+    message = SimpleNamespace(arbitration_id=7 << 5 | 1, timestamp=99.5)
     with pytest.raises(ValueError, match="bad frame"):
         read_message(bus, message)
     health = get_receive_health(bus)
@@ -143,8 +147,6 @@ def test_existing_can_callback_reports_processing_delay_without_swallowing_error
 
 
 def test_command_counts_track_socket_acceptance_not_failed_sends():
-    import can
-    from component.can import can_bus
 
     bus = object.__new__(CanBus)
     bus.bus = Mock()
@@ -176,10 +178,6 @@ def test_short_outage_is_retained_even_if_heartbeat_returns_before_log_write(tmp
 
 
 def test_socket_memory_reports_queue_pressure_and_drops_without_receiving(monkeypatch):
-    import struct
-    from unittest.mock import Mock
-
-    from component.can import can_bus
 
     monkeypatch.setattr(can_bus.sys, "platform", "linux")
     sock = Mock()

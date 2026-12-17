@@ -76,6 +76,10 @@ class IOExpander:
     # max amount of channels allowed on each ioexpander
     total_channels: int = 8
 
+    @property
+    def identifier(self) -> str:
+        return self._identifier
+
 
 ctx = create_context("io_expander", IOExpander)
 
@@ -113,7 +117,7 @@ def parse_io_expander(config: dict) -> IOExpander:
         pin.pull = Pull.UP
         device = IOExpanderInputDevice(pin, num, name)
         expander.input_devices[num] = device
-        register_device(input_device_ctx, f"{expander._identifier}.{name}", device)
+        register_device(input_device_ctx, f"{expander.identifier}.{name}", device)
 
     def on_interrupt():
         logging.getLogger(__name__).info("Interrupt triggered")

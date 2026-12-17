@@ -41,7 +41,7 @@ def make_actuator(
     name, *, inverted=False, minimum=-40, maximum=40, velocity=1, acceleration=1
 ):
     motor = SimpleNamespace(
-        axisID=0,
+        axis_id=0,
         control_mode=ControlMode.POSITION_CONTROL,
         input_mode=InputMode.TRAP_TRAJ,
         position_min=None,
@@ -70,7 +70,7 @@ def make_actuator(
 
 def make_knee_actuator(name="knee", *, x_offset=0.0):
     motor = SimpleNamespace(
-        axisID=4,
+        axis_id=4,
         control_mode=ControlMode.POSITION_CONTROL,
         input_mode=InputMode.TRAP_TRAJ,
         position_min=None,

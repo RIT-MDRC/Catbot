@@ -10,47 +10,47 @@ import logging
 from gpiozero import PWMOutputDevice
 from state_management import create_masked_context, device_action, pwm_output_device_ctx
 
-ctx = create_masked_context(pwm_output_device_ctx, "speedPin")
+ctx = create_masked_context(pwm_output_device_ctx, "speed_pin")
 
 
 @device_action(ctx)
-def get(speedPin: PWMOutputDevice) -> float:
+def get(speed_pin: PWMOutputDevice) -> float:
     """
     Get the current PWM output
 
     Args:
-        speedPin (PWMOutputDevice): the device to get the speed of
+        speed_pin (PWMOutputDevice): the device to get the speed of
     """
-    return speedPin.value
+    return speed_pin.value
 
 
 @device_action(ctx)
-def set_speed(speedPin: PWMOutputDevice, speed: int) -> float:
+def set_speed(speed_pin: PWMOutputDevice, speed: int) -> float:
     """
     Set the PWM outout to be the absolute number of the speed value
 
     Args:
-        speedPin (PWMOutputDevice): the device to set the speed of
+        speed_pin (PWMOutputDevice): the device to set the speed of
         speed (int): the speed value to set. The code will take an absolute value of the
         speed
     """
     logging.getLogger(__name__).info("Setting speed device to %s", speed)
-    speedPin.value = abs(speed)
-    return get(speedPin)
+    speed_pin.value = abs(speed)
+    return get(speed_pin)
 
 
 @device_action(ctx)
-def stop(speedPin: PWMOutputDevice) -> float:
+def stop(speed_pin: PWMOutputDevice) -> float:
     """
     Stop the PWM output
 
     Args:
-        speedPin (PWMOutputDevice): the device to stop sending PWM output
+        speed_pin (PWMOutputDevice): the device to stop sending PWM output
     """
-    speedPin.off()
-    return get(speedPin)
+    speed_pin.off()
+    return get(speed_pin)
 
 
 @device_action(ctx)
-def check_speed(speedPin: PWMOutputDevice, speed: float) -> bool:
-    return speedPin.value == speed
+def check_speed(speed_pin: PWMOutputDevice, speed: float) -> bool:
+    return speed_pin.value == speed

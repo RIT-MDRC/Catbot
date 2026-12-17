@@ -22,13 +22,6 @@ ctx = create_context("motor", (Motor,))
 @device_parser(ctx)
 def parse_motor(config):
 
-    # limit_switch_actions.on_limit_switch_activated(
-    #     motor.positive_limit_switch,
-    #     lambda: raw_motor_action.step_n(motor.raw_motor, -1),
-    # )
-    # limit_switch_actions.on_limit_switch_activated(
-    # motor.negative_limit_switch, lambda: raw_motor_action.step_n(motor.raw_motor, 1)
-    # )
     return Motor(**config)
 
 

@@ -17,11 +17,14 @@ are declared only where a floor already exists.
 """
 
 import argparse
+import importlib
 import json
+import logging
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+logger = logging.getLogger(__name__)
 DEFAULT_MANIFEST = ROOT / "verification-manifest.json"
 SCOPES = ("local", "ci-only")
 
@@ -119,18 +122,18 @@ def check_coverage_floor(step, root=ROOT):
             f"step {step['name']}: coverage {percent:.2f}% is below "
             f"the declared floor {floor}%"
         )
-    print(f"step {step['name']}: coverage {percent:.2f}% >= floor {floor}%")
+    logger.info("step %s: coverage %.2f%% >= floor %s%%", step["name"], percent, floor)
     return None
 
 
 def run_step(step, session, root=ROOT):
-    print(f"== verification step: {step['name']} ({step['scope']})", flush=True)
+    logger.info("== verification step: %s (%s)", step["name"], step["scope"])
     session.chdir(root)
     for command in step["commands"]:
         session.run(*command, external=True)
     error = check_coverage_floor(step, root=root)
     if error:
-        print(error, file=sys.stderr)
+        logger.error(error)
         return 1
     return 0
 
@@ -140,16 +143,14 @@ def run_manifest(manifest, session, names=(), include_ci_only=False, root=ROOT):
     for step in steps:
         code = run_step(step, session, root=root)
         if code != 0:
-            print(
-                f"verification failed at step {step['name']} (exit {code})",
-                file=sys.stderr,
-            )
+            logger.error("verification failed at step %s (exit %s)", step["name"], code)
             return code
-    print(f"verification passed: {len(steps)} step(s)")
+    logger.info("verification passed: %s step(s)", len(steps))
     return 0
 
 
 def main(argv=None, session=None):
+    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
     parser.add_argument(
@@ -172,11 +173,11 @@ def main(argv=None, session=None):
         manifest = load_manifest(args.manifest)
         if args.list:
             for step in manifest["steps"]:
-                print(f"{step['name']}\t{step['scope']}")
+                logger.info("%s\t%s", step["name"], step["scope"])
             return 0
         select_steps(manifest["steps"], args.steps, args.include_ci_only)
         if session is None:
-            import nox
+            nox = importlib.import_module("nox")
 
             original_argv = sys.argv
             sys.argv = [
@@ -203,8 +204,12 @@ def main(argv=None, session=None):
             root=Path(args.manifest).resolve().parent,
         )
     except ManifestError as error:
-        print(f"verification manifest error: {error}", file=sys.stderr)
-        return 2
+        return manifest_error_exit(error)
+
+
+def manifest_error_exit(error):
+    logger.error("verification manifest error: %s", error)
+    return 2
 
 
 if __name__ == "__main__":

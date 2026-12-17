@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import importlib.util
+import json
 import sys
 from concurrent.futures import Future as ConcurrentFuture
 from pathlib import Path
@@ -10,6 +11,9 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from catbot_supervisor.manual import ManualControl
+from catbot_supervisor_pi.rpi_configuration import OperationalSettings
+from catbot_supervisor_pi.scripts import ScriptRunner
 
 
 @pytest.fixture
@@ -219,7 +223,6 @@ def test_failed_enable_closes_forwarding_and_preserves_specific_reason(
 def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
     adapters, monkeypatch, tmp_path
 ):
-    import json
 
     # catbot_policy lives in catbot-orin; stub its startup/artifacts
     # modules so this supervisor test stays runnable in the Catbot tree.
@@ -589,9 +592,6 @@ def test_enable_stage_timeout_names_the_stage(adapters, stage):
 @pytest.fixture
 def enable_ports(adapters, monkeypatch):
     """Drive public adapter callbacks with real decisions and fake ROS I/O."""
-    from catbot_supervisor.manual import ManualControl
-    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
-    from catbot_supervisor_pi.scripts import ScriptRunner
 
     module, _ = adapters
     clock = [100.0]
@@ -650,7 +650,7 @@ def enable_ports(adapters, monkeypatch):
     node.body_at = node.positions_at = float("-inf")
     node.motor = Service(immediate=True)
     node.jobs = Service(immediate=False)
-    node.get_logger = lambda: Mock()
+    node.get_logger = Mock
     node.get_clock = lambda: SimpleNamespace(
         now=lambda: SimpleNamespace(nanoseconds=int(clock[0] * 1e9))
     )
@@ -819,7 +819,6 @@ def test_run_waits_for_service_discovery_before_configuring_actuators(
 
 def test_status_ages_out_orin_and_health_then_recovers(adapters, monkeypatch):
     """Stale Orin/health state must not republish as current; fresh restores."""
-    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 
     module, _ = adapters
     clock = [100.0]
@@ -832,9 +831,9 @@ def test_status_ages_out_orin_and_health_then_recovers(adapters, monkeypatch):
     node.gate.mode = module.Mode.IDLE
     node.manual = SimpleNamespace(drag_timeout=0.5, tick=lambda now, feedback: [])
     node.get_parameter = lambda name: SimpleNamespace(value=0.5)
-    node.get_logger = lambda: Mock()
+    node.get_logger = Mock
     node.get_clock = lambda: SimpleNamespace(
-        now=lambda: SimpleNamespace(to_msg=lambda: SimpleNamespace())
+        now=lambda: SimpleNamespace(to_msg=SimpleNamespace)
     )
 
     def axis(axis_id):

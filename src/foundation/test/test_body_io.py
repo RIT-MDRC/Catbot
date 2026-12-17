@@ -2,12 +2,16 @@
 
 import importlib.util
 import json
+import math
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
+from mapping_fixture import profile_values
+
+from catbot_description import load_profile, profile_hash
 
 
 @pytest.fixture
@@ -101,21 +105,21 @@ def body_io(monkeypatch):
             ordered_names=["a", "b"],
         ),
     )
-    restore_limits = module.BodyControlNode._restore_calibration_limits
-    node._restore_calibration_limits = lambda: restore_limits(node)
-    node._ready_motor_names = lambda **kwargs: (
-        module.BodyControlNode._ready_motor_names(node, **kwargs)
+    restore_limits = module.BodyControlNode.restore_calibration_limits
+    node.restore_calibration_limits = lambda: restore_limits(node)
+    node.ready_motor_names = lambda **kwargs: module.BodyControlNode.ready_motor_names(
+        node, **kwargs
     )
-    node._motor_ready = lambda *args, **kwargs: module.BodyControlNode._motor_ready(
+    node.motor_ready = lambda *args, **kwargs: module.BodyControlNode.motor_ready(
         node, *args, **kwargs
     )
-    node._execute_operator_commands = module.BodyControlNode._execute_operator_commands
-    node._retained_limits = lambda: module.BodyControlNode._retained_limits(node)
-    node._apply_parameter_sync = lambda *args: (
-        module.BodyControlNode._apply_parameter_sync(node, *args)
+    node.execute_operator_commands = module.BodyControlNode.execute_operator_commands
+    node.retained_limits = lambda: module.BodyControlNode.retained_limits(node)
+    node.apply_parameter_sync = lambda *args: (
+        module.BodyControlNode.apply_parameter_sync(node, *args)
     )
-    node._execute_restore_commands = module.BodyControlNode._execute_restore_commands
-    node._startup_readiness = lambda *args: module.BodyControlNode._startup_readiness(
+    node.execute_restore_commands = module.BodyControlNode.execute_restore_commands
+    node.startup_readiness = lambda *args: module.BodyControlNode.startup_readiness(
         node, *args
     )
     logger = SimpleNamespace(error=Mock(), info=Mock(), warning=Mock())
@@ -149,7 +153,7 @@ def test_limits_topic_reports_each_active_profile(body_io, monkeypatch):
         module.actuator_actions, "get_logical_position_limits", values.__getitem__
     )
     node.limits_publisher = SimpleNamespace(publish=Mock())
-    module.BodyControlNode._publish_limits(node)
+    module.BodyControlNode.publish_limits(node)
     assert json.loads(node.limits_publisher.publish.call_args.args[0].data) == {
         "a": [-27.0, 41.0],
         "b": [-55.0, 55.0],
@@ -163,8 +167,8 @@ def test_unconvertible_feedback_blocks_position_control_without_motor_writes(bod
     module.kinematic_values.side_effect = lambda name, *_, **__: (
         (False, float("nan"), float("nan")) if name == "b" else (True, 0.0, 0.0)
     )
-    assert node._ready_motor_names() == {"a"}
-    module.BodyControlNode._position_callback(
+    assert node.ready_motor_names() == {"a"}
+    module.BodyControlNode.position_callback(
         node, SimpleNamespace(actuator_names=["b"], positions_degrees=[0.0])
     )
     module.actuator_actions.set_target_position.assert_not_called()
@@ -186,7 +190,7 @@ def test_ready_check_samples_clock_after_each_motor_snapshot(body_io, monkeypatc
     monkeypatch.setattr(
         module.motor_actions, "get_state_snapshot", receive_before_snapshot
     )
-    assert node._ready_motor_names() == {"a", "b"}
+    assert node.ready_motor_names() == {"a", "b"}
     module.motor_actions.set_axis_state.assert_not_called()
 
 
@@ -216,7 +220,7 @@ def test_error_publisher_uses_one_snapshot_for_readiness_and_reported_state(
 
     reader = Mock(side_effect=receive_before_snapshot)
     monkeypatch.setattr(module.motor_actions, "get_state_snapshot", reader)
-    module.BodyControlNode._update_error_state(node)
+    module.BodyControlNode.update_error_state(node)
     states = node.error_state_publisher.publish.call_args.args[0].actuators
     assert [(s.actuator_name, s.ready, s.axis_state) for s in states] == [
         ("a", True, 8),
@@ -249,14 +253,13 @@ def test_readiness_still_rejects_stale_invalid_or_faulted_feedback(
     for motor in snapshots.values():
         motor.current_state = module.MotorState.CLOSED_LOOP_CONTROL
     setattr(snapshots["b"], field, value)
-    assert node._ready_motor_names() == {"a"}
+    assert node.ready_motor_names() == {"a"}
     module.motor_actions.set_axis_state.assert_not_called()
 
 
 def test_position_publisher_keeps_roster_and_logs_conversion_failure_once(
     body_io, monkeypatch
 ):
-    import math
 
     module, node, _ = body_io
     monkeypatch.setattr(
@@ -271,7 +274,7 @@ def test_position_publisher_keeps_roster_and_logs_conversion_failure_once(
         (False, math.nan, math.nan) if name == "b" else (True, 12.0, 3.0)
     )
     for _ in range(2):
-        module.BodyControlNode._publish_position_state(node)
+        module.BodyControlNode.publish_position_state(node)
     message = node.position_state_publisher.publish.call_args.args[0]
     assert [a.actuator_name for a in message.actuators] == ["a", "b"]
     assert message.actuators[0].valid and message.actuators[0].position_degrees == 12.0
@@ -283,7 +286,7 @@ def test_position_publisher_keeps_roster_and_logs_conversion_failure_once(
     assert '"b"' in node.get_logger().error.call_args.args[0]
     module.kinematic_values.side_effect = None
     module.kinematic_values.return_value = (True, 0.0, 0.0)
-    module.BodyControlNode._publish_position_state(node)
+    module.BodyControlNode.publish_position_state(node)
     assert all(
         a.valid
         for a in node.position_state_publisher.publish.call_args.args[0].actuators
@@ -292,7 +295,7 @@ def test_position_publisher_keeps_roster_and_logs_conversion_failure_once(
 
 def command(body_io, operation, names=(), state=0, value=0.0, accel_value=0.0):
     module, node, _ = body_io
-    return module.BodyControlNode._motor_command(
+    return module.BodyControlNode.motor_command(
         node,
         SimpleNamespace(
             operation=operation,
@@ -413,9 +416,9 @@ def test_send_failures_are_reported_without_any_followup_sequence(body_io):
 def test_explicit_move_allows_idle_axes_but_policy_stream_cannot_auto_arm(body_io):
     module, node, _ = body_io
     move = SimpleNamespace(actuator_names=["a"], positions_degrees=[10.0])
-    module.BodyControlNode._position_callback(node, move)
+    module.BodyControlNode.position_callback(node, move)
     module.actuator_actions.set_target_position.assert_not_called()
-    module.BodyControlNode._position_callback(node, move, auto_arm=True)
+    module.BodyControlNode.position_callback(node, move, auto_arm=True)
     module.actuator_actions.set_target_position.assert_called_once_with(
         "a", 10.0, auto_arm=True
     )
@@ -444,7 +447,7 @@ def test_explicit_move_validates_the_whole_batch_before_any_io(body_io, invalid)
         states["b"].axis_error = 1
     else:
         values[1] = float("nan")
-    module.BodyControlNode._position_callback(
+    module.BodyControlNode.position_callback(
         node,
         SimpleNamespace(actuator_names=["a", "b"], positions_degrees=values),
         auto_arm=True,
@@ -460,7 +463,7 @@ def test_emergency_latch_blocks_queued_moves_and_arm_until_idle_recovery(body_io
     for state in (8, 11, 3):
         assert not command(body_io, "state", state=state).success
     move = SimpleNamespace(actuator_names=["a"], positions_degrees=[10.0])
-    module.BodyControlNode._position_callback(node, move, auto_arm=True)
+    module.BodyControlNode.position_callback(node, move, auto_arm=True)
     module.actuator_actions.set_target_position.assert_not_called()
     assert command(body_io, "clear_errors").success
     assert node.motion_inhibited
@@ -479,7 +482,7 @@ def test_emergency_latch_blocks_queued_moves_and_arm_until_idle_recovery(body_io
         call.args[1] == module.MotorState.IDLE
         for call in module.motor_actions.set_axis_state.call_args_list
     )
-    module.BodyControlNode._position_callback(node, move, auto_arm=True)
+    module.BodyControlNode.position_callback(node, move, auto_arm=True)
     module.actuator_actions.set_target_position.assert_called_once()
 
 
@@ -524,7 +527,7 @@ def test_actuator_fault_stop_preserves_healthy_closed_loop_and_blocks_motion(
         "b", module.MotorState.IDLE
     )
     assert not command(body_io, "state", ["a"], 8).success
-    module.BodyControlNode._position_callback(
+    module.BodyControlNode.position_callback(
         node,
         SimpleNamespace(actuator_names=["a"], positions_degrees=[10.0]),
         auto_arm=True,
@@ -584,7 +587,7 @@ def test_explicit_estop_overrides_fault_stop_and_cannot_be_downgraded(body_io):
 def test_failed_explicit_move_disarms_the_selected_batch(body_io):
     module, node, _ = body_io
     module.actuator_actions.set_target_position.side_effect = [True, False]
-    module.BodyControlNode._position_callback(
+    module.BodyControlNode.position_callback(
         node,
         SimpleNamespace(actuator_names=["a", "b"], positions_degrees=[1.0, 2.0]),
         auto_arm=True,
@@ -620,7 +623,7 @@ def test_main_disarms_and_closes_can_before_context_shutdown(
     def spin(_):
         if exit_kind == "external_shutdown":
             context["ok"] = False
-            raise module.ExternalShutdownException()
+            raise module.ExternalShutdownException
         module.signal.raise_signal(getattr(module.signal, exit_kind))
 
     def shutdown():
@@ -651,7 +654,7 @@ def test_main_disarms_and_closes_can_before_context_shutdown(
 
 def test_tuning_validates_whole_batch_before_can(body_io, monkeypatch):
     module, node = body_io[:2]
-    node.get_logger = lambda: Mock()
+    node.get_logger = Mock
     set_axes(module, node, ("a",), speed=1.0, accel=1.0)
     speed = Mock(return_value=True)
     monkeypatch.setattr(module.actuator_actions, "set_trajectory_speed", speed)
@@ -659,9 +662,9 @@ def test_tuning_validates_whole_batch_before_can(body_io, monkeypatch):
         SimpleNamespace(name="a.speed_motor_turns_s", value=2.0),
         SimpleNamespace(name="a.accel_motor_turns_s2", value=-1.0),
     ]
-    assert not module.BodyControlNode._tune(node, bad).successful
+    assert not module.BodyControlNode.tune(node, bad).successful
     speed.assert_not_called()
-    assert module.BodyControlNode._tune(
+    assert module.BodyControlNode.tune(
         node, [SimpleNamespace(name="a.speed_motor_turns_s", value=2.0)]
     ).successful
     speed.assert_called_once_with("a", 2.0, "motor_turns_per_second")
@@ -670,7 +673,7 @@ def test_tuning_validates_whole_batch_before_can(body_io, monkeypatch):
 
 def test_operator_tuning_rejects_unexpected_restore_command(body_io, monkeypatch):
     module, node = body_io[:2]
-    node.get_logger = lambda: Mock()
+    node.get_logger = Mock
     set_axes(module, node, ("a",), speed=1.0, accel=1.0)
     speed = Mock(return_value=True)
     acceleration = Mock(return_value=True)
@@ -690,7 +693,7 @@ def test_operator_tuning_rejects_unexpected_restore_command(body_io, monkeypatch
         ),
     )
 
-    result = module.BodyControlNode._tune(
+    result = module.BodyControlNode.tune(
         node, [SimpleNamespace(name="a.speed_motor_turns_s", value=2.0)]
     )
 
@@ -707,7 +710,7 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
     body_io, monkeypatch
 ):
     module, node = body_io[:2]
-    node.get_logger = lambda: Mock()
+    node.get_logger = Mock
     set_axes(
         module,
         node,
@@ -723,7 +726,7 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
         SimpleNamespace(name="flexion.speed_motor_turns_s", value=4.0),
         SimpleNamespace(name="knee.accel_motor_turns_s2", value=5.0),
     ]
-    assert module.BodyControlNode._tune(node, params).successful
+    assert module.BodyControlNode.tune(node, params).successful
     assert {call.args[0] for call in speed.call_args_list} == set(
         module.JOINT_GROUPS["flexion"]
     )
@@ -733,7 +736,7 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
     assert node.tuning_reconciler.tuning["flexion.speed_motor_turns_s"] == 4.0
     assert node.tuning_reconciler.tuning["knee.accel_motor_turns_s2"] == 5.0
     speed.reset_mock()
-    assert not module.BodyControlNode._tune(
+    assert not module.BodyControlNode.tune(
         node,
         [
             SimpleNamespace(name="flexion.speed_motor_turns_s", value=4.0),
@@ -745,11 +748,11 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
 
 def test_group_speed_failure_reports_partial_can_writes(body_io, monkeypatch):
     module, node = body_io[:2]
-    node.get_logger = lambda: Mock()
+    node.get_logger = Mock
     set_axes(module, node, module.JOINT_GROUPS["knee"])
     send = Mock(side_effect=[True, False])
     monkeypatch.setattr(module.actuator_actions, "set_trajectory_speed", send)
-    result = module.BodyControlNode._tune(
+    result = module.BodyControlNode.tune(
         node, [SimpleNamespace(name="knee.speed_motor_turns_s", value=3.0)]
     )
     assert not result.successful
@@ -768,7 +771,7 @@ def test_reboot_checks_disarm_and_attempts_each_selected_board(body_io, monkeypa
     request = SimpleNamespace(actuator_names=["a", "b", "3"], all_controllers=False)
     response = SimpleNamespace(sent_boards=[], success=False)
     axes["3"].current_state = module.MotorState.CLOSED_LOOP_CONTROL
-    reboot = module.BodyControlNode._reboot_controllers
+    reboot = module.BodyControlNode.reboot_controllers
     reboot(node, request, response)
     send.assert_not_called()
     axes["3"].current_state = module.MotorState.IDLE
@@ -786,7 +789,7 @@ def test_node_configuration_reaches_every_motor_and_readiness(body_io, monkeypat
     )
     configure = Mock()
     monkeypatch.setattr(module.motor_actions, "set_feedback_timeouts", configure)
-    module.BodyControlNode._configure_operational_limits(node)
+    module.BodyControlNode.configure_operational_limits(node)
     assert configure.call_args_list == [
         call("a", 1.0, 0.4, 0.5),
         call("b", 1.0, 0.4, 0.5),
@@ -795,9 +798,9 @@ def test_node_configuration_reaches_every_motor_and_readiness(body_io, monkeypat
         sample.current_state = module.MotorState.CLOSED_LOOP_CONTROL
         sample.last_heartbeat_time = 9.4
         sample.last_encoder_estimate_time = 9.8
-    assert node._ready_motor_names() == {"a", "b"}
+    assert node.ready_motor_names() == {"a", "b"}
     snapshots["b"].last_heartbeat_time = 9.0
-    assert node._ready_motor_names() == {"a"}
+    assert node.ready_motor_names() == {"a"}
 
 
 @pytest.mark.parametrize("value", [0.0, -1.0, float("nan"), float("inf")])
@@ -809,7 +812,7 @@ def test_node_rejects_invalid_timeout_before_motor_changes(body_io, monkeypatch,
     configure = Mock()
     monkeypatch.setattr(module.motor_actions, "set_feedback_timeouts", configure)
     with pytest.raises(ValueError, match="encoder_timeout_seconds"):
-        module.BodyControlNode._configure_operational_limits(node)
+        module.BodyControlNode.configure_operational_limits(node)
     configure.assert_not_called()
 
 
@@ -822,7 +825,7 @@ def test_reboot_uses_configured_sparse_axis_board_group(body_io, monkeypatch):
     monkeypatch.setattr(module.motor_actions, "reboot", send)
     response = SimpleNamespace(sent_boards=[], success=False)
     request = SimpleNamespace(actuator_names=["b"], all_controllers=False)
-    module.BodyControlNode._reboot_controllers(node, request, response)
+    module.BodyControlNode.reboot_controllers(node, request, response)
     assert response.success
     assert response.sent_boards == [7]
     send.assert_called_once_with("a")
@@ -830,9 +833,6 @@ def test_reboot_uses_configured_sparse_axis_board_group(body_io, monkeypatch):
 
 @pytest.fixture
 def wired_profile():
-    from mapping_fixture import profile_values
-
-    from catbot_description import load_profile
 
     profile = profile_values()
     profile["foundation"] = {
@@ -844,7 +844,6 @@ def wired_profile():
 def test_profile_is_configured_before_its_hash_is_published(
     body_io, monkeypatch, wired_profile
 ):
-    from catbot_description import profile_hash
 
     module, node, _ = body_io
     profile = wired_profile
@@ -860,7 +859,7 @@ def test_profile_is_configured_before_its_hash_is_published(
         node.create_publisher.assert_not_called()
 
     monkeypatch.setattr(module, "configure_device", configure)
-    module.BodyControlNode._configure_hardware(node, "", json.dumps(profile))
+    module.BodyControlNode.configure_hardware(node, "", json.dumps(profile))
     assert set(configured[0]["actuator"]) == {
         joint["actuator_name"] for joint in profile["joints"].values()
     }
@@ -882,7 +881,7 @@ def test_failed_profile_configuration_does_not_advertise_agreement(
         module, "configure_device", Mock(side_effect=RuntimeError("CAN unavailable"))
     )
     with pytest.raises(RuntimeError, match="CAN unavailable"):
-        module.BodyControlNode._configure_hardware(node, "", json.dumps(wired_profile))
+        module.BodyControlNode.configure_hardware(node, "", json.dumps(wired_profile))
     node.create_publisher.assert_not_called()
 
 
@@ -891,14 +890,14 @@ def test_legacy_hardware_file_does_not_claim_profile_agreement(body_io, monkeypa
     node.create_publisher = Mock()
     configure = Mock()
     monkeypatch.setattr(module, "configure_device", configure)
-    module.BodyControlNode._configure_hardware(node, "/hardware/custom.json", "")
+    module.BodyControlNode.configure_hardware(node, "/hardware/custom.json", "")
     configure.assert_called_once_with("/hardware/custom.json")
     node.create_publisher.assert_not_called()
 
 
 def test_trajectory_defaults_pushed_once_when_all_axes_fresh_and_idle(body_io):
     module, node, snapshots = body_io
-    push = module.BodyControlNode._push_trajectory_defaults_once
+    push = module.BodyControlNode.push_trajectory_defaults_once
     # Stale heartbeat: no push yet.
     snapshots["b"].last_heartbeat_time = 0.0
     push(node, snapshots, 10.1)
@@ -922,7 +921,7 @@ def test_trajectory_defaults_pushed_once_when_all_axes_fresh_and_idle(body_io):
 def test_trajectory_defaults_failure_logs_and_retries(body_io):
     module, node, snapshots = body_io
     module.actuator_actions.configure_trajectory_default.side_effect = [True, False]
-    push = module.BodyControlNode._push_trajectory_defaults_once
+    push = module.BodyControlNode.push_trajectory_defaults_once
     push(node, snapshots, 10.1)
     assert not node.tuning_reconciler.trajectory_defaults_pushed
     assert "b" in node.tuning_reconciler.trajectory_defaults_error
@@ -983,7 +982,7 @@ def test_failed_cap_send_still_restores_partially_configured_axes(body_io, monke
         value=3.0,
         accel_value=2.0,
     )
-    result = module.BodyControlNode._motor_command(node, request, SimpleNamespace())
+    result = module.BodyControlNode.motor_command(node, request, SimpleNamespace())
     assert not result.success
     assert node.tuning_reconciler.calibration_capped == {"a", "b"}
     assert command(body_io, "emergency").success
@@ -1021,7 +1020,7 @@ def test_shutdown_restores_caps_before_closing_can(body_io, monkeypatch):
 def test_foundation_startup_does_not_overwrite_caps_between_calibration_states(body_io):
     module, node, snapshots = body_io
     node.tuning_reconciler.calibration_capped.add("a")
-    module.BodyControlNode._push_trajectory_defaults_once(node, snapshots, 10.1)
+    module.BodyControlNode.push_trajectory_defaults_once(node, snapshots, 10.1)
     module.actuator_actions.configure_trajectory_default.assert_not_called()
 
 
@@ -1049,7 +1048,7 @@ def test_trajectory_default_reset_syncs_tuning_parameters(body_io, monkeypatch):
     def set_parameters(parameters):
         sent.extend(parameters)
         # Mirror rclpy invoking the on-set callback during set_parameters.
-        result = module.BodyControlNode._tune(node, parameters)
+        result = module.BodyControlNode.tune(node, parameters)
         return [result for _ in parameters]
 
     node.set_parameters = set_parameters
@@ -1089,7 +1088,7 @@ def test_tuning_sync_recomputes_mixed_group_and_skips_when_current(
         sent.extend(parameters)
         or [SimpleNamespace(successful=True) for _ in parameters]
     )
-    module.BodyControlNode._sync_tuning_parameters(node)
+    module.BodyControlNode.sync_tuning_parameters(node)
     # Per-axis change made the group mixed; only drifted values are sent.
     assert {(p.name, p.value) for p in sent} == {
         (f"{node.actuator_names[2]}.speed_motor_turns_s", 5.0),
@@ -1097,5 +1096,5 @@ def test_tuning_sync_recomputes_mixed_group_and_skips_when_current(
     }
     assert node.tuning_reconciler.tuning["flexion.speed_motor_turns_s"] == -1.0
     sent.clear()
-    module.BodyControlNode._sync_tuning_parameters(node)
+    module.BodyControlNode.sync_tuning_parameters(node)
     assert sent == []

@@ -1,4 +1,4 @@
-from glob import glob
+from pathlib import Path
 
 from setuptools import find_packages, setup
 
@@ -12,7 +12,10 @@ setup(
             ["resource/catbot_supervisor_pi"],
         ),
         ("share/catbot_supervisor_pi", ["package.xml"]),
-        ("share/catbot_supervisor_pi/launch", glob("launch/*.launch.py")),
+        (
+            "share/catbot_supervisor_pi/launch",
+            sorted(str(p) for p in Path("launch").glob("*.launch.py")),
+        ),
     ],
     install_requires=["setuptools"],
     zip_safe=True,

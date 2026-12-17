@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 from catbot_supervisor_pi.rpi_configuration import RPI_DEFAULTS
-from defusedxml import ElementTree as ET
+from defusedxml import ElementTree
 from foundation.configuration import FOUNDATION_DEFAULTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,7 +39,7 @@ def validate_manifest(manifest, root=ROOT):
     for pkg in manifest["pi_packages"] + manifest["common_packages"]:
         package_xml = root / pkg["root"] / "package.xml"
         assert package_xml.is_file(), f"missing {package_xml}"
-        declared = ET.parse(package_xml).getroot().findtext("name")
+        declared = ElementTree.parse(package_xml).getroot().findtext("name")
         assert declared == pkg["name"], (
             f"{package_xml} declares {declared}, manifest says {pkg['name']}"
         )
@@ -54,7 +54,7 @@ def validate_manifest(manifest, root=ROOT):
     # under src/ (real Pi packages plus common symlinks): no Orin
     # packages, nothing missing, nothing stale.
     discovered = {
-        ET.parse(path).getroot().findtext("name")
+        ElementTree.parse(path).getroot().findtext("name")
         for path in (root / "src").glob("*/package.xml")
     }
     assert set(names) == discovered, (
