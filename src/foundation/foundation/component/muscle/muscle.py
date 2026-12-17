@@ -1,10 +1,8 @@
 import logging
 from dataclasses import dataclass
-from typing import Annotated
 
 from gpiozero import DigitalOutputDevice
 from state_management import (
-    Identifier,
     create_generic_context,
     device,
     device_action,
@@ -24,8 +22,8 @@ class MuscleObj:
         valve (str): the name of the valve
     """
 
-    pressure: Annotated[AnalogInputDevice, Identifier(pressure_actions.ctx)]
-    valve: Annotated[DigitalOutputDevice, Identifier(valve_actions.ctx)]
+    pressure: pressure_actions.Pressure
+    valve: valve_actions.Valve
     pressure_threshold: int = 0.3
 
     def __getitem__(self, key):

@@ -4,11 +4,21 @@
 This module is used to control the step pin and direction pin of a motor used by the raw_motor module.
 """
 
+from typing import Annotated
+
 from gpiozero import DigitalOutputDevice
-from state_management import create_masked_context, device_action, output_device_ctx
+from state_management import (
+    Identifier,
+    create_masked_context,
+    device_action,
+    output_device_ctx,
+)
 
 step_ctx = create_masked_context(output_device_ctx, "stepPin")
 direction_ctx = create_masked_context(output_device_ctx, "directionPin")
+
+StepPin = Annotated[DigitalOutputDevice, Identifier(step_ctx)]
+DirectionPin = Annotated[DigitalOutputDevice, Identifier(direction_ctx)]
 
 
 @device_action(step_ctx)

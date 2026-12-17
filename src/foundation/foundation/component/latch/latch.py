@@ -1,11 +1,9 @@
 import logging
 from dataclasses import dataclass, field
 from time import sleep
-from typing import Annotated
 
 from gpiozero import DigitalOutputDevice
 from state_management import (
-    Identifier,
     create_generic_context,
     device,
     device_parser,
@@ -77,23 +75,13 @@ class VirtualDigitalOutputDevice:
 @dataclass
 class Latch:
     pins: dict[str, int]
+    data: latch_pin_actions.DataPin
+    enab: latch_pin_actions.EnabPin
+    addr_1: latch_pin_actions.AddrPin
+    addr_2: latch_pin_actions.AddrPin
+    addr_3: latch_pin_actions.AddrPin
     queue: list[tuple[str, int]] = field(default_factory=list)
     lock: bool = False
-    data: Annotated[DigitalOutputDevice, Identifier(latch_pin_actions.data_pin_ctx)] = (
-        field(kw_only=True)
-    )
-    enab: Annotated[DigitalOutputDevice, Identifier(latch_pin_actions.enab_pin_ctx)] = (
-        field(kw_only=True)
-    )
-    addr_1: Annotated[
-        DigitalOutputDevice, Identifier(latch_pin_actions.addr_pin_ctx)
-    ] = field(kw_only=True)
-    addr_2: Annotated[
-        DigitalOutputDevice, Identifier(latch_pin_actions.addr_pin_ctx)
-    ] = field(kw_only=True)
-    addr_3: Annotated[
-        DigitalOutputDevice, Identifier(latch_pin_actions.addr_pin_ctx)
-    ] = field(kw_only=True)
     _identifier: str = field(default="latch")
 
     def set(self, addr: str, state: int) -> None:

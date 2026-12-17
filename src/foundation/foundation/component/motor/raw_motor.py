@@ -29,17 +29,15 @@ from .pin import step_pin_action
 class RawMotor:
     """A data class for a raw motor."""
 
+    step_pin: step_pin_action.StepPin
+    direction_pin: step_pin_action.DirectionPin
     high_duration: float = 0  # seconds but can basically be zero.
     low_duration: float = 0  # seconds but can basically be zero.
-    step_pin: Annotated[DigitalOutputDevice, Identifier(step_pin_action.step_ctx)] = (
-        field(kw_only=True)
-    )
-    direction_pin: Annotated[
-        DigitalOutputDevice, Identifier(step_pin_action.direction_ctx)
-    ] = field(kw_only=True)
 
 
 ctx = create_context("raw_motor", (RawMotor,))
+
+RawMotorDevice = Annotated[RawMotor, Identifier(ctx)]
 
 
 @device_parser(ctx)

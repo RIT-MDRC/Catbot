@@ -45,7 +45,7 @@ class ODriveMotor:
     axisID: int
     control_mode: ControlMode
     input_mode: InputMode
-    bus: Annotated[can_actions.CanBus, Identifier(can_actions.ctx)]
+    bus: can_actions.CanBusDevice
     position_min: float | None = None
     position_max: float | None = None
 
@@ -281,6 +281,8 @@ def get_error_num(error):
 # region Device Actions
 
 ctx = create_generic_context("odrive_motor", [ODriveMotor])
+
+ODriveMotorDevice = Annotated[ODriveMotor, Identifier(ctx)]
 
 
 @device_parser(ctx)

@@ -1,4 +1,11 @@
-from state_management import create_generic_context, device_action, device_parser
+from typing import Annotated
+
+from state_management import (
+    Identifier,
+    create_generic_context,
+    device_action,
+    device_parser,
+)
 from state_management.utils import FakeSMBus as SMBus
 from state_management.utils import is_dev
 
@@ -6,6 +13,8 @@ if not is_dev():
     from smbus2 import SMBus
 
 ctx = create_generic_context("smbus2", (SMBus,))
+
+I2cBus = Annotated[SMBus, Identifier(ctx)]
 
 
 @device_parser(ctx)

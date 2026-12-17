@@ -1,6 +1,5 @@
 import logging
 from dataclasses import dataclass, field
-from typing import Annotated
 
 import board
 import busio
@@ -8,7 +7,6 @@ from adafruit_mcp230xx.mcp23017 import MCP23017, DigitalInOut
 from digitalio import Direction, Pull
 from gpiozero import DigitalInputDevice
 from state_management import (
-    Identifier,
     create_context,
     device,
     device_parser,
@@ -57,7 +55,7 @@ class IOExpander:
     config schema:
     {
         address: str = i2c address of the device i.e. "0x20",
-        interrupt_pin: Annotated[DigitalInputDevice, Identifier(input_device_ctx)],
+        interrupt_pin: interrupt_pin_action.InterruptPin,
         input_channels = {
             [name: str]: int = pin identifier and pin number
         }
@@ -71,7 +69,7 @@ class IOExpander:
 
     address: int  # hex address type is string in pinconfig.json
     input_channels: dict[str, int]  # {name: pin number}
-    interrupt_pin: Annotated[DigitalInputDevice, Identifier(interrupt_pin_action.ctx)]
+    interrupt_pin: interrupt_pin_action.InterruptPin
     input_devices: list[IOExpanderInputDevice] = field(default_factory=list)
 
     # max amount of channels allowed on each ioexpander

@@ -1,11 +1,9 @@
 import logging
 from dataclasses import dataclass
-from typing import Annotated
 
 from component.smbus import smbus_actions
 from smbus2 import i2c_msg
 from state_management import (
-    Identifier,
     create_context,
     device,
     device_parser,
@@ -43,7 +41,7 @@ class ADC:
     input_devices: dict
     power_down: int
     _identifier: str
-    i2c: Annotated[smbus_actions.SMBus, Identifier(smbus_actions.ctx)]
+    i2c: smbus_actions.I2cBus
 
     def read_data(self, register: list) -> int:
         """

@@ -1,9 +1,17 @@
 import logging
+from typing import Annotated
 
 from gpiozero import DigitalOutputDevice
-from state_management import create_masked_context, device_action, output_device_ctx
+from state_management import (
+    Identifier,
+    create_masked_context,
+    device_action,
+    output_device_ctx,
+)
 
 ctx = create_masked_context(output_device_ctx, "valve")
+
+Valve = Annotated[DigitalOutputDevice, Identifier(ctx)]
 
 
 @device_action(ctx)

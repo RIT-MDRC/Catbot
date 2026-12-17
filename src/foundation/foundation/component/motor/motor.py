@@ -1,8 +1,6 @@
 from dataclasses import dataclass
-from typing import Annotated
 
 from state_management import (
-    Identifier,
     create_context,
     device,
     device_action,
@@ -15,7 +13,7 @@ from . import raw_motor_actions
 @device
 @dataclass
 class Motor:
-    raw_motor: Annotated[raw_motor_actions.RawMotor, Identifier(raw_motor_actions.ctx)]
+    raw_motor: raw_motor_actions.RawMotorDevice
 
 
 ctx = create_context("motor", (Motor,))
