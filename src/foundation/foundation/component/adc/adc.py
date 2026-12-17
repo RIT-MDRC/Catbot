@@ -19,9 +19,10 @@ class ADCAnalogInputDevice:
     address: int
 
     def __init__(self, adc, address):
-        """
-        Address: int = address of the device on the adc (not including the adc address)
-        adc: ADC = ADC object
+        """Create a channel.
+
+        Address: int = address of the device on the adc (not including
+        the adc address). adc: ADC = ADC object.
         """
         self.adc = adc
         self.address = address
@@ -34,9 +35,7 @@ class ADCAnalogInputDevice:
 @device
 @dataclass
 class ADC:
-    """
-    Analog to Digital Converter
-    """
+    """Analog to Digital Converter."""
 
     address: int
     input_devices: dict
@@ -45,8 +44,7 @@ class ADC:
     i2c: smbus_actions.I2cBus
 
     def read_data(self, register: list) -> int:
-        """
-        Get the degrees from the adc device.
+        """Get the degrees from the adc device.
 
         :param register: list = register to read from
         :return: int = value read
@@ -61,8 +59,7 @@ ctx = create_context("adc", ADC)
 
 @device_parser(ctx)
 def parse_adc(config: dict):
-    """
-    Parse a new adc device.
+    """Parse a new adc device.
 
     Config:
     {
@@ -116,8 +113,7 @@ def parse_adc(config: dict):
 
 
 def channel_to_adc_addr(channel: int) -> int:
-    """
-    NOTE: channel will be mapped to the following due to the hardware:
+    """NOTE: channel will be mapped to the following due to the hardware:
     CH0 -> 000 (A0)
     CH1 -> 010 (A2)
     CH2 -> 100 (A4)

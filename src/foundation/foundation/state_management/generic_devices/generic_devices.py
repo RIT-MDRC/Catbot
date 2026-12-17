@@ -34,8 +34,7 @@ returns: (device_action, register_device, get_device,
 
 @device_parser(input_device_ctx)
 def parse_input_device(config):
-    """
-    Parse a new input device.
+    """Parse a new input device.
 
     Args:
         pin_num (int): the pin number of the device
@@ -73,8 +72,7 @@ returns: (device_action, register_device, get_device,
 
 @device_parser(output_device_ctx)
 def parse_output_device(config):
-    """
-    Parse a new output device.
+    """Parse a new output device.
 
     Args:
         pin_num (int): the pin number of the device
@@ -99,8 +97,7 @@ pwm_output_device_ctx = create_generic_context(
 
 @device_parser(pwm_output_device_ctx)
 def parse_pwm_output_device(config):
-    """
-    Parse a new pwm output device.
+    """Parse a new pwm output device.
 
     Args:
         pin_num (int): the pin number of the device
@@ -135,8 +132,7 @@ analog_input_device_ctx = create_generic_context(
 
 @device_parser(analog_input_device_ctx)
 def parse_analog_input_device(config):
-    """
-    Parse a new pwm output device.
+    """Parse a new pwm output device.
 
     Args:
         pin_num (int): the pin number of the device
