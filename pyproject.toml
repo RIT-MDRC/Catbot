@@ -34,9 +34,11 @@ package = false
 [tool.ty]
 baseline = "ty-baseline.json"
 
+[tool.ty.src]
+exclude = ["src/foundation/foundation/samples/**", "external/**"]
+
 [tool.ty.environment]
 extra-paths = ["./typings"]
-# ROS packages have their own source roots; Foundation also runs scripts directly.
 root = [
     "./src/catbot_description",
     "./src/foundation",

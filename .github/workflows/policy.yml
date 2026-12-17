@@ -35,6 +35,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
       - name: Initialize shared catbot-common packages
         run: |
           git -c safe.directory="$GITHUB_WORKSPACE" -c url.https://github.com/.insteadOf=git@github.com: submodule update --init external/catbot-common
@@ -48,6 +50,15 @@ jobs:
         run: uv run --locked --group dev ruff format --check .
       - name: Inline suppression ban
         run: python3 scripts/check_suppression_ban.py
+      - name: ty check
+        run: uv run --locked --group dev ty check --baseline ty-baseline.json
+      - name: ty baseline growth check
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=50 origin "${{ github.base_ref }}"
+          base="$(git merge-base HEAD "origin/${{ github.base_ref }}")"
+          git show "$base:ty-baseline.json" > /tmp/ty-baseline-base.json
+          python3 scripts/check_ty_baseline.py /tmp/ty-baseline-base.json ty-baseline.json
   ros:
     runs-on: ubuntu-22.04
     container: ros:humble-ros-base-jammy
