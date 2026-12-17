@@ -22,7 +22,8 @@ class MotionQuantity:
 
     def __post_init__(self):
         if not isinstance(self.value, (int, float)) or not math.isfinite(self.value):
-            raise ValueError("motion quantity value must be finite")
+            msg = "motion quantity value must be finite"
+            raise ValueError(msg)
 
 
 @dataclass(frozen=True)
@@ -46,12 +47,15 @@ class BallscrewLinkage:
             or not math.isfinite(value)
             for value in dimensions
         ):
-            raise ValueError("linkage dimensions must be finite numbers")
+            msg = "linkage dimensions must be finite numbers"
+            raise ValueError(msg)
         if self.L1 <= 0 or self.L2 <= 0 or self.B < 0:
-            raise ValueError("invalid linkage dimensions")
+            msg = "invalid linkage dimensions"
+            raise ValueError(msg)
         pitch = ballscrew_pitch_centimeters(self)
         if pitch <= 0:
-            raise ValueError("ballscrew travel must be a positive magnitude")
+            msg = "ballscrew travel must be a positive magnitude"
+            raise ValueError(msg)
         length_centimeters(self.x_offset, "x_offset")
 
 
@@ -70,7 +74,8 @@ class ActuatorMotionProfile:
 
     def __post_init__(self):
         if type(self.inverted) is not bool:
-            raise ValueError("inverted must be a boolean")
+            msg = "inverted must be a boolean"
+            raise ValueError(msg)
         ratio = self.motor_turns_per_actuator_turn
         if self.ballscrew_linkage is None:
             if (
@@ -79,24 +84,25 @@ class ActuatorMotionProfile:
                 or not math.isfinite(ratio)
                 or ratio <= 0
             ):
-                raise ValueError(
-                    "motor_turns_per_actuator_turn must be finite and positive"
-                )
+                msg = "motor_turns_per_actuator_turn must be finite and positive"
+                raise ValueError(msg)
         elif ratio is not None:
-            raise ValueError(
-                "nonlinear profiles may not define motor_turns_per_actuator_turn"
-            )
+            msg = "nonlinear profiles may not define motor_turns_per_actuator_turn"
+            raise ValueError(msg)
         minimum = position_to_degrees(self, self.position_min)
         maximum = position_to_degrees(self, self.position_max)
         if minimum >= maximum:
-            raise ValueError("position_min must be less than position_max")
+            msg = "position_min must be less than position_max"
+            raise ValueError(msg)
         if self.ballscrew_linkage is not None:
             actuator_x(minimum, self.ballscrew_linkage)
             actuator_x(maximum, self.ballscrew_linkage)
         if velocity_to_motor_turns(self, self.trajectory_velocity) <= 0:
-            raise ValueError("trajectory_velocity must be a positive magnitude")
+            msg = "trajectory_velocity must be a positive magnitude"
+            raise ValueError(msg)
         if acceleration_to_motor_turns(self, self.trajectory_acceleration) <= 0:
-            raise ValueError("trajectory_acceleration must be a positive magnitude")
+            msg = "trajectory_acceleration must be a positive magnitude"
+            raise ValueError(msg)
 
 
 ctx = create_context("actuator_motion_profile", (ActuatorMotionProfile,))
@@ -112,7 +118,8 @@ def get_profile(profile: ActuatorMotionProfile) -> ActuatorMotionProfile:
 
 def _quantity(value, field: str) -> MotionQuantity:
     if not isinstance(value, dict) or set(value) != {"value", "unit"}:
-        raise ValueError(f'{field} must contain exactly "value" and "unit"')
+        msg = f'{field} must contain exactly "value" and "unit"'
+        raise ValueError(msg)
     return MotionQuantity(**value)
 
 
@@ -148,7 +155,8 @@ def ballscrew_pitch_centimeters(linkage: BallscrewLinkage) -> float:
         return quantity.value / 10.0
     if quantity.unit == "centimeters":
         return quantity.value
-    raise ValueError(f'unsupported ballscrew travel unit "{quantity.unit}"')
+    msg = f'unsupported ballscrew travel unit "{quantity.unit}"'
+    raise ValueError(msg)
 
 
 def length_centimeters(quantity: MotionQuantity, field_name: str) -> float:
@@ -157,7 +165,8 @@ def length_centimeters(quantity: MotionQuantity, field_name: str) -> float:
         return quantity.value / 10.0
     if quantity.unit == "centimeters":
         return quantity.value
-    raise ValueError(f'unsupported {field_name} unit "{quantity.unit}"')
+    msg = f'unsupported {field_name} unit "{quantity.unit}"'
+    raise ValueError(msg)
 
 
 def actuator_x(angle_degrees: float, linkage: BallscrewLinkage) -> float:
@@ -165,7 +174,8 @@ def actuator_x(angle_degrees: float, linkage: BallscrewLinkage) -> float:
     angle = math.radians(angle_degrees)
     radicand = linkage.L2**2 - (linkage.B - linkage.L1 * math.cos(angle)) ** 2
     if radicand < -1e-10:
-        raise ValueError("unreachable knee angle")
+        msg = "unreachable knee angle"
+        raise ValueError(msg)
     return -linkage.L1 * math.sin(angle) - linkage.A + math.sqrt(max(radicand, 0.0))
 
 
@@ -173,10 +183,12 @@ def knee_angle(displacement: float, linkage: BallscrewLinkage) -> float:
     """Map ballscrew displacement in centimeters to knee angle in degrees."""
     distance = math.hypot(linkage.A + displacement, linkage.B)
     if distance == 0:
-        raise ValueError("invalid linkage dimensions")
+        msg = "invalid linkage dimensions"
+        raise ValueError(msg)
     cosine = (linkage.L1**2 + distance**2 - linkage.L2**2) / (2 * linkage.L1 * distance)
     if abs(cosine) > 1 + 1e-10:
-        raise ValueError("unreachable linkage configuration")
+        msg = "unreachable linkage configuration"
+        raise ValueError(msg)
     theta = math.atan2(linkage.B, linkage.A + displacement)
     alpha = math.acos(max(-1.0, min(1.0, cosine)))
     return math.degrees(theta + alpha) - 90.0
@@ -192,11 +204,11 @@ def position_to_degrees(
         return quantity.value * 360.0
     if quantity.unit == "motor_turns":
         if profile.motor_turns_per_actuator_turn is None:
-            raise ValueError(
-                "motor-turn logical bounds are invalid for nonlinear profiles"
-            )
+            msg = "motor-turn logical bounds are invalid for nonlinear profiles"
+            raise ValueError(msg)
         return quantity.value * 360.0 / profile.motor_turns_per_actuator_turn
-    raise ValueError(f'unsupported position unit "{quantity.unit}"')
+    msg = f'unsupported position unit "{quantity.unit}"'
+    raise ValueError(msg)
 
 
 def position_to_actuator_turns(
@@ -204,7 +216,8 @@ def position_to_actuator_turns(
 ) -> float:
     """Convert a logical position quantity to actuator turns."""
     if profile.motor_turns_per_actuator_turn is None:
-        raise ValueError("actuator-turn conversion is invalid for nonlinear profiles")
+        msg = "actuator-turn conversion is invalid for nonlinear profiles"
+        raise ValueError(msg)
     return position_to_degrees(profile, quantity) / 360.0
 
 
@@ -215,18 +228,19 @@ def velocity_to_motor_turns(
     ratio = profile.motor_turns_per_actuator_turn
     if quantity.unit == "degrees_per_second":
         if ratio is None:
-            raise ValueError(
-                "degree velocity needs a knee position for nonlinear profiles"
-            )
+            msg = "degree velocity needs a knee position for nonlinear profiles"
+            raise ValueError(msg)
         value = quantity.value * ratio / 360.0
     elif quantity.unit == "actuator_turns_per_second":
         if ratio is None:
-            raise ValueError("actuator velocity is unsupported for nonlinear profiles")
+            msg = "actuator velocity is unsupported for nonlinear profiles"
+            raise ValueError(msg)
         value = quantity.value * ratio
     elif quantity.unit == "motor_turns_per_second":
         value = quantity.value
     else:
-        raise ValueError(f'unsupported velocity unit "{quantity.unit}"')
+        msg = f'unsupported velocity unit "{quantity.unit}"'
+        raise ValueError(msg)
     return value
 
 
@@ -237,18 +251,17 @@ def acceleration_to_motor_turns(
     ratio = profile.motor_turns_per_actuator_turn
     if quantity.unit == "degrees_per_second_squared":
         if ratio is None:
-            raise ValueError(
-                "degree acceleration is unsupported for nonlinear profiles"
-            )
+            msg = "degree acceleration is unsupported for nonlinear profiles"
+            raise ValueError(msg)
         value = quantity.value * ratio / 360.0
     elif quantity.unit == "actuator_turns_per_second_squared":
         if ratio is None:
-            raise ValueError(
-                "actuator acceleration is unsupported for nonlinear profiles"
-            )
+            msg = "actuator acceleration is unsupported for nonlinear profiles"
+            raise ValueError(msg)
         value = quantity.value * ratio
     elif quantity.unit == "motor_turns_per_second_squared":
         value = quantity.value
     else:
-        raise ValueError(f'unsupported acceleration unit "{quantity.unit}"')
+        msg = f'unsupported acceleration unit "{quantity.unit}"'
+        raise ValueError(msg)
     return value

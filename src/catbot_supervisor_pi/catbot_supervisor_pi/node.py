@@ -122,14 +122,16 @@ class RpiSupervisor(Node):
             )
             or self.min_headroom > 100
         ):
-            raise ValueError("Invalid Pi health/body limits")
+            msg = "Invalid Pi health/body limits"
+            raise ValueError(msg)
         self.names = tuple(param("actuator_names", [""]))
         if (
             not self.names
             or any(not n for n in self.names)
             or len(set(self.names)) != len(self.names)
         ):
-            raise ValueError("Configure the complete unique actuator_names roster")
+            msg = "Configure the complete unique actuator_names roster"
+            raise ValueError(msg)
         self.axis_ids = tuple(param("actuator_axis_ids", list(range(len(self.names)))))
         if (
             len(self.axis_ids) != len(self.names)
@@ -139,18 +141,16 @@ class RpiSupervisor(Node):
                 for axis in self.axis_ids
             )
         ):
-            raise ValueError(
-                "actuator_axis_ids must be unique CAN axis IDs matching the roster"
-            )
+            msg = "actuator_axis_ids must be unique CAN axis IDs matching the roster"
+            raise ValueError(msg)
         board_axes = tuple(
             param("controller_reboot_axes", [axis & ~1 for axis in self.axis_ids])
         )
         if len(board_axes) != len(self.axis_ids) or any(
             axis not in self.axis_ids for axis in board_axes
         ):
-            raise ValueError(
-                "controller_reboot_axes must name configured board representatives"
-            )
+            msg = "controller_reboot_axes must name configured board representatives"
+            raise ValueError(msg)
         self.controller_boards = dict(zip(self.axis_ids, board_axes, strict=True))
         self.health = PiHealth(
             str(param("network_interface", "eth0")), int(param("foundation_pid", 0))
@@ -187,7 +187,8 @@ class RpiSupervisor(Node):
             or not math.isfinite(reconnect_timeout)
             or reconnect_timeout <= 0
         ):
-            raise ValueError("controller_reconnect_timeout must be positive and finite")
+            msg = "controller_reconnect_timeout must be positive and finite"
+            raise ValueError(msg)
         self.reboot_wait = None
         self.reboot_since = {}
         self.reboot_client = self.create_client(
@@ -294,14 +295,17 @@ class RpiSupervisor(Node):
     def _apply_manual_limits(self, message):
         limits = json.loads(message.data)
         if set(limits) != set(self.names):
-            raise ValueError("actuator limits roster mismatch")
+            msg = "actuator limits roster mismatch"
+            raise ValueError(msg)
         parsed = {}
         for name, pair in limits.items():
             if not isinstance(pair, list) or len(pair) != 2:
-                raise ValueError("invalid actuator bounds")
+                msg = "invalid actuator bounds"
+                raise ValueError(msg)
             lo, hi = map(float, pair)
             if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
-                raise ValueError("invalid actuator bounds")
+                msg = "invalid actuator bounds"
+                raise ValueError(msg)
             parsed[name] = (lo, hi)
         self.manual_limits, self.manual_limits_at = parsed, time.monotonic()
 
@@ -319,16 +323,19 @@ class RpiSupervisor(Node):
             or not request.actuator_name
             or request.sequence < 1
         ):
-            raise ValueError("Invalid manual command identity")
+            msg = "Invalid manual command identity"
+            raise ValueError(msg)
         key = (request.client_id, request.actuator_name)
         if request.sequence <= self.manual_seen.get(key, 0):
-            raise ValueError("Manual command out of order")
+            msg = "Manual command out of order"
+            raise ValueError(msg)
         self.manual_seen[key] = request.sequence
         if (
             self.gate.mode not in (Mode.IDLE, Mode.HOLDING, Mode.READY)
             or self.runner.active
         ):
-            raise ValueError("manual control unavailable during policy or script")
+            msg = "manual control unavailable during policy or script"
+            raise ValueError(msg)
         reason = self.system_reason(now)
         if reason:
             raise ValueError(reason)
@@ -338,25 +345,30 @@ class RpiSupervisor(Node):
             or axis not in self.body
             or axis not in self.positions
         ):
-            raise ValueError("actuator feedback unavailable")
+            msg = "actuator feedback unavailable"
+            raise ValueError(msg)
         reason = fault_reason({axis: self.body[axis]}, (axis,))
         if reason:
             raise ValueError(reason)
         sample = self.positions[axis]
         if now - self.positions_at > self.body_timeout or not sample.valid:
-            raise ValueError("actuator feedback stale")
+            msg = "actuator feedback stale"
+            raise ValueError(msg)
         if self.body[axis].axis_state not in (
             MotorState.IDLE,
             MotorState.CLOSED_LOOP_CONTROL,
         ):
-            raise ValueError("actuator busy")
+            msg = "actuator busy"
+            raise ValueError(msg)
         if (
             now - self.manual_limits_at > self.settings.manual_limits_timeout_seconds
             or axis not in self.manual_limits
         ):
-            raise ValueError("actuator limits unavailable")
+            msg = "actuator limits unavailable"
+            raise ValueError(msg)
         if not self.moves.get_subscription_count():
-            raise ValueError("Foundation move interface unavailable")
+            msg = "Foundation move interface unavailable"
+            raise ValueError(msg)
         lo, hi = self.manual_limits[axis]
         self.manual.accept(
             client=request.client_id,
@@ -419,7 +431,8 @@ class RpiSupervisor(Node):
                 for name in self.names
             )
         ):
-            raise ValueError("Measured positions unavailable for enable blend")
+            msg = "Measured positions unavailable for enable blend"
+            raise ValueError(msg)
         return {name: self.positions[name].position_degrees for name in self.names}
 
     def homing_fault(self, now=None):
@@ -1153,13 +1166,17 @@ class RpiSupervisor(Node):
 
     def _run_script_checked(self, request, response, now):
         if self.policy_enable is not None:
-            raise ValueError("Policy enable is in progress")
+            msg = "Policy enable is in progress"
+            raise ValueError(msg)
         if self.manual.active() and request.name != "shutdown":
-            raise ValueError("Manual movement active; wait until settled")
+            msg = "Manual movement active; wait until settled"
+            raise ValueError(msg)
         if request.name not in self.scripts or request.name == "emergency":
-            raise ValueError("Unknown script; emergency uses its dedicated service")
+            msg = "Unknown script; emergency uses its dedicated service"
+            raise ValueError(msg)
         if request.name == "startup" and self.gate.mode != Mode.IDLE:
-            raise ValueError("Startup requires idle mode")
+            msg = "Startup requires idle mode"
+            raise ValueError(msg)
         steps = self.scripts[request.name].build(self.names)
         if request.name == "home_robot":
             reason = self.homing_fault(now)
@@ -1177,7 +1194,8 @@ class RpiSupervisor(Node):
                 self.body[name].axis_state == MotorState.CLOSED_LOOP_CONTROL
                 for name in self.names
             ):
-                raise ValueError("Zero position requires all axes in closed loop")
+                msg = "Zero position requires all axes in closed loop"
+                raise ValueError(msg)
         if request.name == "shutdown":
             # Shutdown preempts every script and closes the gate immediately.
             self.gate.mode = Mode.SHUTDOWN
@@ -1188,9 +1206,8 @@ class RpiSupervisor(Node):
                 Mode.READY,
                 Mode.HOLDING,
             ):
-                raise ValueError(
-                    "Scripts require idle, ready or holding mode and no active script"
-                )
+                msg = "Scripts require idle, ready or holding mode and no active script"
+                raise ValueError(msg)
             self.gate.mode = Mode.BOOT
         self.state_cycle = None
         self.runner.start(steps)
@@ -1369,9 +1386,11 @@ class RpiSupervisor(Node):
 
     def _validate_policy_enable(self, now):
         if self.manual.active() or self.runner.active:
-            raise ValueError("Manual movement or script active; wait until complete")
+            msg = "Manual movement or script active; wait until complete"
+            raise ValueError(msg)
         if self.gate.mode not in (Mode.IDLE, Mode.READY, Mode.HOLDING):
-            raise ValueError("Policy enable requires idle, ready or holding mode")
+            msg = "Policy enable requires idle, ready or holding mode"
+            raise ValueError(msg)
         reason = self.local_reason(now)
         if reason and not self._transient_local_reason(reason):
             raise ValueError(reason)
@@ -1506,7 +1525,8 @@ class RpiSupervisor(Node):
                 and bool(fault_reason(self.body, self.names))
             )
         ):
-            raise RuntimeError("Recovery lost stopped, fault-free feedback")
+            msg = "Recovery lost stopped, fault-free feedback"
+            raise RuntimeError(msg)
         self.recovery_deadline = None
         self.gate.recover()
         self.recovery_automatic = False
@@ -1558,13 +1578,13 @@ class RpiSupervisor(Node):
             or self.recovery_deadline is not None
             or not self.emergency_stopped(now)
         ):
-            raise ValueError(
-                "Recovery requires confirmed stopped axes and no pending recovery"
-            )
+            msg = "Recovery requires confirmed stopped axes and no pending recovery"
+            raise ValueError(msg)
         self.recovery_automatic = False
         selected = recovery_axes(self.body, self.names)
         if not self.motor.service_is_ready():
-            raise ValueError("Foundation motor service unavailable")
+            msg = "Foundation motor service unavailable"
+            raise ValueError(msg)
         self.recovery_generation += 1
         generation = self.recovery_generation
         self.recovery_deadline = now + self.settings.recovery_timeout_seconds

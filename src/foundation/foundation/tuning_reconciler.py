@@ -110,9 +110,8 @@ class TuningReconciler:
                     if axis in self.actuator_names:
                         axis_key = f"{axis}.{field_name}"
                         if axis_key in updates:
-                            raise ValueError(
-                                f"Cannot combine group and per-axis updates for {axis_key}"
-                            )
+                            msg = f"Cannot combine group and per-axis updates for {axis_key}"
+                            raise ValueError(msg)
                         expanded[axis_key] = value
             elif group not in self.joint_groups:
                 expanded[key] = value

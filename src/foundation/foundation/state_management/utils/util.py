@@ -22,7 +22,8 @@ def is_dev() -> bool:
     res = load_dotenv(".env")
     config_data = os.environ
     if config_data is None and res is False:
-        raise ValueError("No config file found. Create a .env file in src/raspi")
+        msg = "No config file found. Create a .env file in src/raspi"
+        raise ValueError(msg)
     return config_data.get("ENV") == "dev"
 
 

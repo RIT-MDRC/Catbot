@@ -64,7 +64,8 @@ class VirtualDigitalOutputDevice:
     @value.setter
     def value(self, value: int):
         if value not in [0, 1]:
-            raise ValueError("Value must be 0 or 1")
+            msg = "Value must be 0 or 1"
+            raise ValueError(msg)
         self.set_value(value)
 
     def __repr__(self) -> str:
@@ -126,9 +127,8 @@ def parse_latch(data: dict) -> Latch:
     latch = Latch(**data)
 
     if output_device_ctx is None:
-        raise ValueError(
-            "No output device parser found. Makesure to define output device before the latch"
-        )
+        msg = "No output device parser found. Makesure to define output device before the latch"
+        raise ValueError(msg)
     if not VirtualDigitalOutputDevice in output_device_ctx.allowed_classes:
         output_device_ctx.allowed_classes = (
             VirtualDigitalOutputDevice,
