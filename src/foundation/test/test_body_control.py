@@ -79,13 +79,9 @@ def test_motors_are_ordered_by_unique_axis_id() -> None:
 
 def test_duplicate_axis_ids_are_rejected() -> None:
     motors = {"left": make_motor(1), "right": make_motor(1)}
-    try:
+    with pytest.raises(ValueError, match="unique"):
         actuators_by_axis_id(motors)
-    except ValueError as error:
-        assert "unique" in str(error)
-    else:
-        msg = "duplicate CAN axis IDs were accepted"
-        raise AssertionError(msg)
+
 
 
 def test_sparse_command_only_returns_named_actuators() -> None:
@@ -144,7 +140,7 @@ def test_unready_or_faulted_requested_actuator_is_rejected() -> None:
 
 
 @pytest.mark.parametrize(
-    "operation,state",
+    ("operation", "state"),
     [
         ("idle", 0),
         ("clear_errors", 0),
@@ -163,7 +159,7 @@ def test_immediate_motor_commands_validate_explicit_operations(operation, state)
 
 
 @pytest.mark.parametrize(
-    "names,operation,state",
+    ("names", "operation", "state"),
     [
         ([], "idle", 0),
         (["flk", "flk"], "idle", 0),
@@ -174,16 +170,25 @@ def test_immediate_motor_commands_validate_explicit_operations(operation, state)
     ],
 )
 def test_invalid_motor_batch_rejected_before_io(names, operation, state):
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=r"(?:unique configured|Unknown immediate|Unsupported explicit)",
+    ):
         validate_motor_command(names, {"flk"}, operation, state)
 
 
 def test_trajectory_cap_requires_a_positive_finite_value():
     validate_motor_command(["flk"], {"flk"}, "trajectory_cap", 0, 10.0)
     for value in (0.0, -1.0, float("nan"), float("inf")):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match="trajectory_cap requires a finite positive speed cap",
+        ):
             validate_motor_command(["flk"], {"flk"}, "trajectory_cap", 0, value)
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="Motor command value is only used by trajectory_cap",
+    ):
         validate_motor_command(["flk"], {"flk"}, "trajectory", 0, 10.0)
 
 
@@ -192,9 +197,15 @@ def test_trajectory_cap_accel_value_must_be_finite_positive_when_present():
     validate_motor_command(["flk"], {"flk"}, "trajectory_cap", 0, 10.0, 0.0)
     validate_motor_command(["flk"], {"flk"}, "trajectory_cap", 0, 10.0, 20.0)
     for accel_value in (-1.0, float("nan"), float("inf")):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match="acceleration cap must be finite",
+        ):
             validate_motor_command(
                 ["flk"], {"flk"}, "trajectory_cap", 0, 10.0, accel_value
             )
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="Motor command accel_value is only used by trajectory_cap",
+    ):
         validate_motor_command(["flk"], {"flk"}, "trajectory", 0, 0.0, 20.0)

@@ -31,12 +31,18 @@ def test_only_stopped_recovery_axes_are_selected():
     ],
 )
 def test_missing_heartbeat_and_active_faulted_axes_block(sample):
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=r"(?:stopped axis|fresh heartbeat)",
+    ):
         recovery_axes({"a": sample}, ("a",))
 
 
 def test_partial_roster_blocks_recovery():
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="Recovery requires the complete actuator state roster",
+    ):
         recovery_axes({}, ("a",))
 
 
