@@ -1,7 +1,10 @@
 # Automated checks
 
-All three repositories run `Policy CI` on every push and pull request. This
-repository's unit job runs the Foundation and Pi supervisor behavioral
+All three repositories run `Policy CI` on every push and pull request.
+Verification steps for this repository are declared in
+`verification-manifest.json` and executed by `scripts/verify.py`, locally
+and in the CI unit job; the ROS colcon build step is declared there as
+CI-only. This repository's unit job runs the Foundation and Pi supervisor behavioral
 tests with the root Python 3.10 lock, plus a Pi supervisor coverage
 report, against the pinned `external/catbot-common` submodule. Description
 and supervisor-core tests run in catbot-common CI. The policy suite (including export parity and the `runtime.py` 92% /

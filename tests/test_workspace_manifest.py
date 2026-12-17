@@ -3,7 +3,7 @@
 workspace-manifest.json is the single declaration of the Pi package
 inventory. build.sh, cli/ros-build.js, and cli/package.test.js read
 it; these tests verify the manifest against the actual tree, the
-README package lists, the CI workflow test list, the launch entry
+README package lists, the verification-manifest test list, the launch entry
 point, and the CONFIGURATION.md default tables (whose values are
 owned by RPI_DEFAULTS and FOUNDATION_DEFAULTS).
 """
@@ -85,17 +85,30 @@ def validate_readme_package_lists(manifest, cli_readme, supervisor_readme):
         assert f"`{name}`" in cli_readme, f"{name} missing from cli/README.md"
 
 
-def validate_workflow(manifest, workflow):
-    tokens = set(re.findall(r"(?:src|tests)/[^\s]+", workflow))
-    tokens = {token.rstrip(".,") for token in tokens}
+def validate_workflow(manifest, workflow, verification=None):
+    # The unit job delegates to scripts/verify.py; the declared test
+    # list lives in verification-manifest.json, not the workflow.
+    assert "scripts/verify.py" in workflow, "unit job must call scripts/verify.py"
+    if verification is None:
+        verification = json.loads((ROOT / "verification-manifest.json").read_text())
+    tokens = {
+        part
+        for step in verification["steps"]
+        for command in step.get("commands", [])
+        for part in command
+    }
     ci_tests = set(manifest["ci_unit_tests"])
     missing = ci_tests - tokens
-    assert not missing, f"manifest CI tests not in workflow: {sorted(missing)}"
+    assert not missing, (
+        f"manifest CI tests not in verification steps: {sorted(missing)}"
+    )
     test_tokens = {
-        token for token in tokens if "/test" in token or token.startswith("tests/")
+        token
+        for token in tokens
+        if token.startswith(("src/", "tests/")) and "test" in token
     }
     stale = test_tokens - ci_tests
-    assert not stale, f"workflow test paths not in manifest: {sorted(stale)}"
+    assert not stale, f"verification test paths not in manifest: {sorted(stale)}"
 
 
 def validate_consumers(build_sh, ros_build_js, package_test_js):
@@ -243,9 +256,20 @@ def test_manifest_negative_controls():
         )
 
     workflow = (ROOT / ".github/workflows/policy.yml").read_text()
+    verification = json.loads((ROOT / "verification-manifest.json").read_text())
+    for step in verification["steps"]:
+        step["commands"] = [
+            [
+                "tests/gone.py" if part == "tests/test_log_retention.py" else part
+                for part in command
+            ]
+            for command in step.get("commands", [])
+        ]
+    with pytest.raises(AssertionError):
+        validate_workflow(manifest, workflow, verification)
     with pytest.raises(AssertionError):
         validate_workflow(
-            manifest, workflow.replace("tests/test_log_retention.py", "tests/gone.py")
+            manifest, workflow.replace("scripts/verify.py", "scripts/gone.py")
         )
 
 

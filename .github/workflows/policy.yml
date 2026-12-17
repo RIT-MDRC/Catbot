@@ -18,23 +18,11 @@ jobs:
       # catbot_policy (and its suite/coverage floors) lives in catbot-orin;
       # interfaces, description, and supervisor core live in catbot-common
       # and are tested there. This repo verifies Foundation and the Pi
-      # supervisor entry package against the pinned common.
-      - name: CLI and npm packaging tests
-        run: |
-          npm ci
-          npm test
-      - name: Build wrapper smoke test
-        run: |
-          bash -n build.sh external/catbot-common/tools/build-core.sh
-          ./build.sh --help >/dev/null
-      - name: Workspace manifest and defaults drift check
-        run: uv run --locked --group dev python -m pytest tests/test_workspace_manifest.py
-      - name: Foundation and Pi supervisor tests
-        working-directory: .
-        run: uv run --locked --group dev python -m pytest src/foundation/test/test_actuator.py src/foundation/test/test_body_control.py src/foundation/test/test_body_io.py src/foundation/test/test_body_state.py src/foundation/test/test_heartbeat_diagnostics.py src/foundation/test/test_odrive_position.py src/foundation/test/test_tuning_reconciler.py src/catbot_supervisor_pi/test tests/test_log_retention.py --junitxml=foundation-tests.xml
-      - name: Pi supervisor behavioral coverage
-        run: |
-          uv run --locked --group dev python -m pytest src/catbot_supervisor_pi/test --cov=src/catbot_supervisor_pi/catbot_supervisor_pi --cov-branch --cov-report=term-missing --cov-report=json:supervisor-coverage.json --junitxml=supervisor-tests.xml
+      # supervisor entry package against the pinned common. Every unit
+      # verification step is declared in verification-manifest.json and
+      # executed by scripts/verify.py, the same runner used locally.
+      - name: Declared verification steps
+        run: python3 scripts/verify.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
