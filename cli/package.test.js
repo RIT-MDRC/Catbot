@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -10,23 +11,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // tarball must carry the shared build core and every Pi ROS package as
 // real files. The src/ symlinks into catbot-common do not survive npm
 // packaging; the common packages ship under external/catbot-common/src.
-const requiredFiles = [
-	'cli/index.js',
-	'cli/ros-build.js',
-	'external/catbot-common/tools/build-core.sh',
-	'external/catbot-common/src/catbot_interfaces/package.xml',
-	'external/catbot-common/src/catbot_interfaces/CMakeLists.txt',
-	'external/catbot-common/src/catbot_description/package.xml',
-	'external/catbot-common/src/catbot_description/setup.py',
-	'external/catbot-common/src/catbot_description/catbot_description/default_mapping.json',
-	'external/catbot-common/src/catbot_supervisor/package.xml',
-	'external/catbot-common/src/catbot_supervisor/setup.py',
-	'src/foundation/package.xml',
-	'src/foundation/setup.py',
-	'src/catbot_supervisor_pi/package.xml',
-	'src/catbot_supervisor_pi/setup.py',
-	'src/catbot_supervisor_pi/launch/rpi.launch.py',
-];
+const manifest = JSON.parse(
+	readFileSync(path.join(root, 'workspace-manifest.json'), 'utf8'),
+);
+const requiredFiles = manifest.required_packaged_files;
 
 function assertPackagedFiles(files) {
 	const present = new Set(files);

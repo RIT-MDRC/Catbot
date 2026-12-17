@@ -11,13 +11,8 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 workspace=$script_dir
 
 BUILD_WORKSPACE=$workspace
-BUILD_CORE_PACKAGES=(
-    foundation
-    catbot_supervisor_pi
-    catbot_supervisor
-    catbot_interfaces
-    catbot_description
-)
+# Package inventory is declared once in workspace-manifest.json;
+# BUILD_CORE_PACKAGES is populated from it below, after --help.
 BUILD_ROOT_FAIL_MSG='Run as the normal Pi workspace user, not root: root-owned build/install trees cannot be written by the robot account.'
 BUILD_VENV_FAIL_MSG="A Python venv is active (${VIRTUAL_ENV:-}). Deactivate it: ROS Humble must build with the system Python, not a project venv."
 # The Pi's apt setuptools 59.6.0 was verified on 2026-12-03 and
@@ -59,6 +54,23 @@ Build mode comes from colcon_defaults.yaml (symlink-install, 4 workers,
 console_cohesion+). This script does not pass build-mode flags that would
 override those defaults. Shared build logic: external/catbot-common/tools/build-core.sh.'
 
+for arg in "$@"; do
+    case $arg in
+        -h|--help) printf '%s\n' "$BUILD_USAGE"; exit 0 ;;
+    esac
+done
+
+manifest=$workspace/workspace-manifest.json
+if ! manifest_packages=$(python3 -c 'import json, sys; manifest = json.load(open(sys.argv[1])); print("\n".join(package["name"] for package in manifest["pi_packages"] + manifest["common_packages"]))' "$manifest"); then
+    printf 'Error: could not read Pi package inventory from %s\n' "$manifest" >&2
+    exit 1
+fi
+mapfile -t BUILD_CORE_PACKAGES <<<"$manifest_packages"
+if (( ${#BUILD_CORE_PACKAGES[@]} == 0 )); then
+    printf 'Error: no Pi packages declared in %s\n' "$manifest" >&2
+    exit 1
+fi
+
 running_pi_processes() {
     # rpi.launch.py starts exactly these two executables:
     #   foundation/main and catbot_supervisor_pi/rpi
@@ -84,11 +96,6 @@ build_running_guard() {
 # if the core is not present yet. No-op when it already is, so
 # guard order on an initialized checkout is unchanged.
 core=$workspace/external/catbot-common/tools/build-core.sh
-for arg in "$@"; do
-    case $arg in
-        -h|--help) printf '%s\n' "$BUILD_USAGE"; exit 0 ;;
-    esac
-done
 if [[ ! -r $core ]]; then
     git -C "$workspace" submodule update --init external/catbot-common ||
         { printf 'Error: could not check out external/catbot-common at its pinned commit. Check network access, then run: git submodule update --init external/catbot-common\n' >&2; exit 1; }
