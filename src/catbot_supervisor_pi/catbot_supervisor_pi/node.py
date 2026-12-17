@@ -23,7 +23,7 @@ from catbot_supervisor.core import (
 from catbot_supervisor.health import PiHealth, compute_warning
 from catbot_supervisor.heartbeat_recovery import HeartbeatRecovery
 from catbot_supervisor.manual import ManualControl
-from catbot_supervisor.script_errors import ERROR_FIELDS, clear_timeout_reason
+from catbot_supervisor.script_errors import ERROR_FIELDS
 from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException
@@ -56,7 +56,6 @@ from catbot_interfaces.srv import (
 )
 from catbot_supervisor_pi.homing import (
     StateCycle,
-    at_position,
     fault_reason,
     readiness_reason,
 )
@@ -66,11 +65,8 @@ from catbot_supervisor_pi.rpi_configuration import (
     OPERATIONAL_DEFAULTS,
     OperationalSettings,
 )
-from catbot_supervisor_pi.scripts import (
-    ScriptRunner,
-    Step,
-    registry,
-)
+from catbot_supervisor_pi.scripts import ScriptRunner, registry
+from catbot_supervisor_pi.step import MotorStep, WaitFaultStopStep, WaitStateStep
 
 
 class RpiSupervisor(Node):
@@ -224,9 +220,7 @@ class RpiSupervisor(Node):
             "/rpi/supervisor/status",
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
-        self.runner = ScriptRunner(
-            self.dispatch, self.satisfied, self.describe_script_timeout
-        )
+        self.runner = ScriptRunner(self)
         self.create_subscription(PolicyAction, "/orin/policy/action", self.action, 1)
         self.create_subscription(
             OrinHeartbeat, "/orin/supervisor/heartbeat", self.heartbeat, 1
@@ -273,10 +267,10 @@ class RpiSupervisor(Node):
         self.script_name = "boot"
         self.runner.start(
             [
-                self.settings.step(step)
+                self.settings.apply_timeout(step)
                 for step in [
-                    Step("motor", "idle"),
-                    Step("wait_state", state=MotorState.IDLE),
+                    MotorStep("idle"),
+                    WaitStateStep(state=MotorState.IDLE),
                 ]
             ]
         )
@@ -442,9 +436,15 @@ class RpiSupervisor(Node):
             "restart_policy",
         )
 
-    def dispatch(self, step, now=None):
-        if now is None:
-            now = time.monotonic()
+    @property
+    def actuator_names(self):
+        return self.names
+
+    @property
+    def gate_reason(self):
+        return self.gate.reason
+
+    def before_dispatch(self, step, now):
         if self.script_name in ("home_robot", "zero_all") or (
             self.script_name in ("calibrate", "full_calibrate")
             and self.state_cycle is not None
@@ -452,179 +452,74 @@ class RpiSupervisor(Node):
             reason = self.homing_fault(now)
             if reason:
                 raise RuntimeError(reason)
-        if step.kind in ("position", "position_armed"):
-            if self.script_link_required and not self.gate.check(
-                now, require_action=False
-            ):
-                raise RuntimeError(self.gate.reason)
-            reason = self.link_health.snapshot(now).health_reason
-            if reason:
-                raise RuntimeError(reason)
-            if not self.body_fresh(now) or not all(
-                self.body[n].heartbeat_available
-                and not self.body[n].axis_error_flags
-                and self.body[n].axis_state
-                in (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
-                for n in step.names
-            ):
-                raise RuntimeError(
-                    "Position move requires fresh idle or closed-loop axes"
-                )
-            if step.kind == "position_armed":
-                if not all(
-                    self.body[n].ready
-                    and self.body[n].axis_state == MotorState.CLOSED_LOOP_CONTROL
-                    for n in step.names
-                ):
-                    raise RuntimeError(
-                        "Zero position requires selected axes in closed loop"
-                    )
-                publisher = self.output
-            else:
-                publisher = self.moves
-            if not publisher.get_subscription_count():
-                return None
-            self.script_position_at = now
-            publisher.publish(
-                ActuatorPositionCommand(
-                    actuator_names=list(step.names),
-                    positions_degrees=list(step.positions),
-                )
-            )
-            future = Future()
-            future.set_result(SimpleNamespace(success=True))
-            return future
-        if step.kind == "motor":
-            if step.operation not in ("idle", "emergency", "clear_errors"):
-                if self.script_link_required and not self.gate.check(
-                    now, require_action=False
-                ):
-                    raise RuntimeError(self.gate.reason)
-                if self.link_health.snapshot(now).health_reason:
-                    raise RuntimeError("Pi health prevents motor operation")
-            if not self.motor.service_is_ready():
-                return None
-            if (
-                step.operation == "state"
-                and step.state == MotorState.CLOSED_LOOP_CONTROL
-                and self.script_name in ("home_robot", "calibrate", "full_calibrate")
-                and (
-                    not self.body_fresh(now)
-                    or any(
-                        a.axis_state == MotorState.HOMING for a in self.body.values()
-                    )
-                )
-            ):
-                raise RuntimeError(
-                    "Cannot arm while an actuator is homing or feedback is stale"
-                )
-            if step.operation == "state" and step.state in (
-                MotorState.FULL_CALIBRATION_SEQUENCE,
-                MotorState.HOMING,
-            ):
-                self.state_cycle = StateCycle(step.names or self.names, step.state)
-            return self.motor.call_async(
-                MotorCommand.Request(
-                    actuator_names=list(step.names),
-                    operation=step.operation,
-                    state=step.state,
-                    value=step.value,
-                    accel_value=step.accel_value,
-                )
-            )
-        if step.kind in ("job_start", "job_stop", "job_restart", "job_clear_errors"):
-            if not self.jobs.service_is_ready():
-                return None
-            return self.jobs.call_async(
-                SupervisorJob.Request(
-                    name=step.operation,
-                    start=step.kind == "job_start",
-                    operation=step.kind.removeprefix("job_"),
-                )
-            )
-        raise ValueError(f"Unknown script step: {step.kind}")
 
-    def describe_script_timeout(self, step, now=None):
-        if now is None:
-            now = time.monotonic()
-        if step.kind == "wait_clear":
-            return clear_timeout_reason(
-                self.body, step.names or self.names, step.timeout, self.body_fresh(now)
-            )
-        return None
+    def gate_check(self, require_action, now):
+        return self.gate.check(now, require_action=require_action)
 
-    def satisfied(self, step, now=None):
-        if now is None:
-            now = time.monotonic()
-        if step.kind == "wait_position":
-            return (
-                self.positions_at > self.script_position_at
-                and now - self.positions_at <= self.body_timeout
-                and at_position(
-                    self.positions,
-                    step.names,
-                    step.positions,
-                    position_tolerance=self.settings.position_tolerance_degrees,
-                    velocity_tolerance=self.settings.velocity_tolerance_degrees_s,
-                )
-            )
-        if step.kind in ("wait_preflight", "wait_policy_ready"):
-            snapshot = self.link_health.snapshot(now)
-            return (
-                snapshot.orin_fresh
-                and snapshot.orin_preflight_passed
-                and (
-                    step.kind == "wait_preflight"
-                    or snapshot.orin_policy_ready
-                    and snapshot.orin_policy_verified
-                    and len(snapshot.orin_bundle_id) == 64
-                )
-            )
+    def health_reason(self, now):
+        return self.link_health.snapshot(now).health_reason
 
-        if step.kind == "wait_policy_stopped":
-            snapshot = self.link_health.snapshot(now)
-            return snapshot.orin_fresh and not snapshot.orin_policy_present
-        if step.kind == "wait_health":
-            return not self.link_health.snapshot(now).health_reason
-        if step.kind == "wait_link":
-            healthy = self.gate.check(now, require_action=True)
-            self.script_link_required = healthy
-            return healthy
-        if not self.body_fresh(now):
-            return False
-        values = [self.body[n] for n in step.names or self.names]
-        if step.kind == "wait_fault_stop":
-            return all(
-                a.heartbeat_available
-                and (
-                    a.axis_state == MotorState.IDLE
-                    or a.axis_state == MotorState.CLOSED_LOOP_CONTROL
-                    and a.ready
-                )
-                for a in values
+    def link_health_snapshot(self, now):
+        return self.link_health.snapshot(now)
+
+    def body_axes(self):
+        return self.body
+
+    def position_axes(self):
+        return self.positions
+
+    def position_tolerances(self):
+        return (
+            self.settings.position_tolerance_degrees,
+            self.settings.velocity_tolerance_degrees_s,
+        )
+
+    def motor_service_ready(self):
+        return self.motor.service_is_ready()
+
+    def job_service_ready(self):
+        return self.jobs.service_is_ready()
+
+    def motor_command(self, names, operation, state, value, accel_value):
+        return self.motor.call_async(
+            MotorCommand.Request(
+                actuator_names=list(names),
+                operation=operation,
+                state=state,
+                value=value,
+                accel_value=accel_value,
             )
-        if step.kind == "wait_cycle":
-            return (
-                self.state_cycle is not None
-                and self.state_cycle.names == step.names
-                and self.state_cycle.state == step.state
-                and self.state_cycle.complete(self.body)
+        )
+
+    def supervisor_job(self, name, start, operation):
+        return self.jobs.call_async(
+            SupervisorJob.Request(
+                name=name,
+                start=start,
+                operation=operation,
             )
-        if step.kind == "wait_state":
-            return all(
-                a.heartbeat_available and a.axis_state == step.state for a in values
+        )
+
+    def publish_position(self, names, positions, armed, now):
+        publisher = self.output if armed else self.moves
+        if not publisher.get_subscription_count():
+            return None
+        self.script_position_at = now
+        publisher.publish(
+            ActuatorPositionCommand(
+                actuator_names=list(names),
+                positions_degrees=list(positions),
             )
-        if step.kind == "wait_clear":
-            return all(a.heartbeat_available and not a.axis_error_flags for a in values)
-        if step.kind == "wait_ready":
-            return all(
-                a.ready
-                and a.axis_state == MotorState.CLOSED_LOOP_CONTROL
-                and a.heartbeat_available
-                and not a.axis_error_flags
-                for a in values
-            )
-        raise ValueError(f"Unknown wait step: {step.kind}")
+        )
+        future = Future()
+        future.set_result(SimpleNamespace(success=True))
+        return future
+
+    def begin_state_cycle(self, names, state):
+        self.state_cycle = StateCycle(names, state)
+
+    def current_state_cycle(self):
+        return self.state_cycle
 
     def clock_probe(self, message):
         received = self.get_clock().now().to_msg()
@@ -795,20 +690,20 @@ class RpiSupervisor(Node):
     def emergency_steps(self):
         if self.hold_healthy:
             return [
-                self.settings.step(step)
-                for step in [Step("motor", "fault_stop"), Step("wait_fault_stop")]
+                self.settings.apply_timeout(step)
+                for step in [MotorStep("fault_stop"), WaitFaultStopStep()]
             ]
-        return self.scripts["emergency"](self.names)
+        return self.scripts["emergency"].build(self.names)
 
     def emergency_stopped(self, now=None):
         if now is None:
             now = time.monotonic()
-        return self.satisfied(
-            Step("wait_fault_stop")
+        step = (
+            WaitFaultStopStep()
             if self.hold_healthy
-            else Step("wait_state", state=MotorState.IDLE),
-            now,
+            else WaitStateStep(state=MotorState.IDLE)
         )
+        return step.satisfied(self, now)
 
     def _auto_recover_heartbeat(self, now):
         if self.heartbeat_recovery.kind is None:
@@ -1259,7 +1154,7 @@ class RpiSupervisor(Node):
                 raise ValueError("Unknown script; emergency uses its dedicated service")
             if request.name == "startup" and self.gate.mode != Mode.IDLE:
                 raise ValueError("Startup requires idle mode")
-            steps = self.scripts[request.name](self.names)
+            steps = self.scripts[request.name].build(self.names)
             if request.name == "home_robot":
                 reason = self.homing_fault(now)
                 if reason:

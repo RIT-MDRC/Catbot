@@ -1,25 +1,138 @@
 from concurrent.futures import Future
 from types import SimpleNamespace
-from unittest.mock import Mock, call
 
 import pytest
 from catbot_supervisor_pi.scripts import (
+    ScriptFactory,
     ScriptRunner,
-    Step,
     arm_steps,
     enable_policy_steps,
     maintenance,
     registry,
     zero_position,
 )
+from catbot_supervisor_pi.step import (
+    DelayStep,
+    JobStep,
+    MotorStep,
+    OperatorStep,
+    PositionStep,
+    WaitPolicyReadyStep,
+    WaitPositionStep,
+    WaitReadyStep,
+    WaitStateStep,
+)
+
+
+def _success_future():
+    future = Future()
+    future.set_result(SimpleNamespace(success=True))
+    return future
+
+
+class FakeStepContext:
+    """StepContext double recording hardware effects step strategies request."""
+
+    def __init__(self, *, motor_results=None, job_results=None, body=None):
+        self.actuator_names = ("a", "b")
+        self.script_name = ""
+        self.script_link_required = False
+        self.positions_at = 0.0
+        self.script_position_at = float("inf")
+        self.body_timeout = 0.5
+        self.gate_reason = ""
+        self.dispatched = []
+        self.motor_results = list(motor_results or [])
+        self.job_results = list(job_results or [])
+        self.body = body or {}
+        self.ready = {"value": False}
+        self.seen_now = []
+
+    def before_dispatch(self, step, now):
+        self.seen_now.append(("before_dispatch", step.kind, now))
+
+    def gate_check(self, require_action, now):
+        self.seen_now.append(("gate_check", require_action, now))
+        return True
+
+    def health_reason(self, now):
+        self.seen_now.append(("health_reason", now))
+        return ""
+
+    def link_health_snapshot(self, now):
+        self.seen_now.append(("link_health_snapshot", now))
+        return SimpleNamespace(
+            orin_fresh=True,
+            orin_preflight_passed=True,
+            orin_policy_ready=self.ready["value"],
+            orin_policy_verified=True,
+            orin_bundle_id="b" * 64,
+            orin_policy_present=False,
+            health_reason="",
+        )
+
+    def body_fresh(self, now):
+        self.seen_now.append(("body_fresh", now))
+        return bool(self.body)
+
+    def body_axes(self):
+        return self.body
+
+    def position_axes(self):
+        return {}
+
+    def position_tolerances(self):
+        return (1.0, 1.0)
+
+    def motor_service_ready(self):
+        return True
+
+    def job_service_ready(self):
+        return True
+
+    def motor_command(self, names, operation, state, value, accel_value):
+        self.dispatched.append(
+            MotorStep(operation, tuple(names), state, value, accel_value)
+        )
+        if self.motor_results:
+            return self.motor_results.pop(0)
+        return _success_future()
+
+    def supervisor_job(self, name, start, operation):
+        self.dispatched.append(JobStep(name, operation))
+        if self.job_results:
+            return self.job_results.pop(0)
+        return _success_future()
+
+    def publish_position(self, names, positions, armed, now):
+        self.seen_now.append(("publish_position", now))
+        self.dispatched.append(
+            PositionStep(names=tuple(names), positions=tuple(positions), armed=armed)
+        )
+        return _success_future()
+
+    def begin_state_cycle(self, names, state):
+        pass
+
+    def current_state_cycle(self):
+        return None
+
+
+def _axis(state=1):
+    return SimpleNamespace(
+        heartbeat_available=True,
+        axis_state=state,
+        axis_error_flags=0,
+        ready=True,
+    )
 
 
 def test_arm_only_requests_closed_loop_and_waits_for_readiness():
     assert arm_steps(("flf", "frf")) == [
-        Step("motor", "state", ("flf",), 8),
-        Step("wait_ready", names=("flf",)),
-        Step("motor", "state", ("frf",), 8),
-        Step("wait_ready", names=("frf",)),
+        MotorStep("state", ("flf",), 8),
+        WaitReadyStep(names=("flf",)),
+        MotorStep("state", ("frf",), 8),
+        WaitReadyStep(names=("frf",)),
     ]
 
 
@@ -41,13 +154,13 @@ def test_builtin_arming_never_reconfigures_or_overwrites_motor_targets(name):
     names = tuple(
         f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
     )
-    steps = registry()[name](names)
-    assert any(s.kind == "motor" and s.state == 8 for s in steps)
+    steps = registry()[name].build(names)
+    assert any(s.kind == "motor" and getattr(s, "state", None) == 8 for s in steps)
     reconfiguring = [
         s
         for s in steps
         if s.kind == "motor"
-        and s.operation
+        and getattr(s, "operation", "")
         in ("trajectory", "trajectory_cap", "trajectory_default", "hold")
     ]
     if name in ("calibrate", "full_calibrate"):
@@ -70,7 +183,7 @@ def test_calibration_speed_cap_comes_from_operational_settings():
         f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
     )
     settings = OperationalSettings(calibration_speed_cap_motor_turns_s=7.5)
-    steps = registry(settings)["calibrate"](names)
+    steps = registry(settings)["calibrate"].build(names)
     assert steps[0].operation == "trajectory_cap" and steps[0].value == 7.5
     with pytest.raises(ValueError):
         registry(OperationalSettings(calibration_speed_cap_motor_turns_s=0))
@@ -87,7 +200,7 @@ def test_calibration_accel_cap_comes_from_operational_settings():
         calibration_accel_cap_motor_turns_s2=12.5,
     )
     for script in ("calibrate", "full_calibrate"):
-        steps = registry(settings)[script](names)
+        steps = registry(settings)[script].build(names)
         assert steps[0].operation == "trajectory_cap"
         assert steps[0].value == 7.5
         assert steps[0].accel_value == 12.5
@@ -97,83 +210,64 @@ def test_calibration_accel_cap_comes_from_operational_settings():
 
 def test_runner_waits_for_service_and_confirmation_then_advances():
     future = Future()
-    finished = Future()
-    finished.set_result(SimpleNamespace(success=True))
-    dispatch = Mock(side_effect=[None, future, finished])
-    satisfied = Mock(return_value=False)
-    idle, wait, hold = (
-        Step("motor", "idle"),
-        Step("wait_state", state=1),
-        Step("motor", "hold"),
+    context = FakeStepContext(
+        motor_results=[None, future, _success_future()],
+        body={"a": _axis(state=1)},
     )
-    runner = ScriptRunner(dispatch, satisfied)
+    context.actuator_names = ("a",)
+    idle, wait, hold = (
+        MotorStep("idle"),
+        WaitStateStep(state=1),
+        MotorStep("hold"),
+    )
+    runner = ScriptRunner(context)
     runner.start([idle, wait, hold])
     runner.tick(0)
     runner.tick(0.1)
     runner.tick(0.15)
-    assert dispatch.call_args_list == [call(idle, 0), call(idle, 0.1)]
-    satisfied.assert_not_called()
+    assert context.dispatched == [idle, idle]
     future.set_result(SimpleNamespace(success=True))
     runner.tick(0.2)
-    runner.tick(0.3)
-    satisfied.assert_called_once_with(wait, 0.3)
-    assert dispatch.call_count == 2
     assert runner.active
-    satisfied.return_value = True
+    runner.tick(0.3)
     runner.tick(0.4)
-    runner.tick(0.5)
-    assert dispatch.call_args_list == [call(idle, 0), call(idle, 0.1), call(hold, 0.5)]
+    assert context.dispatched == [idle, idle, hold]
     assert not runner.active
     assert not runner.error
 
 
-def test_runner_passes_tick_now_to_dispatch_satisfied_and_timeout_detail():
-    seen = []
-    future = Future()
-    future.set_result(SimpleNamespace(success=True))
-
-    def dispatch(step, now):
-        seen.append(("dispatch", step.kind, now))
-        return future
-
-    def satisfied(step, now):
-        seen.append(("satisfied", step.kind, now))
-        return False
-
-    def describe(step, now):
-        seen.append(("describe", step.kind, now))
-        return "same-now timeout"
-
-    runner = ScriptRunner(dispatch, satisfied, describe)
-    runner.start(
-        [
-            Step("motor", "idle", timeout=1.0),
-            Step("wait_state", state=1, timeout=1.0),
-        ]
-    )
+def test_runner_passes_tick_now_to_before_dispatch_and_satisfied():
+    context = FakeStepContext(body={"a": _axis(state=1)})
+    context.actuator_names = ("a",)
+    context.script_link_required = True
+    runner = ScriptRunner(context)
+    runner.start([MotorStep("state", ("a",), 8), WaitStateStep(state=1, timeout=1.0)])
     runner.tick(10.0)
     runner.tick(10.25)
-    runner.tick(11.25)
-    assert seen == [
-        ("dispatch", "motor", 10.0),
-        ("satisfied", "wait_state", 10.25),
-        ("describe", "wait_state", 11.25),
+    assert context.seen_now == [
+        ("before_dispatch", "motor", 10.0),
+        ("gate_check", False, 10.0),
+        ("health_reason", 10.0),
+        ("body_fresh", 10.25),
     ]
-    assert runner.error == "same-now timeout"
 
 
 @pytest.mark.parametrize("kind", ["service", "wait"])
 def test_script_timeouts_fail_instead_of_claiming_success(kind):
-    dispatch = Mock(return_value=Future())
-    runner = ScriptRunner(dispatch, lambda step, now: False)
-    timed = Step("motor" if kind == "service" else "wait_state", timeout=1)
-    runner.start([timed, Step("motor", "hold")])
+    context = FakeStepContext(motor_results=[Future()])
+    runner = ScriptRunner(context)
+    timed = (
+        MotorStep("idle", timeout=1) if kind == "service" else WaitStateStep(timeout=1)
+    )
+    runner.start([timed, MotorStep("hold")])
     runner.tick(0)
     runner.tick(1)
     runner.tick(2)
     assert not runner.active
     assert "timed out" in runner.error
-    assert dispatch.call_args_list == ([call(timed, 0)] if kind == "service" else [])
+    assert [step.operation for step in context.dispatched] == (
+        ["idle"] if kind == "service" else []
+    )
 
 
 @pytest.mark.parametrize("failure", ["response", "exception"])
@@ -183,59 +277,70 @@ def test_failed_service_never_dispatches_followup_work(failure):
         future.set_result(SimpleNamespace(success=False, message="CAN failed"))
     else:
         future.set_exception(OSError("CAN failed"))
-    dispatch = Mock(return_value=future)
-    runner = ScriptRunner(dispatch, lambda step, now: True)
-    arm = Step("motor", "state", state=8)
-    runner.start([arm, Step("motor", "hold")])
+    context = FakeStepContext(motor_results=[future])
+    runner = ScriptRunner(context)
+    arm = MotorStep("state", state=8)
+    runner.start([arm, MotorStep("hold")])
     runner.tick(0)
     runner.tick(0.1)
     assert not runner.active
     assert runner.error == "CAN failed"
-    dispatch.assert_called_once_with(arm, 0)
+    assert context.dispatched == [arm]
 
 
 def test_emergency_dispatches_idle_without_waiting_for_pending_service():
     pending = Future()
-    idle_result = Future()
-    idle_result.set_result(SimpleNamespace(success=True))
-    dispatch = Mock(side_effect=[pending, idle_result])
-    runner = ScriptRunner(dispatch, lambda step, now: True)
-    arm = Step("motor", "state", state=8)
-    runner.start([arm, Step("motor", "hold")])
+    context = FakeStepContext(
+        motor_results=[pending, _success_future()], body={"a": _axis(state=1)}
+    )
+    context.actuator_names = ("a",)
+    runner = ScriptRunner(context)
+    arm = MotorStep("state", state=8)
+    runner.start([arm, MotorStep("hold")])
     runner.tick(1)
     assert not pending.done()
-    runner.start(registry()["emergency"](("a",)))
+    runner.start(registry()["emergency"].build(("a",)))
     runner.tick(1.1)
-    assert dispatch.call_args_list == [
-        call(arm, 1),
-        call(Step("motor", "emergency"), 1.1),
-    ]
+    assert context.dispatched == [arm, MotorStep("emergency")]
     # A late reply from the replaced script must not resume its remaining work.
     pending.set_result(SimpleNamespace(success=True))
     runner.tick(1.2)
     runner.tick(1.3)
-    assert dispatch.call_count == 2
+    assert len(context.dispatched) == 2
     assert not runner.active
     assert not runner.error
 
 
 def test_script_registry_and_axis_order_are_extensible(monkeypatch):
+    class CustomScriptFactory(ScriptFactory):
+        def build(self, names):
+            return [JobStep("record", "start")]
+
     monkeypatch.setattr(
         "catbot_supervisor_pi.scripts.entry_points",
         lambda **kwargs: [
-            SimpleNamespace(
-                name="custom", load=lambda: lambda names: [Step("job_start", "record")]
-            )
+            SimpleNamespace(name="custom", load=lambda: CustomScriptFactory())
         ],
     )
     scripts = registry()
-    assert scripts["custom"](())[0].operation == "record"
+    assert isinstance(scripts["custom"], ScriptFactory)
+    assert scripts["custom"].build(())[0].job_name == "record"
     steps = maintenance(("a", "b"), 4)
     assert steps[0].operation == "idle"
-    calibration = [s for s in steps if s.operation == "state" and s.state == 4]
-    assert [s.names for s in calibration] == [("a",), ("b",)]
-    assert all(s.names for s in steps if s.operation == "state" and s.state == 8)
-    assert scripts["emergency"](())[0].operation == "emergency"
+    calibration = [
+        step
+        for step in steps
+        if getattr(step, "operation", "") == "state"
+        and getattr(step, "state", None) == 4
+    ]
+    assert [step.names for step in calibration] == [("a",), ("b",)]
+    assert all(
+        step.names
+        for step in steps
+        if getattr(step, "operation", "") == "state"
+        and getattr(step, "state", None) == 8
+    )
+    assert scripts["emergency"].build(())[0].operation == "emergency"
 
 
 def test_plugins_cannot_replace_emergency(monkeypatch):
@@ -248,27 +353,28 @@ def test_plugins_cannot_replace_emergency(monkeypatch):
 
 
 def test_operator_confirmation_is_specific_and_consumed_once():
-    dispatch = Mock(return_value=Future())
-    runner = ScriptRunner(dispatch, Mock())
-    runner.start([Step("wait_operator", "Check clearance"), Step("motor", "hold")])
+    context = FakeStepContext()
+    runner = ScriptRunner(context)
+    runner.start([OperatorStep("Check clearance"), MotorStep("hold")])
     with pytest.raises(ValueError):
         runner.respond("early", 0)
     runner.tick(0)
     token = runner.prompt["id"]
     runner.tick(0.1)
-    dispatch.assert_not_called()
+    assert context.dispatched == []
     with pytest.raises(ValueError):
         runner.respond("stale", 0.2)
     runner.respond(token, 0.2)
     with pytest.raises(ValueError):
         runner.respond(token, 0.3)
     runner.tick(0.3)
-    dispatch.assert_called_once_with(Step("motor", "hold"), 0.3)
+    assert context.dispatched == [MotorStep("hold")]
 
 
 def test_prompt_timeout_and_preemption_reject_old_confirmation():
-    runner = ScriptRunner(Mock(), Mock())
-    prompt = Step("wait_operator", "Check setup", timeout=1)
+    context = FakeStepContext()
+    runner = ScriptRunner(context)
+    prompt = OperatorStep("Check setup", timeout=1)
     runner.start([prompt])
     runner.tick(0)
     token = runner.prompt["id"]
@@ -280,7 +386,7 @@ def test_prompt_timeout_and_preemption_reject_old_confirmation():
     runner.start([prompt])
     runner.tick(2)
     assert runner.prompt["id"] != token
-    runner.start(registry()["emergency"](()))
+    runner.start(registry()["emergency"].build(()))
     with pytest.raises(ValueError):
         runner.respond(token, 2.1)
     assert runner.prompt is None
@@ -288,9 +394,11 @@ def test_prompt_timeout_and_preemption_reject_old_confirmation():
 
 @pytest.mark.parametrize("script,state", [("sample_home", 11), ("sample_calibrate", 4)])
 def test_sample_requires_confirmation_before_each_axis_operation(script, state):
-    steps = registry()[script](("a", "b"))
+    steps = registry()[script].build(("a", "b"))
     operations = [
-        i for i, s in enumerate(steps) if s.operation == "state" and s.state == state
+        i
+        for i, s in enumerate(steps)
+        if getattr(s, "operation", "") == "state" and getattr(s, "state", None) == state
     ]
     assert [steps[i].names for i in operations] == [("a",), ("b",)]
     assert all(steps[i - 1].kind == "wait_operator" for i in operations)
@@ -298,28 +406,28 @@ def test_sample_requires_confirmation_before_each_axis_operation(script, state):
 
 
 def test_buffer_waits_full_duration_without_dispatch_and_can_be_preempted():
-    dispatch = Mock(return_value=Future())
-    runner = ScriptRunner(dispatch, Mock())
-    runner.start([Step("delay", timeout=15.0), Step("motor", "hold")])
+    context = FakeStepContext()
+    runner = ScriptRunner(context)
+    runner.start([DelayStep(timeout=15.0), MotorStep("hold")])
     runner.tick(10)
     runner.tick(24.99)
-    dispatch.assert_not_called()
+    assert context.dispatched == []
     runner.tick(25)
     assert not runner.error
     runner.tick(25.01)
-    dispatch.assert_called_once_with(Step("motor", "hold"), 25.01)
-    runner.start([Step("delay", timeout=15.0)])
+    assert context.dispatched == [MotorStep("hold")]
+    runner.start([DelayStep(timeout=15.0)])
     runner.tick(30)
-    runner.start([Step("motor", "idle")])
+    runner.start([MotorStep("idle")])
     runner.tick(30.01)
-    assert dispatch.call_args == call(Step("motor", "idle"), 30.01)
+    assert context.dispatched[-1] == MotorStep("idle")
 
 
 def test_enable_policy_steps_start_a_stopped_policy_without_touching_limits():
     # No trajectory step: operator speed/acceleration stays as set.
     assert enable_policy_steps(("a", "b"), policy_present=False) == [
-        Step("job_start", "policy"),
-        Step("wait_policy_ready"),
+        JobStep("policy", "start"),
+        WaitPolicyReadyStep(),
     ]
 
 
@@ -327,28 +435,23 @@ def test_enable_policy_steps_never_restart_a_present_policy():
     # Present covers starting and running: the wait observes readiness
     # without starting the worker again or touching speed/acceleration.
     assert enable_policy_steps(("a",), policy_present=True) == [
-        Step("wait_policy_ready"),
+        WaitPolicyReadyStep(),
     ]
 
 
 def _enable_runner(policy_present, ready, dispatched):
     from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 
-    def dispatch(step, now):
-        dispatched.append(step)
-        future = Future()
-        future.set_result(SimpleNamespace(success=True))
-        return future
-
-    def satisfied(step, now):
-        assert step.kind == "wait_policy_ready"
-        return ready["value"]
-
+    context = FakeStepContext()
+    context.ready = ready
+    dispatched.extend(context.dispatched)
+    # Share the recorded dispatch list with the caller.
+    context.dispatched = dispatched
     settings = OperationalSettings(policy_startup_timeout_seconds=10.0)
-    runner = ScriptRunner(dispatch, satisfied)
+    runner = ScriptRunner(context)
     runner.start(
         [
-            settings.step(step)
+            settings.apply_timeout(step)
             for step in enable_policy_steps(("a",), policy_present=policy_present)
         ]
     )
@@ -359,7 +462,7 @@ def test_enable_sequence_waits_for_readiness_then_completes():
     ready, dispatched = {"value": False}, []
     runner = _enable_runner(False, ready, dispatched)
     runner.tick(0.0)
-    assert [(step.kind, step.operation) for step in dispatched] == [
+    assert [(step.kind, step.job_name) for step in dispatched] == [
         ("job_start", "policy"),
     ]
     runner.tick(0.02)
@@ -394,17 +497,10 @@ def test_enable_sequence_readiness_timeout_is_an_error_not_a_completion():
 
 
 def test_enable_sequence_job_start_failure_stops_the_sequence():
-    def dispatch(step, now):
-        future = Future()
-        if step.kind == "job_start":
-            future.set_result(
-                SimpleNamespace(success=False, message="Preflight failed")
-            )
-        else:
-            future.set_result(SimpleNamespace(success=True))
-        return future
-
-    runner = ScriptRunner(dispatch, lambda step, now: True)
+    failed = Future()
+    failed.set_result(SimpleNamespace(success=False, message="Preflight failed"))
+    context = FakeStepContext(job_results=[failed])
+    runner = ScriptRunner(context)
     runner.start(enable_policy_steps(("a",), policy_present=False))
     runner.tick(0.0)
     runner.tick(0.02)
@@ -422,21 +518,25 @@ def test_zero_scripts_target_selected_motor_and_wait_for_settled_feedback():
         zero_ready_timeout_seconds=6.0, position_move_timeout_seconds=9.0
     )
     scripts = registry(settings)
-    steps = scripts["zero_flk"](names)
+    steps = scripts["zero_flk"].build(names)
     assert steps == [
-        Step("wait_ready", names=names, timeout=6.0),
-        Step("position_armed", names=("flk",), positions=(0.0,)),
-        Step("wait_position", names=("flk",), positions=(0.0,), timeout=9.0),
+        WaitReadyStep(
+            names=names, timeout=6.0, timeout_policy="zero_ready_timeout_seconds"
+        ),
+        PositionStep(names=("flk",), positions=(0.0,), armed=True),
+        WaitPositionStep(names=("flk",), positions=(0.0,), timeout=9.0),
     ]
-    all_steps = scripts["zero_all"](names)
+    all_steps = scripts["zero_all"].build(names)
     assert all_steps == [
-        Step("position", names=names, positions=(0.0,) * len(names)),
-        Step("wait_ready", names=names, timeout=6.0),
-        Step("wait_position", names=names, positions=(0.0,) * len(names), timeout=9.0),
+        PositionStep(names=names, positions=(0.0,) * len(names)),
+        WaitReadyStep(
+            names=names, timeout=6.0, timeout_policy="zero_ready_timeout_seconds"
+        ),
+        WaitPositionStep(names=names, positions=(0.0,) * len(names), timeout=9.0),
     ]
-    assert scripts["zero_bra"](names)[1].names == ("bra",)
+    assert scripts["zero_bra"].build(names)[1].names == ("bra",)
     with pytest.raises(ValueError):
-        scripts["zero_flk"](("fra",))
+        scripts["zero_flk"].build(("fra",))
     with pytest.raises(ValueError):
         zero_position(("flk",), ("flk", "flk"))
 
@@ -446,7 +546,7 @@ def test_zero_scripts_target_selected_motor_and_wait_for_settled_feedback():
 )
 def test_policy_process_starts_only_after_every_axis_is_armed(name, job):
     names = ("axis1", "axis2", "axis3")
-    steps = registry()[name](names)
+    steps = registry()[name].build(names)
     start = next(i for i, step in enumerate(steps) if step.kind == job)
     armed = {
         axis
@@ -459,25 +559,32 @@ def test_policy_process_starts_only_after_every_axis_is_armed(name, job):
 
 
 def test_clear_errors_clears_policy_latch_after_stopping_and_hardware_maintenance():
-    steps = registry()["clear_errors"](("axis",))
+    steps = registry()["clear_errors"].build(("axis",))
     assert steps[0].kind == "job_stop"
     assert steps[-1].kind == "job_clear_errors"
     assert all(step.kind != "job_start" for step in steps)
 
 
 def _cleanup_runner(dispatched, fail_operations=()):
-    def dispatch(step, now):
-        dispatched.append(step)
-        future = Future()
-        if step.operation in fail_operations:
-            future.set_result(
-                SimpleNamespace(success=False, message=f"{step.operation} failed")
-            )
-        else:
-            future.set_result(SimpleNamespace(success=True))
-        return future
+    context = FakeStepContext(body={"a": _axis(state=1)})
+    context.actuator_names = ("a",)
+    context.dispatched = dispatched
+    original_motor_command = context.motor_command
 
-    return ScriptRunner(dispatch, lambda step, now: True)
+    def motor_command(names, operation, state, value, accel_value):
+        if operation in fail_operations:
+            dispatched.append(
+                MotorStep(operation, tuple(names), state, value, accel_value)
+            )
+            future = Future()
+            future.set_result(
+                SimpleNamespace(success=False, message=f"{operation} failed")
+            )
+            return future
+        return original_motor_command(names, operation, state, value, accel_value)
+
+    context.motor_command = motor_command
+    return ScriptRunner(context)
 
 
 def test_cleanup_runs_after_failure_and_preserves_original_error():
@@ -485,10 +592,10 @@ def test_cleanup_runs_after_failure_and_preserves_original_error():
     runner = _cleanup_runner(dispatched, fail_operations=("state",))
     runner.start(
         [
-            Step("motor", "trajectory_cap", ("a",)),
-            Step("motor", "state", ("a",), 11),
-            Step("motor", "hold"),
-            Step("motor", "trajectory_default", ("a",), cleanup=True),
+            MotorStep("trajectory_cap", ("a",)),
+            MotorStep("state", ("a",), 11),
+            MotorStep("hold"),
+            MotorStep("trajectory_default", ("a",), cleanup=True),
         ]
     )
     for tick in range(5):
@@ -507,11 +614,10 @@ def test_cleanup_runs_after_timeout_and_on_success():
     runner = _cleanup_runner(dispatched)
     runner.start(
         [
-            Step("wait_state", state=11, timeout=1.0),
-            Step("motor", "trajectory_default", ("a",), cleanup=True),
+            WaitStateStep(state=11, timeout=1.0),
+            MotorStep("trajectory_default", ("a",), cleanup=True),
         ]
     )
-    runner.satisfied = lambda step, now: False
     runner.tick(0)
     runner.tick(1.0)
     runner.tick(1.02)
@@ -522,8 +628,8 @@ def test_cleanup_runs_after_timeout_and_on_success():
     runner = _cleanup_runner(dispatched)
     runner.start(
         [
-            Step("motor", "state", ("a",), 11),
-            Step("motor", "trajectory_default", ("a",), cleanup=True),
+            MotorStep("state", ("a",), 11),
+            MotorStep("trajectory_default", ("a",), cleanup=True),
         ]
     )
     runner.tick(0)
@@ -541,18 +647,14 @@ def test_cleanup_is_carried_after_preempting_script(preempt):
     runner = _cleanup_runner(dispatched)
     runner.start(
         [
-            Step("motor", "trajectory_cap", ("a",)),
-            Step("wait_state", state=11, timeout=60.0),
-            Step("motor", "trajectory_default", ("a",), cleanup=True),
+            MotorStep("trajectory_cap", ("a",)),
+            WaitStateStep(state=11, timeout=60.0),
+            MotorStep("trajectory_default", ("a",), cleanup=True),
         ]
-    )
-    runner.satisfied = lambda step, now: (
-        step.kind == "wait_policy_stopped"
-        or (step.kind == "wait_state" and step.state == 1)
     )
     runner.tick(0)
     runner.tick(0.02)
-    runner.start(registry()[preempt](("a",)))
+    runner.start(registry()[preempt].build(("a",)))
     for tick in range(2, 12):
         runner.tick(tick * 0.02)
     operations = [step.operation for step in dispatched]
@@ -568,8 +670,8 @@ def test_cleanup_failure_surfaces_without_masking_original_error():
     )
     runner.start(
         [
-            Step("motor", "state", ("a",), 11),
-            Step("motor", "trajectory_default", ("a",), cleanup=True),
+            MotorStep("state", ("a",), 11),
+            MotorStep("trajectory_default", ("a",), cleanup=True),
         ]
     )
     runner.tick(0)

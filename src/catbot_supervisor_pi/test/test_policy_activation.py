@@ -619,7 +619,9 @@ def enable_ports(adapters, monkeypatch):
     node.gate = module.ActionGate()
     node.gate.mode = module.Mode.HOLDING
     node.manual = ManualControl()
-    node.runner = ScriptRunner(node.dispatch, node.satisfied)
+    node.script_name = ""
+    node.script_position_at = float("inf")
+    node.runner = ScriptRunner(node)
     node.policy_enable = None
     node.policy_startup_error = ""
     node.script_link_required = False
@@ -969,21 +971,22 @@ def test_status_ages_out_orin_and_health_then_recovers(adapters, monkeypatch):
     assert status.hardware_ready is True
 
 
-def test_dispatch_uses_one_now_for_gate_and_health_at_boundary(adapters, monkeypatch):
+def test_motor_step_dispatch_uses_decision_now_for_gate_and_health(
+    adapters, monkeypatch
+):
     """Gate and health checks in one dispatch decision share one timestamp.
 
-    Health is exactly at its 3-period boundary at the first sample and
-    stale at any later sample, so resampling inside dispatch would
-    reject a decision that was valid at its decision time.
+    Health is exactly at its 3-period boundary at the decision time
+    and stale at any later sample, so resampling inside dispatch would
+    reject a decision that was valid at its decision time. The runner
+    tick captures the decision time once and passes it in.
     """
     module, _ = adapters
-    samples = iter([103.0, 103.01, 103.02])
     calls = []
 
     def monotonic():
-        value = next(samples)
-        calls.append(value)
-        return value
+        calls.append(103.01)
+        return 103.01
 
     monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=monotonic))
     node = object.__new__(module.RpiSupervisor)
@@ -1016,8 +1019,8 @@ def test_dispatch_uses_one_now_for_gate_and_health_at_boundary(adapters, monkeyp
         call_async=Mock(return_value=dispatched),
     )
 
-    result = node.dispatch(module.Step("motor", "state", ("left",), 8))
+    result = module.MotorStep("state", ("left",), 8).dispatch(node, 103.0)
 
     assert result is dispatched
     assert gate_calls == [103.0]
-    assert calls == [103.0]
+    assert calls == []
