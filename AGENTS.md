@@ -13,18 +13,17 @@ lives in `catbot-common`, consumed here as a pinned submodule at
 deployment/inference (`catbot_policy`) and the Orin supervisor entry package
 are owned by `catbot-orin`. The sibling `catbot_mujoco` repository produces
 the training checkpoints and model/configuration consumed by
-`catbot-orin`'s `src/catbot_policy`. `catbot-orin` still consumes a pinned
-copy of this repository at `external/Catbot` until its own switch to
-catbot-common lands. That submodule and a sibling `catbot` directory are
-separate working trees; changes to one do not update the other.
+`catbot-orin`'s `src/catbot_policy`. Both machine repositories consume
+catbot-common as a pinned submodule; neither pins the other machine
+repository. A sibling checkout is a separate working tree; changes to one
+do not update the other.
 
 - When catbot-common changes, bump its pin in both machine repositories
   (here and catbot-orin) with CI and test verification in each. A common
   change is an agreement-surface change both sides adopt consciously.
-  Machine-only changes in this repository need no cross-repo PR, except
-  while catbot-orin still pins this repository: until its switch lands,
-  pushes to dev still require the mirrored `external/Catbot` pin bump in
-  catbot-orin. Do not leave either pin behind a published change.
+  Machine-only changes in this repository need no cross-repo PR and no
+  mirrored pin bump. Do not leave either common pin behind a published
+  agreement-surface change.
 
 ## Implementation boundaries
 
@@ -45,9 +44,10 @@ separate working trees; changes to one do not update the other.
 - Preserve observation/action order, units, smoothing and history timing,
   learned normalization, model hashes, and compatibility checks. Intentional
   incompatible interfaces require coordinated versioning and checkpoint handling.
-- `tests/fixtures/contract.json` is the authoritative golden contract; Orin reads
-  it through its pinned submodule. Change it only with an intended semantic change
-  and assertions that establish the new behavior.
+- `tests/fixtures/contract.json` is the authoritative golden contract. Orin
+  checks it from a test-only Catbot checkout in CI, not a runtime submodule.
+  Change it only with an intended semantic change, coordinated consumer
+  updates, and assertions that establish the new behavior.
 - Policy/foundation simulation uses the separately pinned
   `external/catbot_sim_rollout` project. Do not assume it imports the sibling
   training working tree or requires its dependencies in the Pi environment.
@@ -97,5 +97,6 @@ If an environment is unavailable, name the exact unverified check and blocker.
 CPU tests do not establish hardware calibration, CUDA parity, or physical behavior.
 
 For cross-project compatibility validation, use the `catbot-workspace` skill when
-available. When publication is in scope, publish a Catbot commit before updating
-Orin's gitlink to it, and verify CI on the final published commits and pins.
+available. When publication is in scope, publish a catbot-common commit before
+updating either machine repository's gitlink to it, and verify CI on the final
+published commits and pins.

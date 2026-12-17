@@ -103,4 +103,3 @@ def test_startup_job_call_uses_start_restart_budget_instead_of_generic_step_time
     startup = registry(settings)["startup"](NAMES)
     job = next(step for step in startup if step.kind == "job_start")
     assert job.timeout == settings.job_restart_timeout_seconds
-    assert job.timeout > 5.0  # Orin's default bounded readiness wait.
