@@ -156,11 +156,15 @@ after closed-loop feedback so controller startup cannot overwrite them.
 Service success means the request was sent; scripts wait for body-state
 confirmation before advancing.
 Install a Python entry point under `catbot_supervisor.scripts` to add a script
-without editing the node. The factory receives the complete actuator-name tuple
-and returns `Step` objects from `catbot_supervisor_pi.scripts`. Existing script names
-cannot be overridden. Supported steps are `motor`, `job_start`, `job_stop`,
-`wait_state`, `wait_cycle`, `wait_clear`, `wait_ready`, `wait_link`, `wait_health`, and
-`wait_policy_stopped`. Startup waits for previous policy cleanup; shutdown waits
+without editing the node. The entry point loads to a `ScriptFactory` instance
+from `catbot_supervisor_pi.scripts`; `ScriptFactory.build(names)` receives the
+complete actuator-name tuple and returns `StepInterface` strategy objects
+from `catbot_supervisor_pi.step`, such as `MotorStep`, `JobStep`,
+`WaitStateStep`, `WaitCycleStep`, `WaitClearStep`, `WaitReadyStep`,
+`WaitLinkStep`, `WaitHealthStep`, and `WaitPolicyStoppedStep`.
+Existing script names cannot be overridden. Plugin factory steps keep their
+constructed timeouts; `OperationalSettings` timeout budgets apply only to
+built-in factory steps through each step's named `timeout_policy`. Startup waits for previous policy cleanup; shutdown waits
 for the Orin heartbeat to confirm that the policy process group was reaped.
 Every step has a timeout. An emergency replaces the active runner without waiting
 for a pending remote response. Custom scripts run under the same closed gate and
@@ -660,14 +664,11 @@ Policy startup waits for process-group cleanup. Workers run at nice 15 with a
 accepts `--cpu` affinity when configuring a different envelope. Live shadow
 simulation remains disabled pending an on-device A/B timing test.
 
-Foundation exposes `policy_gain_scale` (0.1–1.0), plus each actuator's
-`position_gain`, `velocity_gain`, `integrator_gain`, `speed_motor_turns_s`, and
-`accel_motor_turns_s2` through ROS parameters for Foxglove. Supply the three gain
-baselines from the actual ODrive configuration; the initial -1 sentinel disables
-gain writes until configured. Scale starts at 1.0 and moves at most 0.05 per 100 ms.
-For group control, Foundation exposes `abduction.speed_motor_turns_s`,
-`abduction.accel_motor_turns_s2`, and `abduction.gain_scale`, with corresponding
-`flexion.*` and `knee.*` parameters. The groups are abduction (fla/fra/bla/bra),
+Foundation exposes each actuator's `speed_motor_turns_s` and
+`accel_motor_turns_s2` through ROS parameters for Foxglove. For group
+control, Foundation exposes `abduction.speed_motor_turns_s` and
+`abduction.accel_motor_turns_s2`, with corresponding `flexion.*` and
+`knee.*` parameters. The groups are abduction (fla/fra/bla/bra),
 flexion (flf/frf/blf/brf), and knee (flk/frk/blk/brk). A speed or acceleration
 update writes that limit to each axis in the group. Foundation keeps the
 per-axis and group fields synchronized with its retained (last-sent) limits:
@@ -677,15 +678,6 @@ parameters to match, and a 1 Hz reconciliation repairs any remaining drift,
 including a group field made stale by a per-axis update. A group limit shows
 -1 when its axes have different retained limits. The values are Foundation's
 last-sent record, not firmware readback (CANSimple has no trap-traj readback).
-
-Group gain scales range from 0.1 to 1.0 and multiply the global
-`policy_gain_scale` and each axis's three configured gain baselines. They start
-at 1.0 and ramp by at most 0.05 every 100 ms. Set `<group>.position_gain`, `<group>.velocity_gain`, and
-`<group>.integrator_gain` to the actual ODrive baselines to configure all axes
-in a group at once, or set their existing per-axis baselines individually.
-Every axis in the selected group must have all three gain baselines configured
-before its scale can be changed.
-The global scale remains available and requires all axes' baselines.
 
 No parameter update arms a motor. Speed is motor turns/s and acceleration is motor
 turns/s², including nonlinear knees. Parameter changes are logged and recorded in

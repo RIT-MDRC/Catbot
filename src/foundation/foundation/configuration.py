@@ -10,7 +10,5 @@ FOUNDATION_DEFAULTS = {
     "position_state_period_seconds": 0.02,
     "state_check_period_seconds": 0.05,
     "error_request_period_seconds": 1.0,
-    "gain_update_period_seconds": 0.1,
-    "gain_scale_step": 0.05,
     "limits_publish_period_seconds": 1.0,
 }

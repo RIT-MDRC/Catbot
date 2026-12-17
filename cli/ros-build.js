@@ -11,8 +11,6 @@ const buildCore = fileURLToPath(
 	new URL('../external/catbot-common/tools/build-core.sh', import.meta.url),
 );
 
-// Pi package inventory is declared once in workspace-manifest.json
-// at the package root (shipped in the npm tarball).
 const manifest = JSON.parse(
 	readFileSync(new URL('../workspace-manifest.json', import.meta.url), 'utf8'),
 );

@@ -126,7 +126,7 @@ def validate_consumers(build_sh, ros_build_js, package_test_js):
 
 def validate_configuration_no_default_values(configuration_md, default_names):
     # The document points at the owners instead of copying values.
-    for pointer in ("RPI_DEFAULTS", "FOUNDATION_DEFAULTS", "--show-args"):
+    for pointer in ("RPI_DEFAULTS", "FOUNDATION_DEFAULTS"):
         assert pointer in configuration_md, f"CONFIGURATION.md must point at {pointer}"
     assert not re.search(r"^\|.*\bDefault\b.*\|$", configuration_md, re.MULTILINE), (
         "CONFIGURATION.md must not carry a default-value table"

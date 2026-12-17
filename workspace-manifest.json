@@ -75,6 +75,7 @@
     "src/foundation/test/test_body_state.py",
     "src/foundation/test/test_heartbeat_diagnostics.py",
     "src/foundation/test/test_odrive_position.py",
+    "src/foundation/test/test_tuning_reconciler.py",
     "src/catbot_supervisor_pi/test",
     "tests/test_log_retention.py",
     "tests/test_workspace_manifest.py",

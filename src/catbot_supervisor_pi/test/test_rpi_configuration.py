@@ -10,6 +10,7 @@ from catbot_description.protocol import PROTOCOL_FILE, load_protocol
 from catbot_supervisor_pi.homing import at_position
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import ScriptRunner, registry
+from catbot_supervisor_pi.step import JobStep
 
 NAMES = tuple(
     leg + joint for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
@@ -18,9 +19,15 @@ NAMES = tuple(
 
 def test_clear_timeout_override_changes_when_script_fails():
     settings = OperationalSettings(clear_errors_timeout_seconds=0.8)
-    steps = registry(settings)["clear_errors"](NAMES)
+    steps = registry(settings)["clear_errors"].build(NAMES)
     step = next(step for step in steps if step.kind == "wait_clear")
-    runner = ScriptRunner(lambda _: None, lambda _: False)
+    runner = ScriptRunner(
+        SimpleNamespace(
+            actuator_names=NAMES,
+            body_fresh=lambda now: False,
+            body_axes=dict,
+        )
+    )
     runner.start([step])
     runner.tick(1.0)
     runner.tick(1.79)
@@ -36,8 +43,8 @@ def test_homing_overrides_clearance_delay_and_completion_budget():
         homing_delay_seconds=2,
         position_move_timeout_seconds=9,
     )
-    steps = registry(settings)["home_robot"](NAMES)
-    assert any(step.positions == (12, 12) for step in steps)
+    steps = registry(settings)["home_robot"].build(NAMES)
+    assert any(getattr(step, "positions", None) == (12, 12) for step in steps)
     assert all(step.timeout == 2 for step in steps if step.kind == "delay")
     assert all(step.timeout == 9 for step in steps if step.kind == "wait_position")
     assert all(step.timeout == 47 for step in steps if step.kind == "wait_cycle")
@@ -90,16 +97,14 @@ def test_protocol_override_resolves_dbc_relative_to_selected_file(tmp_path):
 
 
 def test_stop_service_has_the_full_policy_cleanup_budget():
-    from catbot_supervisor_pi.scripts import Step
-
     settings = OperationalSettings(policy_stop_timeout_seconds=11)
-    assert settings.step(Step("job_stop", "policy")).timeout == 11
+    assert settings.apply_timeout(JobStep("policy", "stop")).timeout == 11
 
 
 def test_startup_job_call_uses_start_restart_budget_instead_of_generic_step_timeout():
     settings = OperationalSettings(
         script_step_timeout_seconds=0.2, job_restart_timeout_seconds=8.0
     )
-    startup = registry(settings)["startup"](NAMES)
+    startup = registry(settings)["startup"].build(NAMES)
     job = next(step for step in startup if step.kind == "job_start")
     assert job.timeout == settings.job_restart_timeout_seconds
