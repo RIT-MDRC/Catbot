@@ -105,7 +105,10 @@ def parse_adc(config: dict):
             analog_input_device_ctx, f"{adc._identifier}.{name}", analogDevice
         )
         logging.getLogger(__name__).info(
-            f"Created analog input device {name} with address {f'{register:08b}'}: {analogDevice}"
+            "Created analog input device %s with address %s: %s",
+            name,
+            f"{register:08b}",
+            analogDevice,
         )
     return adc
 

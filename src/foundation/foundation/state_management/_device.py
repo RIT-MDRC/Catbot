@@ -397,7 +397,7 @@ def configure_device(
     for key, config in file_kv_generator(file_name):
         ctx = get_context(key)
         if ctx is None:
-            logger.warning(f"Context for {key} not found. Skipping...")
+            logger.warning("Context for %s not found. Skipping...", key)
             continue
         if ctx.masked_from and (casted_devices := config.get("__cast", None)):
             for masked_key, masked_device_identifier in casted_devices.items():
