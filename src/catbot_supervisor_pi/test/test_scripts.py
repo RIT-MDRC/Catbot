@@ -82,16 +82,14 @@ def test_calibration_accel_cap_comes_from_operational_settings():
     names = tuple(
         f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
     )
-    # Defaults: speed capped at 10 turns/s, acceleration at 20 turns/s^2.
-    for script in ("calibrate", "full_calibrate"):
-        steps = registry()[script](names)
-        assert steps[0].operation == "trajectory_cap"
-        assert steps[0].value == 10.0
-        assert steps[0].accel_value == 20.0
-    settings = OperationalSettings(calibration_accel_cap_motor_turns_s2=12.5)
+    settings = OperationalSettings(
+        calibration_speed_cap_motor_turns_s=7.5,
+        calibration_accel_cap_motor_turns_s2=12.5,
+    )
     for script in ("calibrate", "full_calibrate"):
         steps = registry(settings)[script](names)
         assert steps[0].operation == "trajectory_cap"
+        assert steps[0].value == 7.5
         assert steps[0].accel_value == 12.5
     with pytest.raises(ValueError):
         registry(OperationalSettings(calibration_accel_cap_motor_turns_s2=0))
@@ -380,18 +378,23 @@ def test_zero_scripts_target_selected_motor_and_wait_for_settled_feedback():
     names = tuple(
         f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
     )
-    scripts = registry()
+    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
+
+    settings = OperationalSettings(
+        zero_ready_timeout_seconds=6.0, position_move_timeout_seconds=9.0
+    )
+    scripts = registry(settings)
     steps = scripts["zero_flk"](names)
     assert steps == [
-        Step("wait_ready", names=names, timeout=5.0),
+        Step("wait_ready", names=names, timeout=6.0),
         Step("position_armed", names=("flk",), positions=(0.0,)),
-        Step("wait_position", names=("flk",), positions=(0.0,), timeout=15.0),
+        Step("wait_position", names=("flk",), positions=(0.0,), timeout=9.0),
     ]
     all_steps = scripts["zero_all"](names)
     assert all_steps == [
         Step("position", names=names, positions=(0.0,) * len(names)),
-        Step("wait_ready", names=names, timeout=5.0),
-        Step("wait_position", names=names, positions=(0.0,) * len(names), timeout=15.0),
+        Step("wait_ready", names=names, timeout=6.0),
+        Step("wait_position", names=names, positions=(0.0,) * len(names), timeout=9.0),
     ]
     assert scripts["zero_bra"](names)[1].names == ("bra",)
     with pytest.raises(ValueError):

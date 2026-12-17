@@ -34,7 +34,7 @@ ros2 launch catbot_supervisor_pi rpi.launch.py network_interface:=eth0
 
 # On Orin, from the catbot-orin workspace (which owns catbot_policy, imported
 # by this launch): service host only; startup requests the policy through its API.
-ros2 launch catbot_supervisor orin.launch.py policy_bundle:=/absolute/path/to/bundle policy_device:=cuda:0
+ros2 launch catbot_supervisor_orin orin.launch.py policy_bundle:=/absolute/path/to/bundle policy_device:=cuda:0
 ```
 
 For configurable timeouts, script budgets, health limits and hardware files, see
@@ -52,8 +52,9 @@ Hardware policy output requires the session assigned by Orin Supervisor. Direct
 hardware policy launch is no longer supported. `catbot start` still starts only
 Foundation, which now remains disarmed until explicitly commanded.
 
-The sibling `catbot-orin` consumes its own pinned `external/Catbot` checkout.
-These changes do not update that pin or its legacy physical scenario launchers.
+The sibling `catbot-orin` owns the Orin supervisor entry package and consumes
+catbot-common through its own pinned submodule. Pi-only changes here do not
+update Orin; agreement-surface changes go through catbot-common and both pins.
 Deploy the updated packages and use these supervisor launches together; stop any
 legacy direct-policy/physical scenario launch before starting them. Simulation
 consumers and the existing body position message are unchanged.
@@ -172,7 +173,7 @@ its child gets a new session on each restart. Add recording or telemetry jobs wi
 command field in the service. Launch accepts `jobs_json` as a string. For example:
 
 ```bash
-ros2 launch catbot_supervisor orin.launch.py \
+ros2 launch catbot_supervisor_orin orin.launch.py \
   policy_bundle:=/absolute/path/to/bundle \
   'jobs_json:={"record":["ros2","bag","record","/policy/metrics"]}'
 ros2 service call /orin/supervisor/job catbot_interfaces/srv/SupervisorJob "{name: record, start: true}"

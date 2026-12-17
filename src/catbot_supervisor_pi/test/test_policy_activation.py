@@ -14,9 +14,9 @@ import pytest
 
 @pytest.fixture
 def adapters(monkeypatch):
-    # Pi node only: the Orin entry package moves to catbot-orin in
-    # its Phase 3 switch; the Orin tests below skip until then and
-    # move with it.
+    # Pi node only. The Orin tests below are preserved here because
+    # catbot-orin has not picked them up yet; they skip rather than
+    # deleting the only copy of that coverage.
     root = Path(__file__).parents[1] / "catbot_supervisor_pi"
     modules = {}
     for file in (root / "node.py",):
@@ -189,7 +189,7 @@ def test_failed_enable_closes_forwarding_and_preserves_specific_reason(
 
 
 @pytest.mark.skip(
-    reason="Orin entry package moves to catbot-orin in its Phase 3 switch; test moves with it"
+    reason="OrinSupervisor lives in catbot-orin; port this test there before removing it here"
 )
 def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
     adapters, monkeypatch, tmp_path
@@ -259,7 +259,7 @@ def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
 
 
 @pytest.mark.skip(
-    reason="Orin entry package moves to catbot-orin in its Phase 3 switch; test moves with it"
+    reason="OrinSupervisor lives in catbot-orin; port this test there before removing it here"
 )
 def test_orin_rejects_missing_stale_and_future_status_without_reusing_positions(
     adapters, monkeypatch
@@ -320,7 +320,7 @@ def test_start_service_transport_failure_leaves_a_clearable_closed_gate(
 
 
 @pytest.mark.skip(
-    reason="Orin entry package moves to catbot-orin in its Phase 3 switch; test moves with it"
+    reason="OrinSupervisor lives in catbot-orin; port this test there before removing it here"
 )
 def test_orin_reports_waiting_not_stale_before_first_status(adapters, monkeypatch):
     _, module = adapters
