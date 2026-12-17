@@ -14,9 +14,12 @@ import pytest
 
 @pytest.fixture
 def adapters(monkeypatch):
-    # Pi node only. The Orin tests below are preserved here because
-    # catbot-orin has not picked them up yet; they skip rather than
-    # deleting the only copy of that coverage.
+    """Pi node only.
+
+    The Orin tests below are preserved here because catbot-orin has not
+    picked them up yet; they skip rather than deleting the only copy of
+    that coverage.
+    """
     root = Path(__file__).parents[1] / "catbot_supervisor_pi"
     modules = {}
     for file in (root / "node.py",):
