@@ -1,0 +1,149 @@
+{
+  "schema_version": 1,
+  "steps": [
+    {
+      "name": "npm-tests",
+      "scope": "local",
+      "commands": [
+        [
+          "npm",
+          "ci"
+        ],
+        [
+          "npm",
+          "test"
+        ]
+      ]
+    },
+    {
+      "name": "build-wrapper-smoke",
+      "scope": "local",
+      "commands": [
+        [
+          "bash",
+          "-n",
+          "build.sh",
+          "external/catbot-common/tools/build-core.sh"
+        ],
+        [
+          "bash",
+          "-c",
+          "./build.sh --help >/dev/null"
+        ]
+      ]
+    },
+    {
+      "name": "workspace-manifest-drift",
+      "scope": "local",
+      "commands": [
+        [
+          "uv",
+          "run",
+          "--locked",
+          "--group",
+          "dev",
+          "python",
+          "-m",
+          "pytest",
+          "tests/test_workspace_manifest.py",
+          "tests/test_verification_manifest.py"
+        ]
+      ]
+    },
+    {
+      "name": "unit-tests",
+      "scope": "local",
+      "commands": [
+        [
+          "uv",
+          "run",
+          "--locked",
+          "--group",
+          "dev",
+          "python",
+          "-m",
+          "pytest",
+          "src/foundation/test/test_actuator.py",
+          "src/foundation/test/test_body_control.py",
+          "src/foundation/test/test_body_io.py",
+          "src/foundation/test/test_body_state.py",
+          "src/foundation/test/test_heartbeat_diagnostics.py",
+          "src/foundation/test/test_odrive_position.py",
+          "src/catbot_supervisor_pi/test",
+          "tests/test_log_retention.py",
+          "--junitxml=foundation-tests.xml"
+        ]
+      ]
+    },
+    {
+      "name": "supervisor-coverage",
+      "scope": "local",
+      "commands": [
+        [
+          "uv",
+          "run",
+          "--locked",
+          "--group",
+          "dev",
+          "python",
+          "-m",
+          "pytest",
+          "src/catbot_supervisor_pi/test",
+          "--cov=src/catbot_supervisor_pi/catbot_supervisor_pi",
+          "--cov-branch",
+          "--cov-report=term-missing",
+          "--cov-report=json:supervisor-coverage.json",
+          "--junitxml=supervisor-tests.xml"
+        ]
+      ],
+      "coverage": {
+        "floor_percent": null,
+        "report": "supervisor-coverage.json"
+      }
+    },
+    {
+      "name": "ruff-check",
+      "scope": "local",
+      "commands": [
+        [
+          "uv",
+          "run",
+          "--locked",
+          "--group",
+          "dev",
+          "ruff",
+          "check",
+          "src/foundation",
+          "src/catbot_supervisor_pi",
+          "tests",
+          "scripts"
+        ]
+      ]
+    },
+    {
+      "name": "ruff-format",
+      "scope": "local",
+      "commands": [
+        [
+          "uv",
+          "run",
+          "--locked",
+          "--group",
+          "dev",
+          "ruff",
+          "format",
+          "--check",
+          "src/foundation",
+          "src/catbot_supervisor_pi",
+          "tests",
+          "scripts"
+        ]
+      ]
+    },
+    {
+      "name": "ros-build",
+      "scope": "ci-only",
+      "shell": "source /opt/ros/humble/setup.bash && colcon build --base-paths src --cmake-args -DBUILD_TESTING=OFF"
+    }
+  ]
+}
