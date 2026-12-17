@@ -19,6 +19,10 @@ jobs:
       # interfaces, description, and supervisor core live in catbot-common
       # and are tested there. This repo verifies Foundation and the Pi
       # supervisor entry package against the pinned common.
+      - name: CLI and npm packaging tests
+        run: |
+          npm ci
+          npm test
       - name: Build wrapper smoke test
         run: |
           bash -n build.sh external/catbot-common/tools/build-core.sh

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +11,33 @@ const buildCore = fileURLToPath(
 	new URL('../external/catbot-common/tools/build-core.sh', import.meta.url),
 );
 
+const commonPackages = ['catbot_interfaces', 'catbot_description', 'catbot_supervisor'];
+
+// In a checkout, src/<common-package> symlinks resolve into the pinned
+// submodule, so colcon discovers everything under src/. The npm tarball
+// cannot carry those symlinks; it carries the real common tree under
+// external/catbot-common/src instead, so add that as a second base path
+// when the symlinked packages are absent. Adding it unconditionally
+// would make colcon discover each common package twice in a checkout.
+export function rosBasePaths(root) {
+	const src = path.join(root, 'src');
+	const commonSrc = path.join(root, 'external', 'catbot-common', 'src');
+	const symlinked = commonPackages.every((name) =>
+		existsSync(path.join(src, name, 'package.xml')),
+	);
+	if (!symlinked && existsSync(commonSrc)) {
+		return [src, commonSrc];
+	}
+	return [src];
+}
+
 export function prepareRosBuild(root, runtime, rosSetup, environment) {
+	if (!existsSync(buildCore)) {
+		throw new Error(
+			`Shared build core not found at ${buildCore}. ` +
+				'In a checkout, run: git submodule update --init external/catbot-common',
+		);
+	}
 	const env = JSON.parse(
 		execFileSync('/bin/bash', [buildCore, 'prepare-runtime', runtime], {
 			env: environment,
@@ -24,7 +51,7 @@ export function prepareRosBuild(root, runtime, rosSetup, environment) {
 			'source "$1" && shift && exec "$@"',
 			'catbot', rosSetup,
 			'colcon', '--log-base', path.join(runtime, 'log'),
-			'build', '--base-paths', path.join(root, 'src'),
+			'build', '--base-paths', ...rosBasePaths(root),
 			'--build-base', path.join(runtime, 'build'),
 			'--install-base', path.join(runtime, 'install'),
 			'--cmake-args', '-DBUILD_TESTING=OFF',
