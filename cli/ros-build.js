@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,12 @@ const buildCore = fileURLToPath(
 	new URL('../external/catbot-common/tools/build-core.sh', import.meta.url),
 );
 
-const commonPackages = ['catbot_interfaces', 'catbot_description', 'catbot_supervisor'];
+// Pi package inventory is declared once in workspace-manifest.json
+// at the package root (shipped in the npm tarball).
+const manifest = JSON.parse(
+	readFileSync(new URL('../workspace-manifest.json', import.meta.url), 'utf8'),
+);
+const commonPackages = manifest.common_packages.map((pkg) => pkg.name);
 
 // In a checkout, src/<common-package> symlinks resolve into the pinned
 // submodule, so colcon discovers everything under src/. The npm tarball

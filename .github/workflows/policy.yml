@@ -27,6 +27,8 @@ jobs:
         run: |
           bash -n build.sh external/catbot-common/tools/build-core.sh
           ./build.sh --help >/dev/null
+      - name: Workspace manifest and defaults drift check
+        run: uv run --locked --group dev python -m pytest tests/test_workspace_manifest.py
       - name: Foundation and Pi supervisor tests
         working-directory: .
         run: uv run --locked --group dev python -m pytest src/foundation/test/test_actuator.py src/foundation/test/test_body_control.py src/foundation/test/test_body_io.py src/foundation/test/test_body_state.py src/foundation/test/test_heartbeat_diagnostics.py src/foundation/test/test_odrive_position.py src/catbot_supervisor_pi/test tests/test_log_retention.py --junitxml=foundation-tests.xml

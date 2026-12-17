@@ -28,6 +28,7 @@
 	},
 	"homepage": "https://github.com/RIT-MDRC/Catbot#readme",
 	"files": [
+		"workspace-manifest.json",
 		"cli/index.js",
 		"cli/ros-build.js",
 		"cli/README.md",

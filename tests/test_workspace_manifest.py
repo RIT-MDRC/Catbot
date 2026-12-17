@@ -1,0 +1,275 @@
+"""Drift checks for the Pi workspace manifest and documented defaults.
+
+workspace-manifest.json is the single declaration of the Pi package
+inventory. build.sh, cli/ros-build.js, and cli/package.test.js read
+it; these tests verify the manifest against the actual tree, the
+README package lists, the CI workflow test list, the launch entry
+point, and the CONFIGURATION.md default tables (whose values are
+owned by RPI_DEFAULTS and FOUNDATION_DEFAULTS).
+"""
+
+import ast
+import copy
+import json
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+from catbot_supervisor_pi.rpi_configuration import RPI_DEFAULTS
+from foundation.configuration import FOUNDATION_DEFAULTS
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_manifest():
+    return json.loads((ROOT / "workspace-manifest.json").read_text())
+
+
+def package_names(manifest):
+    return [pkg["name"] for pkg in manifest["pi_packages"]] + [
+        pkg["name"] for pkg in manifest["common_packages"]
+    ]
+
+
+def validate_manifest(manifest, root=ROOT):
+    assert manifest["schema_version"] == 1
+    names = package_names(manifest)
+    assert len(names) == len(set(names)), "duplicate package in manifest"
+    for pkg in manifest["pi_packages"] + manifest["common_packages"]:
+        package_xml = root / pkg["root"] / "package.xml"
+        assert package_xml.is_file(), f"missing {package_xml}"
+        declared = ET.parse(package_xml).getroot().findtext("name")
+        assert declared == pkg["name"], (
+            f"{package_xml} declares {declared}, manifest says {pkg['name']}"
+        )
+    for pkg in manifest["pi_packages"]:
+        assert (root / pkg["test_root"]).is_dir()
+    for pkg in manifest["common_packages"]:
+        checkout = root / pkg["checkout_root"]
+        assert checkout.resolve() == (root / pkg["root"]).resolve(), (
+            f"{pkg['checkout_root']} does not resolve to {pkg['root']}"
+        )
+    # The manifest must cover exactly the packages colcon discovers
+    # under src/ (real Pi packages plus common symlinks): no Orin
+    # packages, nothing missing, nothing stale.
+    discovered = {
+        ET.parse(path).getroot().findtext("name")
+        for path in (root / "src").glob("*/package.xml")
+    }
+    assert set(names) == discovered, (
+        f"manifest packages {sorted(names)} != src/ packages {sorted(discovered)}"
+    )
+    for entry in manifest["launch_entry_points"]:
+        assert entry["package"] in names
+        assert (root / entry["launch_file"]).is_file()
+        for node in entry["nodes"]:
+            assert node["package"] in names
+    for required in manifest["required_packaged_files"]:
+        assert (root / required).is_file(), (
+            f"required packaged file missing: {required}"
+        )
+    assert "workspace-manifest.json" in manifest["required_packaged_files"]
+    for test_root in manifest["test_roots"]:
+        assert (root / test_root).is_dir()
+    for ci_test in manifest["ci_unit_tests"]:
+        assert (root / ci_test).exists(), f"CI test path missing: {ci_test}"
+
+
+def validate_readme_package_lists(manifest, cli_readme, supervisor_readme):
+    names = set(package_names(manifest))
+    match = re.search(r"colcon build --packages-select ([^\n]+)", supervisor_readme)
+    assert match, "supervisor README packages-select line not found"
+    assert set(match.group(1).split()) == names
+    for name in names:
+        assert f"`{name}`" in cli_readme, f"{name} missing from cli/README.md"
+
+
+def validate_workflow(manifest, workflow):
+    tokens = set(re.findall(r"(?:src|tests)/[^\s]+", workflow))
+    tokens = {token.rstrip(".,") for token in tokens}
+    ci_tests = set(manifest["ci_unit_tests"])
+    missing = ci_tests - tokens
+    assert not missing, f"manifest CI tests not in workflow: {sorted(missing)}"
+    test_tokens = {
+        token for token in tokens if "/test" in token or token.startswith("tests/")
+    }
+    stale = test_tokens - ci_tests
+    assert not stale, f"workflow test paths not in manifest: {sorted(stale)}"
+
+
+def validate_consumers(build_sh, ros_build_js, package_test_js):
+    for source, label in [
+        (build_sh, "build.sh"),
+        (ros_build_js, "cli/ros-build.js"),
+        (package_test_js, "cli/package.test.js"),
+    ]:
+        assert "workspace-manifest.json" in source, (
+            f"{label} does not read the manifest"
+        )
+    assert "common_packages" in ros_build_js
+    assert "required_packaged_files" in package_test_js
+
+
+def validate_configuration_no_default_values(configuration_md, default_names):
+    # The document points at the owners instead of copying values.
+    for pointer in ("RPI_DEFAULTS", "FOUNDATION_DEFAULTS", "--show-args"):
+        assert pointer in configuration_md, f"CONFIGURATION.md must point at {pointer}"
+    assert not re.search(r"^\|.*\bDefault\b.*\|$", configuration_md, re.MULTILINE), (
+        "CONFIGURATION.md must not carry a default-value table"
+    )
+    for name in default_names:
+        table_row = rf"^\| `{name}` \| [0-9]"
+        assert not re.search(table_row, configuration_md, re.MULTILINE), (
+            f"CONFIGURATION.md duplicates the {name} default in a table"
+        )
+        inline = rf"`{name}`[^\n]{{0,40}}?\bdefault\b[^\n]{{0,20}}?[0-9]"
+        assert not re.search(inline, configuration_md), (
+            f"CONFIGURATION.md duplicates the {name} default inline"
+        )
+        parenthesized = rf"`{name}` \([0-9]"
+        assert not re.search(parenthesized, configuration_md), (
+            f"CONFIGURATION.md duplicates the {name} default inline"
+        )
+
+
+def validate_launch_defaults(launch_source, manifest):
+    tree = ast.parse(launch_source)
+    # Launch arguments for every default come from merging the two
+    # owner dicts, never from hand-written per-argument values.
+    merged = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Dict)
+        and {key.value if isinstance(key, ast.Constant) else None for key in node.keys}
+        == {None}
+        and len(node.keys) == 2
+    ]
+    assert any(
+        {value.id for value in node.values if isinstance(value, ast.Name)}
+        == {"RPI_DEFAULTS", "FOUNDATION_DEFAULTS"}
+        for node in merged
+    ), (
+        "rpi.launch.py must declare arguments from {**RPI_DEFAULTS, **FOUNDATION_DEFAULTS}"
+    )
+    nodes = {
+        (
+            next(
+                kw.value.value
+                for kw in call.keywords
+                if kw.arg == "package" and isinstance(kw.value, ast.Constant)
+            ),
+            next(
+                kw.value.value
+                for kw in call.keywords
+                if kw.arg == "executable" and isinstance(kw.value, ast.Constant)
+            ),
+        )
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Name)
+        and call.func.id == "Node"
+    }
+    declared = {
+        (node["package"], node["executable"])
+        for entry in manifest["launch_entry_points"]
+        for node in entry["nodes"]
+    }
+    assert nodes == declared
+
+
+def test_manifest_matches_pi_workspace_tree():
+    validate_manifest(load_manifest())
+
+
+def test_readme_package_lists_match_manifest():
+    validate_readme_package_lists(
+        load_manifest(),
+        (ROOT / "cli/README.md").read_text(),
+        (ROOT / "src/catbot_supervisor_pi/README.md").read_text(),
+    )
+
+
+def test_workflow_test_list_matches_manifest():
+    validate_workflow(
+        load_manifest(), (ROOT / ".github/workflows/policy.yml").read_text()
+    )
+
+
+def test_build_and_cli_consumers_read_manifest():
+    validate_consumers(
+        (ROOT / "build.sh").read_text(),
+        (ROOT / "cli/ros-build.js").read_text(),
+        (ROOT / "cli/package.test.js").read_text(),
+    )
+
+
+def test_configuration_does_not_duplicate_default_values():
+    validate_configuration_no_default_values(
+        (ROOT / "src/catbot_supervisor_pi/CONFIGURATION.md").read_text(),
+        {**RPI_DEFAULTS, **FOUNDATION_DEFAULTS},
+    )
+
+
+def test_launch_arguments_come_from_default_owners():
+    manifest = load_manifest()
+    launch_file = manifest["launch_entry_points"][0]["launch_file"]
+    validate_launch_defaults((ROOT / launch_file).read_text(), manifest)
+
+
+def test_manifest_negative_controls():
+    manifest = load_manifest()
+
+    renamed = copy.deepcopy(manifest)
+    renamed["pi_packages"][0]["name"] = "foundation_renamed"
+    with pytest.raises(AssertionError):
+        validate_manifest(renamed)
+
+    dropped = copy.deepcopy(manifest)
+    dropped["common_packages"] = dropped["common_packages"][:-1]
+    with pytest.raises(AssertionError):
+        validate_manifest(dropped)
+
+    bad_root = copy.deepcopy(manifest)
+    bad_root["pi_packages"][0]["root"] = "src/does_not_exist"
+    with pytest.raises(AssertionError):
+        validate_manifest(bad_root)
+
+    with pytest.raises(AssertionError):
+        validate_readme_package_lists(
+            renamed,
+            (ROOT / "cli/README.md").read_text(),
+            (ROOT / "src/catbot_supervisor_pi/README.md").read_text(),
+        )
+
+    workflow = (ROOT / ".github/workflows/policy.yml").read_text()
+    with pytest.raises(AssertionError):
+        validate_workflow(
+            manifest, workflow.replace("tests/test_log_retention.py", "tests/gone.py")
+        )
+
+
+def test_defaults_negative_controls():
+    configuration = (ROOT / "src/catbot_supervisor_pi/CONFIGURATION.md").read_text()
+    default_names = {**RPI_DEFAULTS, **FOUNDATION_DEFAULTS}
+
+    table = (
+        configuration
+        + "\n| Launch argument | Default |\n| --- | ---: |\n| `tick_period_seconds` | 0.02 |\n"
+    )
+    with pytest.raises(AssertionError):
+        validate_configuration_no_default_values(table, default_names)
+
+    inline = configuration + "\n`body_timeout` (default 0.5) bounds state receipt.\n"
+    with pytest.raises(AssertionError):
+        validate_configuration_no_default_values(inline, default_names)
+
+    parenthesized = configuration + "\nOther settings are `max_temperature_c` (80).\n"
+    with pytest.raises(AssertionError):
+        validate_configuration_no_default_values(parenthesized, default_names)
+
+    launch = (ROOT / "src/catbot_supervisor_pi/launch/rpi.launch.py").read_text()
+    with pytest.raises(AssertionError):
+        validate_launch_defaults(
+            launch.replace("**FOUNDATION_DEFAULTS", "**{}"), load_manifest()
+        )

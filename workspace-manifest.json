@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "pi_packages": [
+    {
+      "name": "foundation",
+      "root": "src/foundation",
+      "test_root": "src/foundation/test"
+    },
+    {
+      "name": "catbot_supervisor_pi",
+      "root": "src/catbot_supervisor_pi",
+      "test_root": "src/catbot_supervisor_pi/test"
+    }
+  ],
+  "common_packages": [
+    {
+      "name": "catbot_supervisor",
+      "root": "external/catbot-common/src/catbot_supervisor",
+      "checkout_root": "src/catbot_supervisor"
+    },
+    {
+      "name": "catbot_interfaces",
+      "root": "external/catbot-common/src/catbot_interfaces",
+      "checkout_root": "src/catbot_interfaces"
+    },
+    {
+      "name": "catbot_description",
+      "root": "external/catbot-common/src/catbot_description",
+      "checkout_root": "src/catbot_description"
+    }
+  ],
+  "launch_entry_points": [
+    {
+      "package": "catbot_supervisor_pi",
+      "launch_file": "src/catbot_supervisor_pi/launch/rpi.launch.py",
+      "nodes": [
+        {
+          "package": "foundation",
+          "executable": "main"
+        },
+        {
+          "package": "catbot_supervisor_pi",
+          "executable": "rpi"
+        }
+      ]
+    }
+  ],
+  "required_packaged_files": [
+    "workspace-manifest.json",
+    "cli/index.js",
+    "cli/ros-build.js",
+    "external/catbot-common/tools/build-core.sh",
+    "external/catbot-common/src/catbot_interfaces/package.xml",
+    "external/catbot-common/src/catbot_interfaces/CMakeLists.txt",
+    "external/catbot-common/src/catbot_description/package.xml",
+    "external/catbot-common/src/catbot_description/setup.py",
+    "external/catbot-common/src/catbot_description/catbot_description/default_mapping.json",
+    "external/catbot-common/src/catbot_supervisor/package.xml",
+    "external/catbot-common/src/catbot_supervisor/setup.py",
+    "src/foundation/package.xml",
+    "src/foundation/setup.py",
+    "src/catbot_supervisor_pi/package.xml",
+    "src/catbot_supervisor_pi/setup.py",
+    "src/catbot_supervisor_pi/launch/rpi.launch.py"
+  ],
+  "test_roots": [
+    "src/foundation/test",
+    "src/catbot_supervisor_pi/test",
+    "tests"
+  ],
+  "ci_unit_tests": [
+    "src/foundation/test/test_actuator.py",
+    "src/foundation/test/test_body_control.py",
+    "src/foundation/test/test_body_io.py",
+    "src/foundation/test/test_body_state.py",
+    "src/foundation/test/test_heartbeat_diagnostics.py",
+    "src/foundation/test/test_odrive_position.py",
+    "src/catbot_supervisor_pi/test",
+    "tests/test_log_retention.py",
+    "tests/test_workspace_manifest.py"
+  ]
+}

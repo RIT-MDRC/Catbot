@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { prepareRosBuild, rosBasePaths } from './ros-build.js';
+
+const manifest = JSON.parse(
+	readFileSync(new URL('../workspace-manifest.json', import.meta.url), 'utf8'),
+);
+const piPackages = manifest.pi_packages.map((pkg) => pkg.name);
+const commonPackages = manifest.common_packages.map((pkg) => pkg.name);
 
 test('ROS build sources only its underlay and refreshes the selected runtime overlay', (t) => {
 	const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'catbot build ')));
@@ -59,11 +65,11 @@ test('ROS build sources only its underlay and refreshes the selected runtime ove
 test('packaged tree without src symlinks builds common packages from external', (t) => {
 	const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'catbot-packaged-')));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
-	for (const name of ['foundation', 'catbot_supervisor_pi']) {
+	for (const name of piPackages) {
 		mkdirSync(path.join(root, 'src', name), { recursive: true });
 		writeFileSync(path.join(root, 'src', name, 'package.xml'), '<package/>');
 	}
-	for (const name of ['catbot_interfaces', 'catbot_description', 'catbot_supervisor']) {
+	for (const name of commonPackages) {
 		mkdirSync(path.join(root, 'external', 'catbot-common', 'src', name), { recursive: true });
 		writeFileSync(path.join(root, 'external', 'catbot-common', 'src', name, 'package.xml'), '<package/>');
 	}
@@ -76,7 +82,7 @@ test('packaged tree without src symlinks builds common packages from external', 
 test('checkout tree with resolved src symlinks does not duplicate common packages', (t) => {
 	const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'catbot-checkout-')));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
-	for (const name of ['catbot_interfaces', 'catbot_description', 'catbot_supervisor']) {
+	for (const name of commonPackages) {
 		mkdirSync(path.join(root, 'src', name), { recursive: true });
 		writeFileSync(path.join(root, 'src', name, 'package.xml'), '<package/>');
 		mkdirSync(path.join(root, 'external', 'catbot-common', 'src', name), { recursive: true });
