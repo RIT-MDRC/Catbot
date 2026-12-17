@@ -20,8 +20,8 @@ workers; these checks do not validate CUDA or physical hardware.
 
 `fixtures/contract.json` is a versioned golden contract, not generated during tests.
 It pins all 90 observation entries and forward/clamped/inverse mapping vectors.
-Orin reads this exact file via its pinned Catbot submodule. Change it deliberately
-with a contract change, and review both consumers. `fake_worker.py` provides
+Orin checks this exact file from a test-only Catbot checkout in CI. Change it
+deliberately with a contract change, and review both consumers. `fake_worker.py` provides
 normal protocol replies plus malformed, oversized, wrong-version, timeout and
 SIGTERM-ignoring modes. Process tests use real pipes and verify worker cleanup.
 

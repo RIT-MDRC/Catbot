@@ -8,6 +8,7 @@ from catbot_supervisor_pi.homing import (
     fault_reason,
     readiness_reason,
 )
+from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import Step, calibrate_robot, home_robot, registry
 
 NAMES = tuple(
@@ -132,8 +133,12 @@ def test_parallel_cycle_requires_every_axis_heartbeat(missing):
 
 
 def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group_barriers():
-    steps = registry()["calibrate"](NAMES)
-    assert registry()["full_calibrate"](NAMES) == steps
+    settings = OperationalSettings(
+        front_flexion_clearance_degrees=12.0,
+        position_move_timeout_seconds=9.0,
+    )
+    steps = registry(settings)["calibrate"](NAMES)
+    assert registry(settings)["full_calibrate"](NAMES) == steps
     assert steps[0].kind == "motor" and steps[0].operation == "trajectory_cap"
     assert steps[0].names == NAMES and steps[0].value > 0
     assert [s for s in steps if s.operation == "trajectory_cap"] == [steps[0]]
@@ -176,7 +181,7 @@ def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group
             )
             assert arm > start + 1
     move = next(i for i, s in enumerate(steps) if s.kind == "position")
-    assert steps[move].names == ("flf", "frf") and steps[move].positions == (30.0, 30.0)
+    assert steps[move].names == ("flf", "frf") and steps[move].positions == (12.0, 12.0)
     assert [s.kind for s in steps[move : move + 3]] == [
         "position",
         "wait_position",
@@ -185,7 +190,7 @@ def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group
     assert steps[move + 2].names == ("fla", "fra")
     assert steps[-3:-1] == [
         Step("position", names=NAMES, positions=(0.0,) * len(NAMES)),
-        Step("wait_position", names=NAMES, positions=(0.0,) * len(NAMES), timeout=15.0),
+        Step("wait_position", names=NAMES, positions=(0.0,) * len(NAMES), timeout=9.0),
     ]
     assert (
         next(
@@ -202,7 +207,18 @@ def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group
 
 
 def test_homing_stages_arm_each_axis_and_gate_abduction_on_operator():
-    steps = home_robot(NAMES)
+    settings = OperationalSettings(
+        front_flexion_clearance_degrees=12.0,
+        homing_delay_seconds=2.0,
+        position_move_timeout_seconds=9.0,
+    )
+    steps = [
+        settings.step(step)
+        for step in home_robot(
+            NAMES,
+            front_flexion_degrees=settings.front_flexion_clearance_degrees,
+        )
+    ]
     first = ("flk", "frk", "blk", "brk", "flf", "frf", "blf", "brf")
     assert [s.names for s in steps if s.kind == "motor" and s.state == 11] == [
         first,
@@ -232,7 +248,7 @@ def test_homing_stages_arm_each_axis_and_gate_abduction_on_operator():
         ]
     move = next(i for i, s in enumerate(steps) if s.kind == "position")
     assert steps[move].names == ("flf", "frf")
-    assert steps[move].positions == (30.0, 30.0)
+    assert steps[move].positions == (12.0, 12.0)
     assert [s.kind for s in steps[move : move + 6]] == [
         "position",
         "wait_position",
@@ -242,7 +258,8 @@ def test_homing_stages_arm_each_axis_and_gate_abduction_on_operator():
         "motor",
     ]
     assert steps[move + 5].names == ("fla",)
-    assert [s.timeout for s in steps if s.kind == "delay"] == [15.0] * 4
+    assert [s.timeout for s in steps if s.kind == "delay"] == [2.0] * 4
+    assert all(s.timeout == 9.0 for s in steps if s.kind == "wait_position")
     for name in ("brf", "bra"):
         ready = next(
             i
@@ -251,7 +268,7 @@ def test_homing_stages_arm_each_axis_and_gate_abduction_on_operator():
         )
         assert steps[ready + 1].kind == "delay"
     with pytest.raises(ValueError):
-        home_robot(NAMES[:-1])
+        home_robot(NAMES[:-1], front_flexion_degrees=12.0)
 
 
 @pytest.mark.parametrize(

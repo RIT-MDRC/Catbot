@@ -32,7 +32,7 @@ jobs:
         run: uv run --locked --group dev python -m pytest src/foundation/test/test_actuator.py src/foundation/test/test_body_control.py src/foundation/test/test_body_io.py src/foundation/test/test_body_state.py src/foundation/test/test_heartbeat_diagnostics.py src/foundation/test/test_odrive_position.py src/catbot_supervisor_pi/test tests/test_log_retention.py --junitxml=foundation-tests.xml
       - name: Pi supervisor behavioral coverage
         run: |
-          uv run --locked --group dev python -m pytest src/catbot_supervisor_pi/test -m 'not ros' --cov=src/catbot_supervisor_pi/catbot_supervisor_pi --cov-branch --cov-report=term-missing --cov-report=json:supervisor-coverage.json --junitxml=supervisor-tests.xml
+          uv run --locked --group dev python -m pytest src/catbot_supervisor_pi/test --cov=src/catbot_supervisor_pi/catbot_supervisor_pi --cov-branch --cov-report=term-missing --cov-report=json:supervisor-coverage.json --junitxml=supervisor-tests.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:

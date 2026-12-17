@@ -87,7 +87,7 @@ workspace and the Orin service host from the catbot-orin workspace (which owns
 # Pi (from this workspace)
 ros2 launch catbot_supervisor_pi rpi.launch.py network_interface:=eth0
 # Orin (from the catbot-orin workspace, in its own sourced terminal)
-ros2 launch catbot_supervisor orin.launch.py policy_bundle:=/absolute/path/to/bundle
+ros2 launch catbot_supervisor_orin orin.launch.py policy_bundle:=/absolute/path/to/bundle
 ```
 
 Use the supervisor's explicit startup script and run service to enable motion.
