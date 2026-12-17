@@ -1,5 +1,4 @@
-"""
-Modules:
+"""Modules:
 - motor_enums
 - motor_actions
 

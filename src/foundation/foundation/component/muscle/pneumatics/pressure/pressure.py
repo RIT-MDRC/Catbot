@@ -15,8 +15,7 @@ Pressure = Annotated[AnalogInputDevice, Identifier(ctx)]
 
 @device_action(ctx)
 def get_pressure(device: AnalogInputDevice) -> int:
-    """
-    Return the pressure's readings.
+    """Return the pressure's readings.
 
     Args:
         name (str): the name of the pressure sensor
@@ -29,8 +28,7 @@ def get_pressure(device: AnalogInputDevice) -> int:
 
 @device_action(ctx)
 def gt(device: AnalogInputDevice, value: int = 0.5) -> bool:
-    """
-    Check if the pressure is greater than a value.
+    """Check if the pressure is greater than a value.
 
     Args:
         name (str): the name of the pressure sensor
@@ -44,8 +42,7 @@ def gt(device: AnalogInputDevice, value: int = 0.5) -> bool:
 
 @device_action(ctx)
 def lt(device: AnalogInputDevice, value: int = 0.5) -> bool:
-    """
-    Check if the pressure is less than a value.
+    """Check if the pressure is less than a value.
 
     Args:
         name (str): the name of the pressure sensor

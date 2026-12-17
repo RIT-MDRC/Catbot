@@ -1,5 +1,4 @@
-"""
-!!!DEPRECATED!!!: This module is deprecated and will be removed in a future version.
+"""!!!DEPRECATED!!!: This module is deprecated and will be removed in a future version.
 
 This is a raw motor module that used to be used for motor controller used by pulse width
 modulation (PWM) and GPIO pins.

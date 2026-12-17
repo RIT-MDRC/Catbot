@@ -1,5 +1,4 @@
-"""
-!!!DEPRECATED!!!: This module is deprecated and will be removed in a future version.
+"""!!!DEPRECATED!!!: This module is deprecated and will be removed in a future version.
 
 This module is used to control the step pin and direction pin of a motor used by the
 raw_motor module.
@@ -24,8 +23,7 @@ DirectionPin = Annotated[DigitalOutputDevice, Identifier(direction_ctx)]
 
 @device_action(step_ctx)
 def set_high(step_pin: DigitalOutputDevice) -> None:
-    """
-    Set the step pin to high
+    """Set the step pin to high
 
     Args:
         step_pin (DigitalOutputDevice): the step pin to set to high
@@ -35,8 +33,7 @@ def set_high(step_pin: DigitalOutputDevice) -> None:
 
 @device_action(step_ctx)
 def set_low(step_pin: DigitalOutputDevice) -> None:
-    """
-    Set the step pin to low
+    """Set the step pin to low
 
     Args:
         step_pin (DigitalOutputDevice): the step pin to set to low
@@ -46,8 +43,7 @@ def set_low(step_pin: DigitalOutputDevice) -> None:
 
 @device_action(step_ctx)
 def toggle(step_pin: DigitalOutputDevice) -> None:
-    """
-    Toggle the step pin
+    """Toggle the step pin
 
     Args:
         step_pin (DigitalOutputDevice): the step pin to toggle
@@ -57,8 +53,7 @@ def toggle(step_pin: DigitalOutputDevice) -> None:
 
 @device_action(step_ctx)
 def check_direction_high(step_pin: DigitalOutputDevice) -> bool:
-    """
-    Check if the step pin is high
+    """Check if the step pin is high
 
     Args:
         step_pin (DigitalOutputDevice): the step pin to check
@@ -68,8 +63,7 @@ def check_direction_high(step_pin: DigitalOutputDevice) -> bool:
 
 @device_action(step_ctx)
 def check_direction_low(step_pin: DigitalOutputDevice) -> bool:
-    """
-    Check if the step pin is low
+    """Check if the step pin is low
 
     Args:
         step_pin (DigitalOutputDevice): the step pin to check
@@ -79,8 +73,7 @@ def check_direction_low(step_pin: DigitalOutputDevice) -> bool:
 
 @device_action(step_ctx)
 def check_direction_state(step_pin: DigitalOutputDevice) -> bool:
-    """
-    Check the state of the step pin
+    """Check the state of the step pin
 
     Args:
         step_pin (DigitalOutputDevice): the step pin to check
@@ -90,8 +83,7 @@ def check_direction_state(step_pin: DigitalOutputDevice) -> bool:
 
 @device_action(direction_ctx)
 def set_direction_high(direction_pin: DigitalOutputDevice) -> None:
-    """
-    Set the direction pin to low
+    """Set the direction pin to low
 
     Args:
         direction_pin (DigitalOutputDevice): the direction pin to set to low
@@ -101,8 +93,7 @@ def set_direction_high(direction_pin: DigitalOutputDevice) -> None:
 
 @device_action(direction_ctx)
 def set_direction_low(direction_pin: DigitalOutputDevice) -> None:
-    """
-    Set the direction pin to low
+    """Set the direction pin to low
 
     Args:
         direction_pin (DigitalOutputDevice): the direction pin to set to low
@@ -112,8 +103,7 @@ def set_direction_low(direction_pin: DigitalOutputDevice) -> None:
 
 @device_action(direction_ctx)
 def toggle_direction(direction_pin: DigitalOutputDevice) -> None:
-    """
-    Toggle the direction pin
+    """Toggle the direction pin
 
     Args:
         direction_pin (DigitalOutputDevice): the direction pin to toggle
@@ -123,8 +113,7 @@ def toggle_direction(direction_pin: DigitalOutputDevice) -> None:
 
 @device_action(direction_ctx)
 def set_direction(direction_pin: DigitalOutputDevice, direction: int) -> None:
-    """
-    Set the direction of the direction pin
+    """Set the direction of the direction pin
 
     Args:
         direction_pin (DigitalOutputDevice): the direction pin to set
@@ -140,8 +129,7 @@ _check_step_low = check_direction_low
 
 @device_action(direction_ctx)
 def check_direction_high(direction_pin: DigitalOutputDevice) -> bool:
-    """
-    Check if the direction pin is high
+    """Check if the direction pin is high
 
     Args:
         direction_pin (DigitalOutputDevice): the direction pin to check
@@ -151,8 +139,7 @@ def check_direction_high(direction_pin: DigitalOutputDevice) -> bool:
 
 @device_action(direction_ctx)
 def check_direction_low(direction_pin: DigitalOutputDevice) -> bool:
-    """
-    Check if the direction pin is low
+    """Check if the direction pin is low
 
     Args:
         direction_pin (DigitalOutputDevice): the direction pin to check

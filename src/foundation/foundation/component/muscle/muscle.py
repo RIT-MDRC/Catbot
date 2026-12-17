@@ -16,11 +16,7 @@ logger = logging.getLogger(__name__)
 @device
 @dataclass
 class MuscleObj:
-    """
-    Args:
-        pressure (str): the name of the pressure sensor
-        valve (str): the name of the valve
-    """
+    """Pneumatic muscle: pressure sensor and valve by name."""
 
     pressure: pressure_actions.Pressure
     valve: valve_actions.Valve
@@ -38,8 +34,7 @@ ctx = create_generic_context("muscle", (MuscleObj))
 
 @device_parser(ctx)
 def parse_muscle(data: dict) -> MuscleObj:
-    """
-    Parse a muscle from a dictionary.
+    """Parse a muscle from a dictionary.
 
     Args:
         data (dict): the dictionary to parse
@@ -52,8 +47,7 @@ def parse_muscle(data: dict) -> MuscleObj:
 
 @device_action(ctx)
 def contract(muscle: MuscleObj) -> bool:
-    """
-    Contract a muscle.
+    """Contract a muscle.
 
     Args:
         muscle (Muscle): the muscle to contract
@@ -75,8 +69,7 @@ def contract(muscle: MuscleObj) -> bool:
 
 @device_action(ctx)
 def relax(muscle: MuscleObj) -> bool:
-    """
-    Relax a muscle.
+    """Relax a muscle.
 
     Args:
         muscle (Muscle): the muscle to relax
@@ -98,8 +91,7 @@ def relax(muscle: MuscleObj) -> bool:
 
 @device_action(ctx)
 def toggle_muscle_state(muscle: MuscleObj) -> bool:
-    """
-    Toggle a muscle.
+    """Toggle a muscle.
 
     Args:
         muscle (Muscle): the muscle to toggle
