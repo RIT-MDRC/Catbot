@@ -219,8 +219,6 @@ class RpiSupervisor(Node):
                 name: float(param(name, value))
                 for name, value in vars(Limits()).items()
             }),
-            # Actions arrive at the same 50 Hz cadence as the supervisor
-            # tick, so the blend window is a count of forwarded actions.
             blend_steps=round(
                 self.settings.policy_enable_blend_seconds
                 / self.settings.tick_period_seconds
@@ -612,8 +610,6 @@ class RpiSupervisor(Node):
                     f"Startup hold differs from measured angle: {name}", now
                 )
                 return False
-        # action() validated the held target while forwarding was closed.
-        # Only a fresh, accepted action can open this new session.
         if self.gate.action_sequence != message.sequence or self.gate.action_at != now:
             return False
         self.gate.mode = Mode.READY
@@ -1143,8 +1139,6 @@ class RpiSupervisor(Node):
             link_ok = self.gate.check(now, require_action=False)
             waiting = self.gate.last_rejection.startswith("waiting for first")
             if (not link_ok and not waiting) or not self.body_fresh(now):
-                # A never-seen peer is waiting, not lost; the script
-                # step's own timeout bounds the wait.
                 self.enter_emergency(
                     "Link or Foundation lost during script: " + self.gate.reason,
                     now=now,
@@ -1342,8 +1336,6 @@ class RpiSupervisor(Node):
                 self.fail_policy_enable(f"{type(error).__name__}: {error}", now)
 
     def _advance_enable_stages(self, pending, now):
-        # Advance through as many stages as complete this tick; each
-        # stage either progresses, waits, or fails the enable.
         for _ in range(4):
             if self.policy_enable is not pending:
                 return False
@@ -1636,7 +1628,6 @@ class RpiSupervisor(Node):
 
 def _shutdown_node(node):
     try:
-        # No ROS calls if another owner already shut down the context.
         if rclpy.ok():
             node.enter_emergency("RPi Supervisor exiting")
             deadline = time.monotonic() + node.settings.shutdown_timeout_seconds

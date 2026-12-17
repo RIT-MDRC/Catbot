@@ -392,7 +392,6 @@ class BodyControlNode(Node):
         return response
 
     def _validate_motor_batch(self, names, request):
-        # Validate the entire batch before issuing any non-idle operation.
         for name in names:
             motor = motor_actions.get_state_snapshot(name)
             if request.operation not in ("idle", "emergency", "clear_errors"):
@@ -421,7 +420,6 @@ class BodyControlNode(Node):
 
     def _fault_stop(self, names, response):
         self.motion_inhibited = True
-        # Never downgrade an explicit e-stop to a holding stop.
         keep = set() if self.emergency_disarm else self._ready_motor_names()
         failed = []
         for name in names:
@@ -431,7 +429,6 @@ class BodyControlNode(Node):
                 else motor_actions.set_axis_state(name, MotorState.IDLE)
             )
             if not sent:
-                # Feedback may have changed since the readiness snapshot.
                 motor_actions.set_axis_state(name, MotorState.IDLE)
                 failed.append(name)
         response.success = not failed
