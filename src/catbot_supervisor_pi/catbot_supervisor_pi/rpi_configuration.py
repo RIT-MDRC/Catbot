@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass, fields, replace
 
-from catbot_description.protocol import MotorState
 from catbot_supervisor.core import Limits
 
 from catbot_description import BODY_TIMEOUT_SECONDS, validate_positive
@@ -50,43 +49,9 @@ class OperationalSettings:
     def __post_init__(self):
         validate_positive(vars(self))
 
-    def step(self, step):
-        """Apply the configured budgets to built-in script steps."""
-        key = {
-            "wait_clear": "clear_errors_timeout_seconds",
-            "wait_position": "position_move_timeout_seconds",
-            "wait_operator": "operator_timeout_seconds",
-            "delay": "homing_delay_seconds",
-            "wait_preflight": "policy_startup_timeout_seconds",
-            "wait_policy_ready": "policy_startup_timeout_seconds",
-            "wait_link": "policy_startup_timeout_seconds",
-            "wait_policy_stopped": "policy_stop_timeout_seconds",
-            "wait_health": "health_wait_timeout_seconds",
-            "job_restart": "job_restart_timeout_seconds",
-            "job_start": "job_restart_timeout_seconds",
-            "job_stop": "policy_stop_timeout_seconds",
-        }.get(step.kind)
-        if step.kind == "wait_cycle":
-            key = (
-                "calibration_timeout_seconds"
-                if step.state == MotorState.FULL_CALIBRATION_SEQUENCE
-                else "homing_timeout_seconds"
-            )
-        elif step.kind == "wait_state":
-            key = (
-                "homing_timeout_seconds"
-                if step.timeout == 30.0
-                else "state_transition_timeout_seconds"
-            )
-        elif step.kind == "wait_ready":
-            key = (
-                "zero_ready_timeout_seconds"
-                if step.timeout == 5.0
-                else "arm_timeout_seconds"
-            )
-        if key is None:
-            key = "script_step_timeout_seconds"
-        return replace(step, timeout=getattr(self, key))
+    def apply_timeout(self, step):
+        """Apply the named timeout_policy budget to a built-in script step."""
+        return replace(step, timeout=getattr(self, step.timeout_policy))
 
 
 OPERATIONAL_DEFAULTS = {

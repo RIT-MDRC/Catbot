@@ -9,7 +9,8 @@ from catbot_supervisor_pi.homing import (
     readiness_reason,
 )
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
-from catbot_supervisor_pi.scripts import Step, calibrate_robot, home_robot, registry
+from catbot_supervisor_pi.scripts import calibrate_robot, home_robot, registry
+from catbot_supervisor_pi.step import MotorStep, PositionStep, WaitPositionStep
 
 NAMES = tuple(
     f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
@@ -137,28 +138,38 @@ def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group
         front_flexion_clearance_degrees=12.0,
         position_move_timeout_seconds=9.0,
     )
-    steps = registry(settings)["calibrate"](NAMES)
-    assert registry(settings)["full_calibrate"](NAMES) == steps
+    steps = registry(settings)["calibrate"].build(NAMES)
+    assert registry(settings)["full_calibrate"].build(NAMES) == steps
     assert steps[0].kind == "motor" and steps[0].operation == "trajectory_cap"
     assert steps[0].names == NAMES and steps[0].value > 0
-    assert [s for s in steps if s.operation == "trajectory_cap"] == [steps[0]]
-    assert steps[-1] == Step("motor", "trajectory_default", NAMES, cleanup=True)
-    assert [s for s in steps if s.operation == "trajectory_default"] == [steps[-1]]
+    assert [s for s in steps if getattr(s, "operation", "") == "trajectory_cap"] == [
+        steps[0]
+    ]
+    assert steps[-1] == MotorStep("trajectory_default", NAMES, cleanup=True)
     assert [
-        (s.names, s.state) for s in steps if s.kind == "motor" and s.state == 3
+        s for s in steps if getattr(s, "operation", "") == "trajectory_default"
+    ] == [steps[-1]]
+    assert [
+        (s.names, s.state)
+        for s in steps
+        if s.kind == "motor" and getattr(s, "state", None) == 3
     ] == [(NAMES, 3)]
     groups = [
         ("flk", "frk", "blk", "brk", "flf", "frf", "blf", "brf"),
         ("bla", "bra"),
         ("fla", "fra"),
     ]
-    assert [s.names for s in steps if s.kind == "motor" and s.state == 11] == groups
+    assert [
+        s.names for s in steps if s.kind == "motor" and getattr(s, "state", None) == 11
+    ] == groups
     calibration_barrier = next(
-        i for i, s in enumerate(steps) if s.kind == "wait_cycle" and s.state == 3
+        i
+        for i, s in enumerate(steps)
+        if s.kind == "wait_cycle" and getattr(s, "state", None) == 3
     )
-    first_home = next(i for i, s in enumerate(steps) if s.state == 11)
+    first_home = next(i for i, s in enumerate(steps) if getattr(s, "state", None) == 11)
     early_arms = steps[calibration_barrier + 1 : first_home]
-    assert [(s.kind, s.names, s.state) for s in early_arms] == [
+    assert [(s.kind, s.names, getattr(s, "state", 0)) for s in early_arms] == [
         item
         for name in ("fla", "fra", "bla", "bra")
         for item in (("motor", (name,), 8), ("wait_ready", (name,), 0))
@@ -167,7 +178,9 @@ def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group
         start = next(
             i
             for i, s in enumerate(steps)
-            if s.kind == "motor" and s.state == 11 and s.names == group
+            if s.kind == "motor"
+            and getattr(s, "state", None) == 11
+            and getattr(s, "names", ()) == group
         )
         assert steps[start + 1].kind == "wait_cycle" and steps[start + 1].names == group
         for name in group:
@@ -176,8 +189,8 @@ def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group
                 for i, s in enumerate(steps)
                 if i > start
                 and s.kind == "motor"
-                and s.state == 8
-                and s.names == (name,)
+                and getattr(s, "state", None) == 8
+                and getattr(s, "names", ()) == (name,)
             )
             assert arm > start + 1
     move = next(i for i, s in enumerate(steps) if s.kind == "position")
@@ -189,14 +202,16 @@ def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group
     ]
     assert steps[move + 2].names == ("fla", "fra")
     assert steps[-3:-1] == [
-        Step("position", names=NAMES, positions=(0.0,) * len(NAMES)),
-        Step("wait_position", names=NAMES, positions=(0.0,) * len(NAMES), timeout=9.0),
+        PositionStep(names=NAMES, positions=(0.0,) * len(NAMES)),
+        WaitPositionStep(names=NAMES, positions=(0.0,) * len(NAMES), timeout=9.0),
     ]
     assert (
         next(
             i
             for i, s in enumerate(steps)
-            if i > first_home and s.kind == "wait_ready" and s.names == ("fra",)
+            if i > first_home
+            and s.kind == "wait_ready"
+            and getattr(s, "names", ()) == ("fra",)
         )
         < len(steps) - 3
     )
@@ -213,14 +228,16 @@ def test_homing_stages_arm_each_axis_and_gate_abduction_on_operator():
         position_move_timeout_seconds=9.0,
     )
     steps = [
-        settings.step(step)
+        settings.apply_timeout(step)
         for step in home_robot(
             NAMES,
             front_flexion_degrees=settings.front_flexion_clearance_degrees,
         )
     ]
     first = ("flk", "frk", "blk", "brk", "flf", "frf", "blf", "brf")
-    assert [s.names for s in steps if s.kind == "motor" and s.state == 11] == [
+    assert [
+        s.names for s in steps if s.kind == "motor" and getattr(s, "state", None) == 11
+    ] == [
         first,
         ("fla",),
         ("fra",),
@@ -231,15 +248,22 @@ def test_homing_stages_arm_each_axis_and_gate_abduction_on_operator():
     assert steps[barrier].names == first
     for name in first:
         arm = next(
-            i for i, s in enumerate(steps) if s.state == 8 and s.names == (name,)
+            i
+            for i, s in enumerate(steps)
+            if getattr(s, "state", None) == 8 and getattr(s, "names", ()) == (name,)
         )
         assert arm > barrier
-    assert not any(s.operation == "clear_errors" for s in steps)
+    assert not any(getattr(s, "operation", "") == "clear_errors" for s in steps)
     for name in ("fla", "fra", "bla", "bra"):
         start = next(
-            i for i, s in enumerate(steps) if s.state == 11 and s.names == (name,)
+            i
+            for i, s in enumerate(steps)
+            if getattr(s, "state", None) == 11 and getattr(s, "names", ()) == (name,)
         )
-        assert [(s.kind, s.operation, s.state) for s in steps[start : start + 5]] == [
+        assert [
+            (s.kind, getattr(s, "operation", ""), getattr(s, "state", 0))
+            for s in steps[start : start + 5]
+        ] == [
             ("motor", "state", 11),
             ("wait_state", "", 11),
             ("wait_state", "", 1),
@@ -264,7 +288,7 @@ def test_homing_stages_arm_each_axis_and_gate_abduction_on_operator():
         ready = next(
             i
             for i, s in enumerate(steps)
-            if s.kind == "wait_ready" and s.names == (name,)
+            if s.kind == "wait_ready" and getattr(s, "names", ()) == (name,)
         )
         assert steps[ready + 1].kind == "delay"
     with pytest.raises(ValueError):
