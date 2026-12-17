@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { prepareRosBuild } from './ros-build.js';
+import { prepareRosBuild, rosBasePaths } from './ros-build.js';
 
 test('ROS build sources only its underlay and refreshes the selected runtime overlay', (t) => {
 	const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'catbot build ')));
@@ -54,4 +54,32 @@ test('ROS build sources only its underlay and refreshes the selected runtime ove
 		...build.options, env: { ...build.options.env, BUILD_EXIT: '7' }, encoding: 'utf8',
 	});
 	assert.equal(failed.status, 7, failed.stderr);
+});
+
+test('packaged tree without src symlinks builds common packages from external', (t) => {
+	const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'catbot-packaged-')));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	for (const name of ['foundation', 'catbot_supervisor_pi']) {
+		mkdirSync(path.join(root, 'src', name), { recursive: true });
+		writeFileSync(path.join(root, 'src', name, 'package.xml'), '<package/>');
+	}
+	for (const name of ['catbot_interfaces', 'catbot_description', 'catbot_supervisor']) {
+		mkdirSync(path.join(root, 'external', 'catbot-common', 'src', name), { recursive: true });
+		writeFileSync(path.join(root, 'external', 'catbot-common', 'src', name, 'package.xml'), '<package/>');
+	}
+	assert.deepEqual(rosBasePaths(root), [
+		path.join(root, 'src'),
+		path.join(root, 'external', 'catbot-common', 'src'),
+	]);
+});
+
+test('checkout tree with resolved src symlinks does not duplicate common packages', (t) => {
+	const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'catbot-checkout-')));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	for (const name of ['catbot_interfaces', 'catbot_description', 'catbot_supervisor']) {
+		mkdirSync(path.join(root, 'src', name), { recursive: true });
+		writeFileSync(path.join(root, 'src', name, 'package.xml'), '<package/>');
+		mkdirSync(path.join(root, 'external', 'catbot-common', 'src', name), { recursive: true });
+	}
+	assert.deepEqual(rosBasePaths(root), [path.join(root, 'src')]);
 });
