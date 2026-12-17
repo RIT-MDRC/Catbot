@@ -284,7 +284,7 @@ class BodyControlNode(Node):
                         command.axis, command.value
                     )
                     parameter = f"{command.axis}.accel_motor_turns_s2"
-                else:  # pragma: no cover - operator decisions plan no restores
+                else:
                     raise TypeError(f"Unexpected tuning command: {command!r}")
                 if not sent:
                     reason = reconciler.report_operator_result(decision, parameter)

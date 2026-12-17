@@ -659,6 +659,41 @@ def test_tuning_validates_whole_batch_before_can(body_io, monkeypatch):
     assert node.tuning_reconciler.tuning["a.speed_motor_turns_s"] == 2.0
 
 
+def test_operator_tuning_rejects_unexpected_restore_command(body_io, monkeypatch):
+    module, node = body_io[:2]
+    node.get_logger = lambda: Mock()
+    set_axes(module, node, ("a",), speed=1.0, accel=1.0)
+    speed = Mock(return_value=True)
+    acceleration = Mock(return_value=True)
+    monkeypatch.setattr(module.actuator_actions, "set_trajectory_speed", speed)
+    monkeypatch.setattr(
+        module.actuator_actions, "set_trajectory_acceleration", acceleration
+    )
+    monkeypatch.setattr(
+        node.tuning_reconciler,
+        "operator_update",
+        lambda updates: SimpleNamespace(
+            commands=(module.RestoreTrajectoryDefault("a"),),
+            proposed_tuning={
+                **node.tuning_reconciler.tuning,
+                "a.speed_motor_turns_s": 2.0,
+            },
+        ),
+    )
+
+    result = module.BodyControlNode._tune(
+        node, [SimpleNamespace(name="a.speed_motor_turns_s", value=2.0)]
+    )
+
+    assert not result.successful
+    assert result.reason == (
+        "Unexpected tuning command: RestoreTrajectoryDefault(axis='a')"
+    )
+    assert node.tuning_reconciler.tuning["a.speed_motor_turns_s"] == 1.0
+    speed.assert_not_called()
+    acceleration.assert_not_called()
+
+
 def test_joint_group_tuning_validates_and_updates_only_selected_axes(
     body_io, monkeypatch
 ):
