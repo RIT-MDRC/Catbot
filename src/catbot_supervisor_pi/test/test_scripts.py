@@ -111,26 +111,61 @@ def test_runner_waits_for_service_and_confirmation_then_advances():
     runner.tick(0)
     runner.tick(0.1)
     runner.tick(0.15)
-    assert dispatch.call_args_list == [call(idle), call(idle)]
+    assert dispatch.call_args_list == [call(idle, 0), call(idle, 0.1)]
     satisfied.assert_not_called()
     future.set_result(SimpleNamespace(success=True))
     runner.tick(0.2)
     runner.tick(0.3)
-    satisfied.assert_called_once_with(wait)
+    satisfied.assert_called_once_with(wait, 0.3)
     assert dispatch.call_count == 2
     assert runner.active
     satisfied.return_value = True
     runner.tick(0.4)
     runner.tick(0.5)
-    assert dispatch.call_args_list == [call(idle), call(idle), call(hold)]
+    assert dispatch.call_args_list == [call(idle, 0), call(idle, 0.1), call(hold, 0.5)]
     assert not runner.active
     assert not runner.error
+
+
+def test_runner_passes_tick_now_to_dispatch_satisfied_and_timeout_detail():
+    seen = []
+    future = Future()
+    future.set_result(SimpleNamespace(success=True))
+
+    def dispatch(step, now):
+        seen.append(("dispatch", step.kind, now))
+        return future
+
+    def satisfied(step, now):
+        seen.append(("satisfied", step.kind, now))
+        return False
+
+    def describe(step, now):
+        seen.append(("describe", step.kind, now))
+        return "same-now timeout"
+
+    runner = ScriptRunner(dispatch, satisfied, describe)
+    runner.start(
+        [
+            Step("motor", "idle", timeout=1.0),
+            Step("wait_state", state=1, timeout=1.0),
+        ]
+    )
+    runner.tick(10.0)
+    runner.tick(10.25)
+    runner.tick(11.25)
+    assert seen == [
+        ("dispatch", "motor", 10.0),
+        ("satisfied", "wait_state", 10.25),
+        ("describe", "wait_state", 11.25),
+    ]
+    assert runner.error == "same-now timeout"
 
 
 @pytest.mark.parametrize("kind", ["service", "wait"])
 def test_script_timeouts_fail_instead_of_claiming_success(kind):
     dispatch = Mock(return_value=Future())
-    runner = ScriptRunner(dispatch, lambda step: False)
+    runner = ScriptRunner(dispatch, lambda step, now: False)
     timed = Step("motor" if kind == "service" else "wait_state", timeout=1)
     runner.start([timed, Step("motor", "hold")])
     runner.tick(0)
@@ -138,7 +173,7 @@ def test_script_timeouts_fail_instead_of_claiming_success(kind):
     runner.tick(2)
     assert not runner.active
     assert "timed out" in runner.error
-    assert dispatch.call_args_list == ([call(timed)] if kind == "service" else [])
+    assert dispatch.call_args_list == ([call(timed, 0)] if kind == "service" else [])
 
 
 @pytest.mark.parametrize("failure", ["response", "exception"])
@@ -149,14 +184,14 @@ def test_failed_service_never_dispatches_followup_work(failure):
     else:
         future.set_exception(OSError("CAN failed"))
     dispatch = Mock(return_value=future)
-    runner = ScriptRunner(dispatch, lambda step: True)
+    runner = ScriptRunner(dispatch, lambda step, now: True)
     arm = Step("motor", "state", state=8)
     runner.start([arm, Step("motor", "hold")])
     runner.tick(0)
     runner.tick(0.1)
     assert not runner.active
     assert runner.error == "CAN failed"
-    dispatch.assert_called_once_with(arm)
+    dispatch.assert_called_once_with(arm, 0)
 
 
 def test_emergency_dispatches_idle_without_waiting_for_pending_service():
@@ -164,14 +199,17 @@ def test_emergency_dispatches_idle_without_waiting_for_pending_service():
     idle_result = Future()
     idle_result.set_result(SimpleNamespace(success=True))
     dispatch = Mock(side_effect=[pending, idle_result])
-    runner = ScriptRunner(dispatch, lambda step: True)
+    runner = ScriptRunner(dispatch, lambda step, now: True)
     arm = Step("motor", "state", state=8)
     runner.start([arm, Step("motor", "hold")])
     runner.tick(1)
     assert not pending.done()
     runner.start(registry()["emergency"](("a",)))
     runner.tick(1.1)
-    assert dispatch.call_args_list == [call(arm), call(Step("motor", "emergency"))]
+    assert dispatch.call_args_list == [
+        call(arm, 1),
+        call(Step("motor", "emergency"), 1.1),
+    ]
     # A late reply from the replaced script must not resume its remaining work.
     pending.set_result(SimpleNamespace(success=True))
     runner.tick(1.2)
@@ -225,7 +263,7 @@ def test_operator_confirmation_is_specific_and_consumed_once():
     with pytest.raises(ValueError):
         runner.respond(token, 0.3)
     runner.tick(0.3)
-    dispatch.assert_called_once_with(Step("motor", "hold"))
+    dispatch.assert_called_once_with(Step("motor", "hold"), 0.3)
 
 
 def test_prompt_timeout_and_preemption_reject_old_confirmation():
@@ -269,12 +307,12 @@ def test_buffer_waits_full_duration_without_dispatch_and_can_be_preempted():
     runner.tick(25)
     assert not runner.error
     runner.tick(25.01)
-    dispatch.assert_called_once_with(Step("motor", "hold"))
+    dispatch.assert_called_once_with(Step("motor", "hold"), 25.01)
     runner.start([Step("delay", timeout=15.0)])
     runner.tick(30)
     runner.start([Step("motor", "idle")])
     runner.tick(30.01)
-    assert dispatch.call_args == call(Step("motor", "idle"))
+    assert dispatch.call_args == call(Step("motor", "idle"), 30.01)
 
 
 def test_enable_policy_steps_start_a_stopped_policy_without_touching_limits():
@@ -296,13 +334,13 @@ def test_enable_policy_steps_never_restart_a_present_policy():
 def _enable_runner(policy_present, ready, dispatched):
     from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 
-    def dispatch(step):
+    def dispatch(step, now):
         dispatched.append(step)
         future = Future()
         future.set_result(SimpleNamespace(success=True))
         return future
 
-    def satisfied(step):
+    def satisfied(step, now):
         assert step.kind == "wait_policy_ready"
         return ready["value"]
 
@@ -356,7 +394,7 @@ def test_enable_sequence_readiness_timeout_is_an_error_not_a_completion():
 
 
 def test_enable_sequence_job_start_failure_stops_the_sequence():
-    def dispatch(step):
+    def dispatch(step, now):
         future = Future()
         if step.kind == "job_start":
             future.set_result(
@@ -366,7 +404,7 @@ def test_enable_sequence_job_start_failure_stops_the_sequence():
             future.set_result(SimpleNamespace(success=True))
         return future
 
-    runner = ScriptRunner(dispatch, lambda step: True)
+    runner = ScriptRunner(dispatch, lambda step, now: True)
     runner.start(enable_policy_steps(("a",), policy_present=False))
     runner.tick(0.0)
     runner.tick(0.02)
@@ -428,7 +466,7 @@ def test_clear_errors_clears_policy_latch_after_stopping_and_hardware_maintenanc
 
 
 def _cleanup_runner(dispatched, fail_operations=()):
-    def dispatch(step):
+    def dispatch(step, now):
         dispatched.append(step)
         future = Future()
         if step.operation in fail_operations:
@@ -439,7 +477,7 @@ def _cleanup_runner(dispatched, fail_operations=()):
             future.set_result(SimpleNamespace(success=True))
         return future
 
-    return ScriptRunner(dispatch, lambda step: True)
+    return ScriptRunner(dispatch, lambda step, now: True)
 
 
 def test_cleanup_runs_after_failure_and_preserves_original_error():
@@ -473,7 +511,7 @@ def test_cleanup_runs_after_timeout_and_on_success():
             Step("motor", "trajectory_default", ("a",), cleanup=True),
         ]
     )
-    runner.satisfied = lambda step: False
+    runner.satisfied = lambda step, now: False
     runner.tick(0)
     runner.tick(1.0)
     runner.tick(1.02)
@@ -508,7 +546,7 @@ def test_cleanup_is_carried_after_preempting_script(preempt):
             Step("motor", "trajectory_default", ("a",), cleanup=True),
         ]
     )
-    runner.satisfied = lambda step: (
+    runner.satisfied = lambda step, now: (
         step.kind == "wait_policy_stopped"
         or (step.kind == "wait_state" and step.state == 1)
     )

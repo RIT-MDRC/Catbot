@@ -449,7 +449,9 @@ class ScriptRunner:
                     self._finish_if_done()
                 return
             if now >= self.deadline:
-                detail = self.describe_timeout(step) if self.describe_timeout else None
+                detail = (
+                    self.describe_timeout(step, now) if self.describe_timeout else None
+                )
                 raise RuntimeError(
                     detail or f"Script step timed out: {step.kind} {step.operation}"
                 )
@@ -458,9 +460,9 @@ class ScriptRunner:
                     self.prompt = {"id": uuid4().hex, "text": step.operation}
                 return
             if not step.kind.startswith("wait_") and self.future is None:
-                self.future = self.dispatch(step)
+                self.future = self.dispatch(step, now)
             done = (
-                self.satisfied(step)
+                self.satisfied(step, now)
                 if step.kind.startswith("wait_")
                 else self.future is not None and self.future.done()
             )

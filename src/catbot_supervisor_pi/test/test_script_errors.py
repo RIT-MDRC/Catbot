@@ -22,9 +22,11 @@ def test_timeout_reports_only_blocking_axes_and_their_decoded_faults():
         "bla": state(),
         "frk": state(heartbeat_available=False),
     }
-    describe = lambda step: clear_timeout_reason(body, step.names, step.timeout, True)
+    describe = lambda step, now: clear_timeout_reason(
+        body, step.names, step.timeout, True
+    )
     dispatch = Mock()
-    runner = ScriptRunner(dispatch, lambda step: False, describe)
+    runner = ScriptRunner(dispatch, lambda step, now: False, describe)
     runner.start(
         [
             Step("wait_clear", names=tuple(body), timeout=3),
