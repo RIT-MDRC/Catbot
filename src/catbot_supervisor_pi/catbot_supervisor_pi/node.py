@@ -609,10 +609,6 @@ class RpiSupervisor(Node):
             )
 
         if step.kind == "wait_policy_stopped":
-            # policy_active now means ready with a live action stream, so
-            # it drops long before the process is gone. The stop wait must
-            # use policy_present: only a fully stopped, reaped policy (and
-            # no pending restart) clears it.
             return self._orin_fresh(time.monotonic()) and not self.orin_policy_present
         if step.kind == "wait_health":
             return not self._pi_health_reason()
@@ -687,8 +683,6 @@ class RpiSupervisor(Node):
             reason=message.reason,
         )
         if self.gate.heartbeat_at == now and self.gate.session == message.session:
-            # Only an accepted heartbeat updates Orin state: a replayed
-            # or session-mismatched message must not resurrect it.
             self.orin_action_sequence = status_sequence(message.action_sequence)
             self.orin_policy_active = message.policy_active
             self.orin_policy_present = message.policy_present
