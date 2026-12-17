@@ -113,9 +113,14 @@ class FakeStepContext:
         return self.job_ready
 
     def motor_command(self, names, operation, state, value, accel_value):
-        self.calls.append(
-            ("motor_command", names, operation, state, value, accel_value)
-        )
+        self.calls.append((
+            "motor_command",
+            names,
+            operation,
+            state,
+            value,
+            accel_value,
+        ))
         return _success()
 
     def supervisor_job(self, name, start, operation):

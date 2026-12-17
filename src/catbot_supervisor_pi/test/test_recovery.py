@@ -6,15 +6,13 @@ from catbot_supervisor_pi.recovery import recovery_axes
 
 
 def state(axis_error=0, **updates):
-    return SimpleNamespace(
-        **{
-            **dict.fromkeys(ERROR_FIELDS, 0),
-            "axis_error_flags": axis_error,
-            "axis_state": 1,
-            "heartbeat_available": True,
-            **updates,
-        }
-    )
+    return SimpleNamespace(**{
+        **dict.fromkeys(ERROR_FIELDS, 0),
+        "axis_error_flags": axis_error,
+        "axis_state": 1,
+        "heartbeat_available": True,
+        **updates,
+    })
 
 
 def test_only_stopped_recovery_axes_are_selected():

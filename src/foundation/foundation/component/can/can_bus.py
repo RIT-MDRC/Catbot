@@ -27,6 +27,16 @@ DEFAULT_BUS_CONFIG = {
 USE: bool = False
 
 
+@dataclass(frozen=True)
+class RecurringMessageOptions:
+    """Periodic-send options for send_message_recurring."""
+
+    period: float
+    is_extended_id: bool = False
+    duration: float | None = None
+    modifier_callback: typing.Callable[[object], None] | None = None
+
+
 @device
 @dataclass
 class CanBus:
@@ -216,20 +226,17 @@ def request_message(
 
 @device_action(ctx)
 def send_message_recurring(
-    bus: CanBus,
-    arbitration_id: int,
-    data,
-    period: float,
-    is_extended_id: bool = False,
-    duration: float | None = None,
-    modifier_callback: typing.Callable[[object], None] | None = None,
+    bus: CanBus, arbitration_id: int, data, options: RecurringMessageOptions
 ) -> object:
     """Repeatedly sends a message through the can bus. Returns a task for it."""
     msg = can.Message(
-        arbitration_id=arbitration_id, is_extended_id=is_extended_id, data=data
+        arbitration_id=arbitration_id, is_extended_id=options.is_extended_id, data=data
     )
     return bus.bus.send_periodic(
-        msg, period, duration, modifier_callback=modifier_callback
+        msg,
+        options.period,
+        options.duration,
+        modifier_callback=options.modifier_callback,
     )
 
 

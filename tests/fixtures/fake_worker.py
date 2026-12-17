@@ -11,13 +11,11 @@ from pathlib import Path
 
 if "--preflight" in sys.argv:
     print(
-        json.dumps(
-            {
-                "type": "preflight",
-                "available": True,
-                "device": sys.argv[sys.argv.index("--device") + 1],
-            }
-        ),
+        json.dumps({
+            "type": "preflight",
+            "available": True,
+            "device": sys.argv[sys.argv.index("--device") + 1],
+        }),
         flush=True,
     )
     sys.exit(0)

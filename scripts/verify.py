@@ -26,10 +26,68 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "verification-manifest.json"
 SCOPES = ("local", "ci-only")
+MAX_COVERAGE_PERCENT = 100
 
 
 class ManifestError(ValueError):
     """verification-manifest.json is malformed."""
+
+
+def _validate_coverage(step, name):
+    coverage = step.get("coverage")
+    if coverage is not None:
+        if not isinstance(coverage, dict) or not coverage.get("report"):
+            msg = f"step {name}: coverage needs a report path"
+            raise ManifestError(msg)
+        floor = coverage.get("floor_percent")
+        if floor is not None and (
+            not isinstance(floor, (int, float))
+            or isinstance(floor, bool)
+            or not 0 <= floor <= MAX_COVERAGE_PERCENT
+        ):
+            msg = f"step {name}: coverage floor_percent must be null or 0-100"
+            raise ManifestError(msg)
+
+
+def _validate_step(step, seen):
+    if not isinstance(step, dict):
+        msg = "each step must be an object"
+        raise ManifestError(msg)
+    name = step.get("name")
+    if not isinstance(name, str) or not name:
+        msg = "each step needs a non-empty name"
+        raise ManifestError(msg)
+    if name in seen:
+        msg = f"duplicate step name: {name}"
+        raise ManifestError(msg)
+    seen.add(name)
+    if step.get("scope") not in SCOPES:
+        msg = f"step {name}: scope must be one of {SCOPES}"
+        raise ManifestError(msg)
+    commands = step.get("commands")
+    shell = step.get("shell")
+    if bool(commands) == bool(shell):
+        msg = f"step {name}: declare exactly one of commands or shell"
+        raise ManifestError(msg)
+    if commands is not None:
+        if not isinstance(commands, list) or not commands:
+            msg = f"step {name}: commands must be a non-empty list"
+            raise ManifestError(msg)
+        for command in commands:
+            if (
+                not isinstance(command, list)
+                or not command
+                or not all(isinstance(part, str) and part for part in command)
+            ):
+                msg = (
+                    f"step {name}: each command must be a non-empty "
+                    "list of non-empty strings"
+                )
+                raise ManifestError(msg)
+    if shell is not None and (not isinstance(shell, str) or not shell):
+        msg = f"step {name}: shell must be a non-empty string"
+        raise ManifestError(msg)
+    _validate_coverage(step, name)
 
 
 def validate_manifest(manifest):
@@ -45,56 +103,7 @@ def validate_manifest(manifest):
         raise ManifestError(msg)
     seen = set()
     for step in steps:
-        if not isinstance(step, dict):
-            msg = "each step must be an object"
-            raise ManifestError(msg)
-        name = step.get("name")
-        if not isinstance(name, str) or not name:
-            msg = "each step needs a non-empty name"
-            raise ManifestError(msg)
-        if name in seen:
-            msg = f"duplicate step name: {name}"
-            raise ManifestError(msg)
-        seen.add(name)
-        if step.get("scope") not in SCOPES:
-            msg = f"step {name}: scope must be one of {SCOPES}"
-            raise ManifestError(msg)
-        commands = step.get("commands")
-        shell = step.get("shell")
-        if bool(commands) == bool(shell):
-            msg = f"step {name}: declare exactly one of commands or shell"
-            raise ManifestError(msg)
-        if commands is not None:
-            if not isinstance(commands, list) or not commands:
-                msg = f"step {name}: commands must be a non-empty list"
-                raise ManifestError(msg)
-            for command in commands:
-                if (
-                    not isinstance(command, list)
-                    or not command
-                    or not all(isinstance(part, str) and part for part in command)
-                ):
-                    msg = (
-                        f"step {name}: each command must be a non-empty "
-                        "list of non-empty strings"
-                    )
-                    raise ManifestError(msg)
-        if shell is not None and (not isinstance(shell, str) or not shell):
-            msg = f"step {name}: shell must be a non-empty string"
-            raise ManifestError(msg)
-        coverage = step.get("coverage")
-        if coverage is not None:
-            if not isinstance(coverage, dict) or not coverage.get("report"):
-                msg = f"step {name}: coverage needs a report path"
-                raise ManifestError(msg)
-            floor = coverage.get("floor_percent")
-            if floor is not None and (
-                not isinstance(floor, (int, float))
-                or isinstance(floor, bool)
-                or not 0 <= floor <= 100
-            ):
-                msg = f"step {name}: coverage floor_percent must be null or 0-100"
-                raise ManifestError(msg)
+        _validate_step(step, seen)
     return steps
 
 

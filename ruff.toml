@@ -1,5 +1,6 @@
 target-version = "py310"
 line-length = 88
+preview = true
 extend-exclude = [
     "external",
     "src/zed-ros2-wrapper",
@@ -17,8 +18,18 @@ select = [
     "N", "PLC", "PLW", "SLF", "ERA", "TD", "FIX001", "FIX003", "FIX004",
     "T20", "PTH", "TC", "RSE",
     "PT",
+    "PLR2004", "PLR1702", "PLR0911", "PLR0912", "PLR0913", "PLR0915",
+    "PLR0917",
 ]
-ignore = ["RUF100"]
+ignore = [
+    "RUF100",
+    "RUF069", "RUF201", "PLC1901", "PLW1514", "RUF065", "PLW0717",
+    "PLC2701", "S404", "RUF075", "RUF045", "E266", "RUF067", "S405",
+    "C419",
+]
+
+[lint.pylint]
+max-nested-blocks = 4
 
 [lint.per-file-ignores]
 "tests/**" = ["S101", "T20", "ANN", "D", "PLR", "SLF"]
@@ -42,3 +53,5 @@ ignore = ["RUF100"]
 "src/foundation/foundation/component/io_expander/io_expander.py" = ["SLF001"]
 "src/foundation/foundation/component/latch/latch.py" = ["SLF001"]
 "src/foundation/foundation/state_management/_device.py" = ["SLF001"]
+
+"src/foundation/foundation/state_management/utils/device_mock.py" = ["PLR0913", "PLR0917"]

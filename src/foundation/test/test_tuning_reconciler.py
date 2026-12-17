@@ -59,9 +59,10 @@ def test_adopt_declared_parameters_validates_and_exempts_mixed_sentinel():
 
 def test_operator_update_expands_groups_into_explicit_commands():
     reconciler = make_reconciler()
-    decision = reconciler.operator_update(
-        {"flexion.speed_motor_turns_s": 4.0, "flk.accel_motor_turns_s2": 5.0}
-    )
+    decision = reconciler.operator_update({
+        "flexion.speed_motor_turns_s": 4.0,
+        "flk.accel_motor_turns_s2": 5.0,
+    })
     assert decision.commands == (
         *(SetTrajectorySpeed(axis, 4.0) for axis in JOINT_GROUPS["flexion"]),
         SetTrajectoryAcceleration("flk", 5.0),
@@ -77,13 +78,15 @@ def test_operator_update_expands_groups_into_explicit_commands():
 def test_operator_update_rejects_whole_batch_before_planning_writes():
     reconciler = make_reconciler()
     with pytest.raises(ValueError, match="must be positive"):
-        reconciler.operator_update(
-            {"fla.speed_motor_turns_s": 4.0, "fra.accel_motor_turns_s2": -1.0}
-        )
+        reconciler.operator_update({
+            "fla.speed_motor_turns_s": 4.0,
+            "fra.accel_motor_turns_s2": -1.0,
+        })
     with pytest.raises(ValueError, match="Cannot combine group and per-axis"):
-        reconciler.operator_update(
-            {"flexion.speed_motor_turns_s": 4.0, "flf.speed_motor_turns_s": 2.0}
-        )
+        reconciler.operator_update({
+            "flexion.speed_motor_turns_s": 4.0,
+            "flf.speed_motor_turns_s": 2.0,
+        })
     assert reconciler.tuning["fla.speed_motor_turns_s"] == 2.0
 
 

@@ -14,6 +14,8 @@ from ..motor import motor_actions
 from ..motor.odrive_enums import ControlMode, InputMode
 from . import motion_profile as profile_actions
 
+SINGULARITY_EPSILON = 1e-12
+
 
 @device
 @dataclass
@@ -180,7 +182,7 @@ def motor_turns_to_velocity(
             raise ValueError(msg)
         angle = motor_turns_to_position(actuator, position_motor_turns)
         turns_per_degree = _nonlinear_motor_turns_per_degree(actuator, angle)
-        if abs(turns_per_degree) <= 1e-12:
+        if abs(turns_per_degree) <= SINGULARITY_EPSILON:
             msg = "nonlinear linkage is singular at this position"
             raise ValueError(msg)
         return turns / turns_per_degree
@@ -399,7 +401,7 @@ def _nonlinear_motor_turns_per_degree(actuator: Actuator, angle: float) -> float
     radians = math.radians(angle)
     offset = linkage.B - linkage.L1 * math.cos(radians)
     root = math.sqrt(max(linkage.L2**2 - offset**2, 0.0))
-    if root <= 1e-12:
+    if root <= SINGULARITY_EPSILON:
         msg = "nonlinear linkage is singular at this position"
         raise ValueError(msg)
     dx_per_radian = -linkage.L1 * math.cos(radians) - (

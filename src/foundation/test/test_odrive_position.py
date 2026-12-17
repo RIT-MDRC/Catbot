@@ -475,9 +475,9 @@ def test_motor_test_tui_reports_can_error_changes() -> None:
         should_stop,
     ) -> int:
         del emit, should_stop
-        on_motors_configured(
-            {name: SimpleNamespace(**vars(state)) for name, state in motors.items()}
-        )
+        on_motors_configured({
+            name: SimpleNamespace(**vars(state)) for name, state in motors.items()
+        })
         on_ready()
         with contextlib.suppress(EOFError):
             read_command("angle> ")
@@ -861,9 +861,16 @@ def test_command_session_dispatches_aliases_and_position_commands(command_runtim
     runtime = command_runtime
 
     assert (
-        runtime.run(
-            ["R 0", "rs rear", "speed 12 0,1", "a", "mp 15 front", "mr -5 1", "d", "q"]
-        )
+        runtime.run([
+            "R 0",
+            "rs rear",
+            "speed 12 0,1",
+            "a",
+            "mp 15 front",
+            "mr -5 1",
+            "d",
+            "q",
+        ])
         == 0
     )
 
