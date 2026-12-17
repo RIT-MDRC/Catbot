@@ -27,7 +27,8 @@ input_device_ctx = create_generic_context(
 """
 Create a new input device component.
 allowed device classes: DigitalInputDevice, FakeInputDevice
-returns: (device_action, register_device, get_device, get_registered_devices, get_registered_device_names, gloabal_store)
+returns: (device_action, register_device, get_device,
+    get_registered_devices, get_registered_device_names, gloabal_store)
 """
 
 
@@ -49,16 +50,14 @@ def parse_input_device(config):
                 config,
             )
             return FakeDigitalInputDevice(config)
-        else:
-            return DigitalInputDevice(config)
+        return DigitalInputDevice(config)
     config.pop("_identifier")
     if is_dev():
         logging.getLogger(__name__).info(
             "dev environment detected. Mocking digital input device for pin %s", config
         )
         return FakeDigitalInputDevice(**config)
-    else:
-        return DigitalInputDevice(**config)
+    return DigitalInputDevice(**config)
 
 
 output_device_ctx = create_generic_context(
@@ -67,7 +66,8 @@ output_device_ctx = create_generic_context(
 """
 Create a new output device component.
 allowed device classes: DigitalOutputDevice, FakeOutputDevice
-returns: (device_action, register_device, get_device, get_registered_devices, get_registered_device_names, gloabal_store)
+returns: (device_action, register_device, get_device,
+    get_registered_devices, get_registered_device_names, gloabal_store)
 """
 
 
@@ -89,8 +89,7 @@ def parse_output_device(config):
             "dev environment detected. Mocking digital output device for pin %s", config
         )
         return FakeDigitalOutputDevice(config)
-    else:
-        return DigitalOutputDevice(config)
+    return DigitalOutputDevice(config)
 
 
 pwm_output_device_ctx = create_generic_context(
@@ -109,15 +108,14 @@ def parse_pwm_output_device(config):
     Returns:
         (PWMOutputDevice) the new pwm output device
     """
-    input = {"pin": config} if isinstance(config, int) else config
-    input = {k: v for k, v in input.items() if k != "_identifier"}
+    kwargs = {"pin": config} if isinstance(config, int) else config
+    kwargs = {k: v for k, v in kwargs.items() if k != "_identifier"}
     if is_dev():
         logging.getLogger(__name__).info(
             "dev environment detected. Mocking PWM output device for pin %s", config
         )
-        return FakePWMOutputDevice(**input)
-    else:
-        return PWMOutputDevice(**input)
+        return FakePWMOutputDevice(**kwargs)
+    return PWMOutputDevice(**kwargs)
 
 
 @device
@@ -146,6 +144,6 @@ def parse_analog_input_device(config):
     Returns:
         (PWMOutputDevice) the new pwm output device
     """
-    input = {"pin": config} if isinstance(config, int) else config
-    input = {k: v for k, v in input.items() if k != "_identifier"}
-    return AnalogInputDevice(**input)
+    kwargs = {"pin": config} if isinstance(config, int) else config
+    kwargs = {k: v for k, v in kwargs.items() if k != "_identifier"}
+    return AnalogInputDevice(**kwargs)
