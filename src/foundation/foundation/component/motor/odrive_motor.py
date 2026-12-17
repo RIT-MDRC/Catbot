@@ -3,7 +3,7 @@ import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Annotated, cast
 
 import cantools
 from cantools.database.can import Database
@@ -14,11 +14,11 @@ from catbot_description.protocol import (
     HEARTBEAT_COMMAND,
 )
 from state_management import (
+    Identifier,
     create_generic_context,
     device,
     device_action,
     device_parser,
-    identifier,
 )
 
 from ..can import can_actions
@@ -45,7 +45,7 @@ class ODriveMotor:
     axisID: int
     control_mode: ControlMode
     input_mode: InputMode
-    bus: can_actions.CanBus = identifier(can_actions.ctx)
+    bus: Annotated[can_actions.CanBus, Identifier(can_actions.ctx)]
     position_min: float | None = None
     position_max: float | None = None
 

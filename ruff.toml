@@ -29,8 +29,6 @@ ignore = ["TRY003", "TRY004", "RUF100"]
 "tests/**" = ["S101", "T20", "ANN", "D", "PLR", "SLF"]
 "**/test_*.py" = ["S101", "T20", "ANN", "D", "PLR", "SLF"]
 "**/test/**" = ["S101", "T20", "ANN", "D", "PLR", "SLF"]
-# ROS launch files need path setup and lazy hardware imports.
-"**/launch/*.py" = ["PLC0415", "E402"]
 # Named legacy exceptions converted from pre-ban inline suppressions.
 # BLE001: deliberate broad-except sentinels that must not raise
 # (hardware failure sentinel / enable must resolve / sync must not
@@ -38,14 +36,3 @@ ignore = ["TRY003", "TRY004", "RUF100"]
 "src/foundation/foundation/main.py" = ["BLE001"]
 "src/foundation/foundation/component/smbus/smbus.py" = ["BLE001"]
 "src/catbot_supervisor_pi/catbot_supervisor_pi/node.py" = ["BLE001"]
-# RUF009: framework parser identifier() defaults in dataclass fields.
-"src/foundation/foundation/component/actuator/actuator.py" = ["RUF009"]
-"src/foundation/foundation/component/adc/adc.py" = ["RUF009"]
-"src/foundation/foundation/component/io_expander/io_expander.py" = ["RUF009"]
-"src/foundation/foundation/component/latch/latch.py" = ["RUF009"]
-"src/foundation/foundation/component/motor/odrive_motor.py" = ["RUF009"]
-"src/foundation/foundation/component/motor/raw_motor.py" = ["RUF009"]
-"src/foundation/foundation/component/muscle/muscle.py" = ["RUF009"]
-"src/foundation/foundation/component/potentiometer/potentiometer.py" = ["RUF009"]
-# N999: legacy public import path, renaming breaks consumers.
-"src/foundation/foundation/state_management/utils/deviceMock.py" = ["N999"]

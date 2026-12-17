@@ -1,12 +1,13 @@
 from dataclasses import dataclass
+from typing import Annotated
 
 from component.adc import adc_actions
 from state_management import (
+    Identifier,
     create_context,
     device,
     device_action,
     device_parser,
-    identifier,
 )
 
 from .pin import analog_pin_actions
@@ -15,7 +16,9 @@ from .pin import analog_pin_actions
 @device
 @dataclass
 class Potentiometer:
-    input_device: adc_actions.ADCAnalogInputDevice = identifier(analog_pin_actions.ctx)
+    input_device: Annotated[
+        adc_actions.ADCAnalogInputDevice, Identifier(analog_pin_actions.ctx)
+    ]
     # constants used for mapping data to degree can be changed from the config including the cached_data
     max_degree: int = 285
     min_degree: int = 0

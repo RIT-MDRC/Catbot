@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dotenv import load_dotenv
 from gpiozero import DigitalInputDevice, DigitalOutputDevice, PWMOutputDevice
 
-from .deviceMock import (
+from .device_mock import (
     FakeDigitalInputDevice,
     FakeDigitalOutputDevice,
     FakePWMOutputDevice,

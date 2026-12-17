@@ -2,13 +2,14 @@
 
 import math
 from dataclasses import dataclass, field
+from typing import Annotated
 
 from state_management import (
+    Identifier,
     create_context,
     device,
     device_action,
     device_parser,
-    identifier,
 )
 
 from ..motor import motor_actions
@@ -21,8 +22,10 @@ from . import motion_profile as profile_actions
 class Actuator:
     """One ODrive motor governed by one reusable motion profile."""
 
-    motor: motor_actions.ODriveMotor = identifier(motor_actions.ctx)
-    profile: profile_actions.ActuatorMotionProfile = identifier(profile_actions.ctx)
+    motor: Annotated[motor_actions.ODriveMotor, Identifier(motor_actions.ctx)]
+    profile: Annotated[
+        profile_actions.ActuatorMotionProfile, Identifier(profile_actions.ctx)
+    ]
     trajectory_velocity_motor_turns: float = field(init=False)
     trajectory_acceleration_motor_turns: float = field(init=False)
 

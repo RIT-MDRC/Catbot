@@ -1,11 +1,12 @@
 from dataclasses import dataclass
+from typing import Annotated
 
 from state_management import (
+    Identifier,
     create_context,
     device,
     device_action,
     device_parser,
-    identifier,
 )
 
 from . import raw_motor_actions
@@ -14,9 +15,7 @@ from . import raw_motor_actions
 @device
 @dataclass
 class Motor:
-    raw_motor = identifier(raw_motor_actions.ctx)
-    # negative_limit_switch = identifier(input_device_ctx)
-    # positive_limit_switch = identifier(input_device_ctx)
+    raw_motor: Annotated[raw_motor_actions.RawMotor, Identifier(raw_motor_actions.ctx)]
 
 
 ctx = create_context("motor", (Motor,))

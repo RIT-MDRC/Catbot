@@ -6,7 +6,16 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import reduce, wraps
-from typing import Concatenate, ParamSpec, TypeVar, cast
+from typing import (
+    Annotated,
+    Concatenate,
+    ParamSpec,
+    TypeVar,
+    cast,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 from .utils.logger import configure_logger
 
@@ -267,12 +276,31 @@ def identifier(ctx: Context):
     return Identifier(ctx)
 
 
+def _identifier_attrs(cls):
+    """Map identifier attribute names to their device contexts.
+
+    Markers come from ``Annotated[Type, Identifier(ctx)]`` field
+    metadata; legacy ``field = identifier(ctx)`` class attributes are
+    still recognized for compatibility.
+    """
+    attrs = {k: v.ctx for k, v in cls.__dict__.items() if isinstance(v, Identifier)}
+    try:
+        hints = get_type_hints(cls, include_extras=True)
+    except (NameError, TypeError):
+        hints = {}
+    for name, hint in hints.items():
+        if get_origin(hint) is not Annotated:
+            continue
+        for meta in get_args(hint)[1:]:
+            if isinstance(meta, Identifier):
+                attrs[name] = meta.ctx
+    return attrs
+
+
 def device(cls):
     original_init = cls.__init__
     needsIdentifier = "_identifier" in inspect.signature(original_init).parameters
-    identifier_attrs = {
-        k: v.ctx for k, v in cls.__dict__.items() if isinstance(v, Identifier)
-    }
+    identifier_attrs = _identifier_attrs(cls)
 
     def new_init(self, _identifier: str | None = None, **kwargs):
         def convert_value(key, value):

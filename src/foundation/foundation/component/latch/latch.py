@@ -1,17 +1,18 @@
 import logging
 from dataclasses import dataclass, field
 from time import sleep
+from typing import Annotated
 
 from gpiozero import DigitalOutputDevice
 from state_management import (
+    Identifier,
     create_generic_context,
     device,
     device_parser,
-    identifier,
     output_device_ctx,
     register_device,
 )
-from state_management.utils.deviceMock import value_change
+from state_management.utils.device_mock import value_change
 
 from .pin import latch_pin_actions
 
@@ -78,11 +79,21 @@ class Latch:
     pins: dict[str, int]
     queue: list[tuple[str, int]] = field(default_factory=list)
     lock: bool = False
-    data: DigitalOutputDevice = identifier(latch_pin_actions.data_pin_ctx)
-    enab: DigitalOutputDevice = identifier(latch_pin_actions.enab_pin_ctx)
-    addr_1: DigitalOutputDevice = identifier(latch_pin_actions.addr_pin_ctx)
-    addr_2: DigitalOutputDevice = identifier(latch_pin_actions.addr_pin_ctx)
-    addr_3: DigitalOutputDevice = identifier(latch_pin_actions.addr_pin_ctx)
+    data: Annotated[DigitalOutputDevice, Identifier(latch_pin_actions.data_pin_ctx)] = (
+        field(kw_only=True)
+    )
+    enab: Annotated[DigitalOutputDevice, Identifier(latch_pin_actions.enab_pin_ctx)] = (
+        field(kw_only=True)
+    )
+    addr_1: Annotated[
+        DigitalOutputDevice, Identifier(latch_pin_actions.addr_pin_ctx)
+    ] = field(kw_only=True)
+    addr_2: Annotated[
+        DigitalOutputDevice, Identifier(latch_pin_actions.addr_pin_ctx)
+    ] = field(kw_only=True)
+    addr_3: Annotated[
+        DigitalOutputDevice, Identifier(latch_pin_actions.addr_pin_ctx)
+    ] = field(kw_only=True)
     _identifier: str = field(default="latch")
 
     def set(self, addr: str, state: int) -> None:

@@ -8,16 +8,17 @@ Now, it is replaced by odrive motor controller.
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import sleep
+from typing import Annotated
 
 from gpiozero import DigitalOutputDevice
 from state_management import (
+    Identifier,
     create_context,
     device,
     device_action,
     device_parser,
-    identifier,
 )
 
 from .pin import step_pin_action
@@ -30,8 +31,12 @@ class RawMotor:
 
     high_duration: float = 0  # seconds but can basically be zero.
     low_duration: float = 0  # seconds but can basically be zero.
-    step_pin: DigitalOutputDevice = identifier(step_pin_action.step_ctx)
-    direction_pin: DigitalOutputDevice = identifier(step_pin_action.direction_ctx)
+    step_pin: Annotated[DigitalOutputDevice, Identifier(step_pin_action.step_ctx)] = (
+        field(kw_only=True)
+    )
+    direction_pin: Annotated[
+        DigitalOutputDevice, Identifier(step_pin_action.direction_ctx)
+    ] = field(kw_only=True)
 
 
 ctx = create_context("raw_motor", (RawMotor,))
