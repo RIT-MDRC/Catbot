@@ -3,22 +3,24 @@ from types import SimpleNamespace
 
 import pytest
 from catbot_supervisor_pi.scripts import (
-    DelayStep,
-    JobStep,
-    MotorStep,
-    OperatorStep,
-    PositionStep,
     ScriptFactory,
     ScriptRunner,
-    WaitPolicyReadyStep,
-    WaitPositionStep,
-    WaitReadyStep,
-    WaitStateStep,
     arm_steps,
     enable_policy_steps,
     maintenance,
     registry,
     zero_position,
+)
+from catbot_supervisor_pi.step import (
+    DelayStep,
+    JobStep,
+    MotorStep,
+    OperatorStep,
+    PositionStep,
+    WaitPolicyReadyStep,
+    WaitPositionStep,
+    WaitReadyStep,
+    WaitStateStep,
 )
 
 

@@ -9,7 +9,8 @@ import pytest
 from catbot_description.protocol import PROTOCOL_FILE, load_protocol
 from catbot_supervisor_pi.homing import at_position
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
-from catbot_supervisor_pi.scripts import JobStep, ScriptRunner, registry
+from catbot_supervisor_pi.scripts import ScriptRunner, registry
+from catbot_supervisor_pi.step import JobStep
 
 NAMES = tuple(
     leg + joint for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")

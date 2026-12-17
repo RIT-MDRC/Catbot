@@ -2,7 +2,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from catbot_supervisor.script_errors import ERROR_FIELDS, clear_timeout_reason
-from catbot_supervisor_pi.scripts import MotorStep, ScriptRunner, WaitClearStep
+from catbot_supervisor_pi.scripts import ScriptRunner
+from catbot_supervisor_pi.step import MotorStep, WaitClearStep
 
 
 def state(**updates):

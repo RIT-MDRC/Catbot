@@ -6,13 +6,13 @@ from types import SimpleNamespace
 import pytest
 from catbot_description.protocol import MotorState
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
-from catbot_supervisor_pi.scripts import (
+from catbot_supervisor_pi.scripts import ScriptFactory, registry
+from catbot_supervisor_pi.step import (
     DelayStep,
     JobStep,
     MotorStep,
     OperatorStep,
     PositionStep,
-    ScriptFactory,
     StepInterface,
     WaitClearStep,
     WaitCycleStep,
@@ -24,7 +24,6 @@ from catbot_supervisor_pi.scripts import (
     WaitPreflightStep,
     WaitReadyStep,
     WaitStateStep,
-    registry,
 )
 
 

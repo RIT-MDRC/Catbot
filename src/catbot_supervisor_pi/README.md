@@ -158,9 +158,10 @@ confirmation before advancing.
 Install a Python entry point under `catbot_supervisor.scripts` to add a script
 without editing the node. The entry point loads to a `ScriptFactory` instance
 from `catbot_supervisor_pi.scripts`; `ScriptFactory.build(names)` receives the
-complete actuator-name tuple and returns `StepInterface` strategy objects such
-as `MotorStep`, `JobStep`, `WaitStateStep`, `WaitCycleStep`, `WaitClearStep`,
-`WaitReadyStep`, `WaitLinkStep`, `WaitHealthStep`, and `WaitPolicyStoppedStep`.
+complete actuator-name tuple and returns `StepInterface` strategy objects
+from `catbot_supervisor_pi.step`, such as `MotorStep`, `JobStep`,
+`WaitStateStep`, `WaitCycleStep`, `WaitClearStep`, `WaitReadyStep`,
+`WaitLinkStep`, `WaitHealthStep`, and `WaitPolicyStoppedStep`.
 Existing script names cannot be overridden. Plugin factory steps keep their
 constructed timeouts; `OperationalSettings` timeout budgets apply only to
 built-in factory steps through each step's named `timeout_policy`. Startup waits for previous policy cleanup; shutdown waits

@@ -65,13 +65,8 @@ from catbot_supervisor_pi.rpi_configuration import (
     OPERATIONAL_DEFAULTS,
     OperationalSettings,
 )
-from catbot_supervisor_pi.scripts import (
-    MotorStep,
-    ScriptRunner,
-    WaitFaultStopStep,
-    WaitStateStep,
-    registry,
-)
+from catbot_supervisor_pi.scripts import ScriptRunner, registry
+from catbot_supervisor_pi.step import MotorStep, WaitFaultStopStep, WaitStateStep
 
 
 class RpiSupervisor(Node):

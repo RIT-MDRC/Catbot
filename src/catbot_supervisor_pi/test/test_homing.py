@@ -9,14 +9,8 @@ from catbot_supervisor_pi.homing import (
     readiness_reason,
 )
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
-from catbot_supervisor_pi.scripts import (
-    MotorStep,
-    PositionStep,
-    WaitPositionStep,
-    calibrate_robot,
-    home_robot,
-    registry,
-)
+from catbot_supervisor_pi.scripts import calibrate_robot, home_robot, registry
+from catbot_supervisor_pi.step import MotorStep, PositionStep, WaitPositionStep
 
 NAMES = tuple(
     f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
