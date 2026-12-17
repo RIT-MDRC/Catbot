@@ -50,9 +50,6 @@ jobs:
         run: uv run --locked --group dev ruff format --check .
       - name: Inline suppression ban
         run: python3 scripts/check_suppression_ban.py
-      # ty blocking with shrink-only baseline (lint-plan-2026-12-17):
-      # diagnostics must match ty-baseline.json, and the baseline must
-      # not grow versus the merge-base with the PR base branch.
       - name: ty check
         run: uv run --locked --group dev ty check --baseline ty-baseline.json
       - name: ty baseline growth check
