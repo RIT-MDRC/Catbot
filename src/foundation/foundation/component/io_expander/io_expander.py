@@ -49,8 +49,7 @@ class IOExpanderInputDevice:
 @device
 @dataclass
 class IOExpander:
-    """
-    16-bit I/O expander, currently only supports input devices.
+    """16-bit I/O expander, currently only supports input devices.
 
     config schema:
     {

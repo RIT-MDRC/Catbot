@@ -16,8 +16,7 @@ LOG_LEVEL = {
 
 
 def map_level(level: str) -> int:
-    """
-    Maps the level string to the corresponding logging level.
+    """Maps the level string to the corresponding logging level.
 
     :param level: the level string
     :return: the logging level
@@ -39,8 +38,7 @@ def set_log_event_function(callback: callable):
 
 
 def configure_logger(level: str = "Debug"):
-    """
-    Configure the logger.
+    """Configure the logger.
 
     Keep the latest five runs for this program, including the current run.
 

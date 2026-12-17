@@ -115,8 +115,7 @@ ctx = create_generic_context("latch", [Latch])
 
 @device_parser(ctx)
 def parse_latch(data: dict) -> Latch:
-    """
-    Parse a latch from a dictionary.
+    """Parse a latch from a dictionary.
 
     Args:
         data (dict): the dictionary to parse
