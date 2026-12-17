@@ -1,8 +1,7 @@
 from typing import Annotated
 
 from component.adc.adc import ADCAnalogInputDevice
-from state_management import Identifier
-from state_management._device import create_masked_context, device_action
+from state_management import Identifier, create_masked_context, device_action
 from state_management.generic_devices.generic_devices import (
     AnalogInputDevice,
     analog_input_device_ctx,

@@ -95,32 +95,28 @@ class HeartbeatDiagnostics:
             motor = motors[a.actuator_name]
             hb = motor.last_heartbeat_time
             encoder = motor.last_encoder_estimate_time
-            axes.append(
-                {
-                    "name": a.actuator_name,
-                    "axis_id": a.axis_id,
-                    "state": a.axis_state,
-                    "heartbeat": a.heartbeat_available,
-                    "ready": a.ready,
-                    "heartbeat_age_ms": None if hb is None else (now - hb) * 1000,
-                    "encoder_age_ms": None
-                    if encoder is None
-                    else (now - encoder) * 1000,
-                    "faults": {
-                        field: {
-                            "flags": getattr(a, field + "_error_flags"),
-                            "messages": list(getattr(a, field + "_error_messages")),
-                        }
-                        for field in (
-                            "axis",
-                            "motor",
-                            "encoder",
-                            "sensorless",
-                            "controller",
-                        )
-                    },
-                }
-            )
+            axes.append({
+                "name": a.actuator_name,
+                "axis_id": a.axis_id,
+                "state": a.axis_state,
+                "heartbeat": a.heartbeat_available,
+                "ready": a.ready,
+                "heartbeat_age_ms": None if hb is None else (now - hb) * 1000,
+                "encoder_age_ms": None if encoder is None else (now - encoder) * 1000,
+                "faults": {
+                    field: {
+                        "flags": getattr(a, field + "_error_flags"),
+                        "messages": list(getattr(a, field + "_error_messages")),
+                    }
+                    for field in (
+                        "axis",
+                        "motor",
+                        "encoder",
+                        "sensorless",
+                        "controller",
+                    )
+                },
+            })
         record = {
             "version": 1,
             "event": "startup"
@@ -151,24 +147,7 @@ class HeartbeatDiagnostics:
             except queue.Empty:
                 continue
             try:
-                record["written_wall_time"] = time.time()
-                record["writer_delay_ms"] = (
-                    time.monotonic() - record["monotonic"]
-                ) * 1000
-                record["host"] = self.host()
-                record["receive"] = self.receive_health()
-                text = json.dumps(record, allow_nan=False)
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                if self.path.exists() and self.path.stat().st_size >= self.max_bytes:
-                    first, second = (
-                        Path(str(self.path) + ".1"),
-                        Path(str(self.path) + ".2"),
-                    )
-                    if first.exists():
-                        first.replace(second)
-                    self.path.replace(first)
-                with self.path.open("a") as stream:
-                    stream.write(text + "\n")
+                self._write_record(record)
             except (
                 OSError,
                 ValueError,
@@ -180,6 +159,24 @@ class HeartbeatDiagnostics:
                 self.error = str(error)
             finally:
                 self.queue.task_done()
+
+    def _write_record(self, record):
+        record["written_wall_time"] = time.time()
+        record["writer_delay_ms"] = (time.monotonic() - record["monotonic"]) * 1000
+        record["host"] = self.host()
+        record["receive"] = self.receive_health()
+        text = json.dumps(record, allow_nan=False)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.path.exists() and self.path.stat().st_size >= self.max_bytes:
+            first, second = (
+                Path(str(self.path) + ".1"),
+                Path(str(self.path) + ".2"),
+            )
+            if first.exists():
+                first.replace(second)
+            self.path.replace(first)
+        with self.path.open("a", encoding="utf-8") as stream:
+            stream.write(text + "\n")
 
     def close(self):
         self.stop.set()

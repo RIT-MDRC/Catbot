@@ -60,8 +60,8 @@ def make_motor(*, inverted=False, **overrides):
 def test_fresh_kinematics_include_position_and_velocity() -> None:
     valid, position, velocity = kinematic_values(make_motor(), 10.0, 0.25)
     assert valid is True
-    assert position == 30.0
-    assert velocity == 15.0
+    assert math.isclose(position, 30.0)
+    assert math.isclose(velocity, 15.0)
 
 
 def test_kinematics_use_supplied_snapshot_without_rereading_live_state(monkeypatch):
@@ -80,8 +80,8 @@ def test_kinematics_use_supplied_snapshot_without_rereading_live_state(monkeypat
 def test_inverted_profile_reports_logical_telemetry_direction() -> None:
     valid, position, velocity = kinematic_values(make_motor(inverted=True), 10.0, 0.25)
     assert valid is True
-    assert position == -30.0
-    assert velocity == -15.0
+    assert math.isclose(position, -30.0)
+    assert math.isclose(velocity, -15.0)
 
 
 def test_missing_or_stale_kinematics_are_invalid_nan() -> None:

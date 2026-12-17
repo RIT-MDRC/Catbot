@@ -14,6 +14,7 @@ from state_management.generic_devices import analog_input_device_ctx
 logger = logging.getLogger(__name__)
 
 USE = False
+MAX_CHANNEL = 7
 
 
 class ADCAnalogInputDevice:
@@ -132,7 +133,7 @@ def channel_to_adc_addr(channel: int) -> int:
     CH6 -> 101 (A5)
     CH7 -> 111 (A7)
     """
-    if channel < 0 or channel > 7:
+    if channel < 0 or channel > MAX_CHANNEL:
         raise ValueError("Channel must be between 0 and 7. Got " + str(channel))
     bit = channel % 4
     return bit << 1 | (channel // 4)

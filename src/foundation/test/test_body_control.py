@@ -15,6 +15,7 @@ from body_control import (
     actuators_by_axis_id,
     prepare_position_targets,
     validate_motor_command,
+    validate_trajectory_caps,
 )
 from component.actuator import actuator_actions, motion_profile_actions
 from component.actuator.actuator import Actuator
@@ -175,34 +176,32 @@ def test_invalid_motor_batch_rejected_before_io(names, operation, state):
 
 
 def test_trajectory_cap_requires_a_positive_finite_value():
-    validate_motor_command(["flk"], {"flk"}, "trajectory_cap", 0, 10.0)
+    validate_trajectory_caps("trajectory_cap", 10.0, 0.0)
     for value in (0.0, -1.0, float("nan"), float("inf")):
         with pytest.raises(
             ValueError,
             match="trajectory_cap requires a finite positive speed cap",
         ):
-            validate_motor_command(["flk"], {"flk"}, "trajectory_cap", 0, value)
+            validate_trajectory_caps("trajectory_cap", value, 0.0)
     with pytest.raises(
         ValueError,
         match="Motor command value is only used by trajectory_cap",
     ):
-        validate_motor_command(["flk"], {"flk"}, "trajectory", 0, 10.0)
+        validate_trajectory_caps("trajectory", 10.0, 0.0)
 
 
 def test_trajectory_cap_accel_value_must_be_finite_positive_when_present():
     # 0 means no acceleration cap (speed-only cap, as before).
-    validate_motor_command(["flk"], {"flk"}, "trajectory_cap", 0, 10.0, 0.0)
-    validate_motor_command(["flk"], {"flk"}, "trajectory_cap", 0, 10.0, 20.0)
+    validate_trajectory_caps("trajectory_cap", 10.0, 0.0)
+    validate_trajectory_caps("trajectory_cap", 10.0, 20.0)
     for accel_value in (-1.0, float("nan"), float("inf")):
         with pytest.raises(
             ValueError,
             match="acceleration cap must be finite",
         ):
-            validate_motor_command(
-                ["flk"], {"flk"}, "trajectory_cap", 0, 10.0, accel_value
-            )
+            validate_trajectory_caps("trajectory_cap", 10.0, accel_value)
     with pytest.raises(
         ValueError,
         match="Motor command accel_value is only used by trajectory_cap",
     ):
-        validate_motor_command(["flk"], {"flk"}, "trajectory", 0, 0.0, 20.0)
+        validate_trajectory_caps("trajectory", 0.0, 20.0)

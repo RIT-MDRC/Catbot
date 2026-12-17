@@ -286,7 +286,7 @@ def identifier(ctx: Context):
     return Identifier(ctx)
 
 
-def _identifier_attrs(cls):
+def identifier_attrs(cls):
     """Map identifier attribute names to their device contexts.
 
     Markers come from ``Annotated[Type, Identifier(ctx)]`` field
@@ -310,12 +310,12 @@ def _identifier_attrs(cls):
 def device(cls):
     original_init = cls.__init__
     needs_identifier = "_identifier" in inspect.signature(original_init).parameters
-    identifier_attrs = _identifier_attrs(cls)
+    attrs_by_name = identifier_attrs(cls)
 
     def new_init(self, _identifier: str | None = None, **kwargs):
         def convert_value(key, value):
-            if key not in identifier_attrs or check_only_class_instance(
-                (ctx := identifier_attrs[key]), value
+            if key not in attrs_by_name or check_only_class_instance(
+                (ctx := attrs_by_name[key]), value
             ):
                 # irrelevant attribute values
                 return value
@@ -354,7 +354,7 @@ def device(cls):
 
 
 def open_json(file_name: str = "pinconfig.json"):
-    with Path(file_name).open() as file:
+    with Path(file_name).open(encoding="utf-8") as file:
         config = json.load(file, object_pairs_hook=OrderedDict)
     yield from config.items()
 
@@ -365,21 +365,19 @@ def log_states():
     logger.debug("Device parsers: \n%s", "\n".join(DEVICE_CONTEXT_COLLECTION.keys()))
     logger.info(
         "Total of %s devices configured",
-        sum([len(x.store) for x in DEVICE_CONTEXT_COLLECTION.values()]),
+        sum(len(x.store) for x in DEVICE_CONTEXT_COLLECTION.values()),
     )
     logger.debug(
         "Devices: \n%s",
-        "\n".join(
-            [
-                f"\n{z}:\n\t\t{w}"
-                for z, w in {
-                    f'"{x}"': "\n\t\t".join(
-                        [f'"{i}":{j}' for i, j in y.store.items() if i in y.stored_keys]
-                    )
-                    for x, y in DEVICE_CONTEXT_COLLECTION.items()
-                }.items()
-            ]
-        ),
+        "\n".join([
+            f"\n{z}:\n\t\t{w}"
+            for z, w in {
+                f'"{x}"': "\n\t\t".join([
+                    f'"{i}":{j}' for i, j in y.store.items() if i in y.stored_keys
+                ])
+                for x, y in DEVICE_CONTEXT_COLLECTION.items()
+            }.items()
+        ]),
     )
 
 
@@ -463,11 +461,12 @@ def configure_device_w_context(
         file_name=file_name, file_kv_generator=file_kv_generator, log_level=log_level
     )
 
-    yield
-
-    logger.info("Exiting system...")
-    for ctx in DEVICE_CONTEXT_COLLECTION.values():
-        if ctx.on_exit is not None:
-            ctx.on_exit()
-    logger.info("Successfully Exiting system...")
-    logging.shutdown()
+    try:
+        yield
+    finally:
+        logger.info("Exiting system...")
+        for ctx in DEVICE_CONTEXT_COLLECTION.values():
+            if ctx.on_exit is not None:
+                ctx.on_exit()
+        logger.info("Successfully Exiting system...")
+        logging.shutdown()

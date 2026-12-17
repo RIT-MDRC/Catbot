@@ -27,10 +27,56 @@ ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)
 DEFAULT_MANIFEST = ROOT / "verification-manifest.json"
 SCOPES = ("local", "ci-only")
+MAX_COVERAGE_PERCENT = 100
 
 
 class ManifestError(ValueError):
     """verification-manifest.json is malformed."""
+
+
+def _validate_coverage(step, name):
+    coverage = step.get("coverage")
+    if coverage is not None:
+        if not isinstance(coverage, dict) or not coverage.get("report"):
+            raise ManifestError(f"step {name}: coverage needs a report path")
+        floor = coverage.get("floor_percent")
+        if floor is not None and (
+            not isinstance(floor, (int, float))
+            or isinstance(floor, bool)
+            or not 0 <= floor <= MAX_COVERAGE_PERCENT
+        ):
+            raise ManifestError(
+                f"step {name}: coverage floor_percent must be null or 0-100"
+            )
+
+
+def _validate_step(step, seen):
+    if not isinstance(step, dict):
+        raise ManifestError("each step must be an object")
+    name = step.get("name")
+    if not isinstance(name, str) or not name:
+        raise ManifestError("each step needs a non-empty name")
+    if name in seen:
+        raise ManifestError(f"duplicate step name: {name}")
+    seen.add(name)
+    if step.get("scope") not in SCOPES:
+        raise ManifestError(f"step {name}: scope must be one of {SCOPES}")
+    commands = step.get("commands")
+    if "shell" in step:
+        raise ManifestError(f"step {name}: shell is unsupported; use commands")
+    if not isinstance(commands, list) or not commands:
+        raise ManifestError(f"step {name}: commands must be a non-empty list")
+    for command in commands:
+        if (
+            not isinstance(command, list)
+            or not command
+            or not all(isinstance(part, str) and part for part in command)
+        ):
+            raise ManifestError(
+                f"step {name}: each command must be a non-empty "
+                "list of non-empty strings"
+            )
+    _validate_coverage(step, name)
 
 
 def validate_manifest(manifest):
@@ -43,50 +89,13 @@ def validate_manifest(manifest):
         raise ManifestError("manifest steps must be a non-empty list")
     seen = set()
     for step in steps:
-        if not isinstance(step, dict):
-            raise ManifestError("each step must be an object")
-        name = step.get("name")
-        if not isinstance(name, str) or not name:
-            raise ManifestError("each step needs a non-empty name")
-        if name in seen:
-            raise ManifestError(f"duplicate step name: {name}")
-        seen.add(name)
-        if step.get("scope") not in SCOPES:
-            raise ManifestError(f"step {name}: scope must be one of {SCOPES}")
-        commands = step.get("commands")
-        if "shell" in step:
-            raise ManifestError(f"step {name}: shell is unsupported; use commands")
-        if not isinstance(commands, list) or not commands:
-            raise ManifestError(f"step {name}: commands must be a non-empty list")
-        for command in commands:
-            if (
-                not isinstance(command, list)
-                or not command
-                or not all(isinstance(part, str) and part for part in command)
-            ):
-                raise ManifestError(
-                    f"step {name}: each command must be a non-empty "
-                    "list of non-empty strings"
-                )
-        coverage = step.get("coverage")
-        if coverage is not None:
-            if not isinstance(coverage, dict) or not coverage.get("report"):
-                raise ManifestError(f"step {name}: coverage needs a report path")
-            floor = coverage.get("floor_percent")
-            if floor is not None and (
-                not isinstance(floor, (int, float))
-                or isinstance(floor, bool)
-                or not 0 <= floor <= 100
-            ):
-                raise ManifestError(
-                    f"step {name}: coverage floor_percent must be null or 0-100"
-                )
+        _validate_step(step, seen)
     return steps
 
 
 def load_manifest(path=DEFAULT_MANIFEST):
     try:
-        manifest = json.loads(Path(path).read_text())
+        manifest = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise ManifestError(f"cannot read manifest {path}: {error}") from error
     validate_manifest(manifest)
@@ -170,41 +179,48 @@ def main(argv=None, session=None):
     )
     args = parser.parse_args(argv)
     try:
-        manifest = load_manifest(args.manifest)
-        if args.list:
-            for step in manifest["steps"]:
-                logger.info("%s\t%s", step["name"], step["scope"])
-            return 0
-        select_steps(manifest["steps"], args.steps, args.include_ci_only)
-        if session is None:
-            nox = importlib.import_module("nox")
-
-            original_argv = sys.argv
-            sys.argv = [
-                "nox",
-                "--noxfile",
-                str(ROOT / "noxfile.py"),
-                "--session",
-                "verify",
-                "--",
-                *(sys.argv[1:] if argv is None else argv),
-            ]
-            try:
-                nox.main()
-            except SystemExit as error:
-                return error.code
-            finally:
-                sys.argv = original_argv
-            return 0
-        return run_manifest(
-            manifest,
-            session,
-            names=args.steps,
-            include_ci_only=args.include_ci_only,
-            root=Path(args.manifest).resolve().parent,
-        )
+        return _run(args, argv, session)
     except ManifestError as error:
         return manifest_error_exit(error)
+
+
+def _run(args, argv, session):
+    manifest = load_manifest(args.manifest)
+    if args.list:
+        for step in manifest["steps"]:
+            logger.info("%s\t%s", step["name"], step["scope"])
+        return 0
+    select_steps(manifest["steps"], args.steps, args.include_ci_only)
+    if session is None:
+        return _run_nox(argv)
+    return run_manifest(
+        manifest,
+        session,
+        names=args.steps,
+        include_ci_only=args.include_ci_only,
+        root=Path(args.manifest).resolve().parent,
+    )
+
+
+def _run_nox(argv):
+    nox = importlib.import_module("nox")
+    original_argv = sys.argv
+    sys.argv = [
+        "nox",
+        "--noxfile",
+        str(ROOT / "noxfile.py"),
+        "--session",
+        "verify",
+        "--",
+        *(sys.argv[1:] if argv is None else argv),
+    ]
+    try:
+        nox.main()
+    except SystemExit as error:
+        return error.code
+    finally:
+        sys.argv = original_argv
+    return 0
 
 
 def manifest_error_exit(error):

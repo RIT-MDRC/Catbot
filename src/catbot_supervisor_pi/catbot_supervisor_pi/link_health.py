@@ -16,6 +16,20 @@ from catbot_supervisor.health import health_reason
 
 
 @dataclass(frozen=True)
+class AcceptedHeartbeat:
+    """Orin state carried by one heartbeat ActionGate accepted."""
+
+    action_sequence: int
+    policy_active: bool
+    policy_present: bool
+    preflight_passed: bool
+    policy_ready: bool
+    policy_verified: bool
+    bundle_id: str
+    load_error: str
+
+
+@dataclass(frozen=True)
 class LinkHealthSnapshot:
     """Orin link and Pi health state at one instant, masked when stale."""
 
@@ -68,29 +82,17 @@ class LinkHealthStatus:
         self._orin_load_error = ""
         self._health_sample = None
 
-    def record_accepted_heartbeat(
-        self,
-        now,
-        *,
-        action_sequence,
-        policy_active,
-        policy_present,
-        preflight_passed,
-        policy_ready,
-        policy_verified,
-        bundle_id,
-        load_error,
-    ):
+    def record_accepted_heartbeat(self, now, heartbeat: AcceptedHeartbeat):
         """Store Orin state from a heartbeat ActionGate accepted at ``now``."""
         self._accepted_heartbeat_at = now
-        self._orin_action_sequence = action_sequence
-        self._orin_policy_active = policy_active
-        self._orin_policy_present = policy_present
-        self._orin_preflight_passed = preflight_passed
-        self._orin_policy_ready = policy_ready
-        self._orin_policy_verified = policy_verified
-        self._orin_bundle_id = bundle_id
-        self._orin_load_error = load_error
+        self._orin_action_sequence = heartbeat.action_sequence
+        self._orin_policy_active = heartbeat.policy_active
+        self._orin_policy_present = heartbeat.policy_present
+        self._orin_preflight_passed = heartbeat.preflight_passed
+        self._orin_policy_ready = heartbeat.policy_ready
+        self._orin_policy_verified = heartbeat.policy_verified
+        self._orin_bundle_id = heartbeat.bundle_id
+        self._orin_load_error = heartbeat.load_error
 
     def record_health_sample(self, sample):
         """Store the latest Pi health sample dict from PiHealth.sample."""

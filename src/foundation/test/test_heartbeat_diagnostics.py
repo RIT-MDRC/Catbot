@@ -57,7 +57,9 @@ def test_event_logging_is_rate_limited_and_periodic_without_new_receivers(tmp_pa
         journal.queue.join()
     finally:
         journal.close()
-    records = [json.loads(line) for line in path.read_text().splitlines()]
+    records = [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+    ]
     assert [r["event"] for r in records] == [
         "startup",
         "heartbeat_change",
@@ -104,8 +106,10 @@ def test_logs_rotate_and_keep_only_three_bounded_segments(tmp_path):
     finally:
         journal.close()
     assert sorted(p.name for p in tmp_path.iterdir()) == ["log", "log.1", "log.2"]
-    assert json.loads(path.read_text())["monotonic"] == 15
-    assert json.loads(Path(str(path) + ".2").read_text())["monotonic"] == 5
+    assert json.loads(path.read_text(encoding="utf-8"))["monotonic"] == 15
+    assert (
+        json.loads(Path(str(path) + ".2").read_text(encoding="utf-8"))["monotonic"] == 5
+    )
 
 
 def test_log_io_failure_is_reported_without_breaking_observe(tmp_path):
@@ -171,7 +175,7 @@ def test_short_outage_is_retained_even_if_heartbeat_returns_before_log_write(tmp
         journal.queue.join()
     finally:
         journal.close()
-    record = json.loads(path.read_text().splitlines()[-1])
+    record = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
     assert record["axes"][0]["heartbeat"] is True
     assert record["changes"] == {"fra:lost": 1, "fra:restored": 1}
     assert record["worst_missing_heartbeat"]["fra"]["heartbeat_age_ms"] == 100

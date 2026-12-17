@@ -14,6 +14,8 @@ from ..motor import motor_actions
 from ..motor.odrive_enums import ControlMode, InputMode
 from . import motion_profile as profile_actions
 
+SINGULARITY_EPSILON = 1e-12
+
 
 @device
 @dataclass
@@ -173,7 +175,7 @@ def motor_turns_to_velocity(
             raise ValueError("nonlinear velocity conversion requires motor position")
         angle = motor_turns_to_position(actuator, position_motor_turns)
         turns_per_degree = _nonlinear_motor_turns_per_degree(actuator, angle)
-        if abs(turns_per_degree) <= 1e-12:
+        if abs(turns_per_degree) <= SINGULARITY_EPSILON:
             raise ValueError("nonlinear linkage is singular at this position")
         return turns / turns_per_degree
     ratio = profile.motor_turns_per_actuator_turn
@@ -314,7 +316,7 @@ def configure_trajectory_capped(
     """
     if not math.isfinite(cap_motor_turns) or cap_motor_turns <= 0:
         raise ValueError("trajectory speed cap must be finite and positive")
-    if accel_cap_motor_turns_s2 != 0.0 and (
+    if accel_cap_motor_turns_s2 and (
         not math.isfinite(accel_cap_motor_turns_s2) or accel_cap_motor_turns_s2 <= 0
     ):
         raise ValueError("trajectory acceleration cap must be finite and positive")
@@ -381,7 +383,7 @@ def _nonlinear_motor_turns_per_degree(actuator: Actuator, angle: float) -> float
     radians = math.radians(angle)
     offset = linkage.B - linkage.L1 * math.cos(radians)
     root = math.sqrt(max(linkage.L2**2 - offset**2, 0.0))
-    if root <= 1e-12:
+    if root <= SINGULARITY_EPSILON:
         raise ValueError("nonlinear linkage is singular at this position")
     dx_per_radian = -linkage.L1 * math.cos(radians) - (
         offset * linkage.L1 * math.sin(radians) / root

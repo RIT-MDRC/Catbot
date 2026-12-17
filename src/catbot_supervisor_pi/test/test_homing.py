@@ -1,3 +1,4 @@
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -30,7 +31,7 @@ def healthy():
 @pytest.mark.parametrize("name", NAMES)
 def test_any_fault_on_any_axis_blocks_homing(field, name):
     body = healthy()
-    assert fault_reason(body, NAMES) == ""
+    assert not fault_reason(body, NAMES)
     setattr(body[name], field, 8)
     assert name in fault_reason(body, NAMES)
     assert field in fault_reason(body, NAMES)
@@ -48,7 +49,7 @@ def test_readiness_error_reports_each_unready_axis_and_zero_fault_masks():
     body = healthy()
     for state in body.values():
         state.ready = True
-    assert readiness_reason(body) == ""
+    assert not readiness_reason(body)
     for name in ("brk", "flf"):
         body[name].ready = False
     body["flf"].axis_state = 8
@@ -290,7 +291,7 @@ def test_homing_stages_arm_each_axis_and_gate_abduction_on_operator():
     ]
     assert steps[move + 5].names == ("fla",)
     assert [s.timeout for s in steps if s.kind == "delay"] == [2.0] * 4
-    assert all(s.timeout == 9.0 for s in steps if s.kind == "wait_position")
+    assert all(math.isclose(s.timeout, 9.0) for s in steps if s.kind == "wait_position")
     for name in ("brf", "bra"):
         ready = next(
             i

@@ -7,12 +7,6 @@
 # Meaning importing any of the submodules in component will import any file referenced
 # here.
 # If that is expected then put it here, otherwise, do not put anything here.
-import logging
-
 from . import actuator, latch
 
-logger = logging.getLogger(__name__)
-
 __all__ = ["actuator", "latch"]
-
-logger.info("Importing latch by default from component package.")

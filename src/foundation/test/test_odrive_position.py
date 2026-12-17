@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import importlib
+import math
 import sys
 import time
 from argparse import Namespace
@@ -110,8 +111,7 @@ def test_fault_hold_cancels_pending_target_without_arming_or_limit_writes(motion
     motor.pending_motion = (
         "Set_Input_Pos",
         {"Input_Pos": 20.0},
-        ControlMode.POSITION_CONTROL,
-        InputMode.TRAP_TRAJ,
+        (ControlMode.POSITION_CONTROL, InputMode.TRAP_TRAJ),
     )
     assert motor_actions.hold_after_fault(motor)
     assert motor.pending_motion is None
@@ -119,7 +119,7 @@ def test_fault_hold_cancels_pending_target_without_arming_or_limit_writes(motion
         "Set_Controller_Mode",
         "Set_Input_Pos",
     ]
-    assert send.call_args_list[-1].args[2]["Input_Pos"] == 80.0
+    assert math.isclose(send.call_args_list[-1].args[2]["Input_Pos"], 80.0)
     send.reset_mock()
     heartbeat(motor)
     send.assert_not_called()
@@ -160,9 +160,8 @@ def test_move_selects_mode_and_waits_for_closed_loop_before_target(motion_motor,
         assert send.call_count == 2
     heartbeat(motor)
     assert send.call_args.args[1] == command
-    assert (
-        send.call_args.args[2]["Input_Pos" if kind == "position" else "Input_Vel"]
-        == 5.0
+    assert math.isclose(
+        send.call_args.args[2]["Input_Pos" if kind == "position" else "Input_Vel"], 5.0
     )
     assert motor.pending_motion is None
     assert not any(
@@ -207,7 +206,7 @@ def test_pending_move_updates_target_without_repeated_arm_and_disarm_cancels_it(
     assert motor_actions.set_target_position(motor, 7.0)
     assert send.call_count == count
     heartbeat(motor)
-    assert send.call_args.args[2]["Input_Pos"] == 7.0
+    assert math.isclose(send.call_args.args[2]["Input_Pos"], 7.0)
     motor.current_state = MotorState.IDLE
     assert motor_actions.set_target_position(motor, 9.0)
     assert motor_actions.set_axis_state(motor, MotorState.IDLE)
@@ -335,7 +334,7 @@ def test_sample_import_registers_parsers_without_opening_can() -> None:
 
 
 def test_parse_speed_degrees_per_second() -> None:
-    assert parse_speed_degrees_per_second("5.625") == 5.625
+    assert math.isclose(parse_speed_degrees_per_second("5.625"), 5.625)
     for invalid_value in ("", "not-a-speed", "0", "-1", "nan", "inf", "-inf"):
         with pytest.raises(
             ValueError,
@@ -345,10 +344,10 @@ def test_parse_speed_degrees_per_second() -> None:
 
 
 def test_parse_angle_degrees_rejects_empty_invalid_and_non_finite_values() -> None:
-    assert parse_angle_degrees("30") == 30.0
-    assert parse_angle_degrees("-15.5") == -15.5
-    assert parse_angle_degrees("-41") == -41.0
-    assert parse_angle_degrees("41") == 41.0
+    assert math.isclose(parse_angle_degrees("30"), 30.0)
+    assert math.isclose(parse_angle_degrees("-15.5"), -15.5)
+    assert math.isclose(parse_angle_degrees("-41"), -41.0)
+    assert math.isclose(parse_angle_degrees("41"), 41.0)
 
     for invalid_value in (
         "",
@@ -442,9 +441,9 @@ def test_motor_test_tui_reports_can_error_changes() -> None:
         should_stop,
     ) -> int:
         del emit, should_stop
-        on_motors_configured(
-            {name: SimpleNamespace(**vars(state)) for name, state in motors.items()}
-        )
+        on_motors_configured({
+            name: SimpleNamespace(**vars(state)) for name, state in motors.items()
+        })
         on_ready()
         with contextlib.suppress(EOFError):
             read_command("angle> ")
@@ -696,10 +695,10 @@ def test_feedback_handlers_retain_timestamps_and_detailed_errors() -> None:
     report_sensorless_error(motor, {"Sensorless_Error": 2})
     report_controller_error(motor, {"Controller_Error": 1})
 
-    assert motor.last_heartbeat_time == 12.5
-    assert motor.last_encoder_estimate_time == 12.5
-    assert motor.current_position == 1.5
-    assert motor.current_velocity == -0.25
+    assert math.isclose(motor.last_heartbeat_time, 12.5)
+    assert math.isclose(motor.last_encoder_estimate_time, 12.5)
+    assert math.isclose(motor.current_position, 1.5)
+    assert math.isclose(motor.current_velocity, -0.25)
     assert motor.motor_error == 8
     assert motor.encoder_error == 4
     assert motor.sensorless_error == 2
@@ -828,9 +827,16 @@ def test_command_session_dispatches_aliases_and_position_commands(command_runtim
     runtime = command_runtime
 
     assert (
-        runtime.run(
-            ["R 0", "rs rear", "speed 12 0,1", "a", "mp 15 front", "mr -5 1", "d", "q"]
-        )
+        runtime.run([
+            "R 0",
+            "rs rear",
+            "speed 12 0,1",
+            "a",
+            "mp 15 front",
+            "mr -5 1",
+            "d",
+            "q",
+        ])
         == 0
     )
 
@@ -1141,8 +1147,8 @@ def test_invalid_motor_timeout_does_not_mutate_limits(motion_motor, value):
     motor, _, _ = motion_motor
     with pytest.raises(ValueError, match="encoder timeout must be positive and finite"):
         motor_actions.set_feedback_timeouts(motor, 1.0, value, 0.8)
-    assert motor.heartbeat_timeout_seconds == 0.5
-    assert motor.encoder_timeout_seconds == 0.25
+    assert math.isclose(motor.heartbeat_timeout_seconds, 0.5)
+    assert math.isclose(motor.encoder_timeout_seconds, 0.25)
 
 
 def test_encoder_logging_is_bounded_but_every_feedback_sample_is_applied(
@@ -1159,9 +1165,9 @@ def test_encoder_logging_is_bounded_but_every_feedback_sample_is_applied(
         update_estimates(motor, {"Pos_Estimate": index / 100, "Vel_Estimate": 0.1})
     assert debug.call_count == 2
     info.assert_not_called()
-    assert motor.current_position == 0.99
-    assert motor.current_velocity == 0.1
-    assert motor.last_encoder_estimate_time == 20.99
+    assert math.isclose(motor.current_position, 0.99)
+    assert math.isclose(motor.current_velocity, 0.1)
+    assert math.isclose(motor.last_encoder_estimate_time, 20.99)
 
 
 @pytest.mark.parametrize("value", [0, -1, float("nan"), float("inf"), True])
@@ -1172,4 +1178,4 @@ def test_invalid_encoder_log_period_rejected(motion_motor, value):
         match="encoder_log_period_seconds must be positive and finite",
     ):
         motor_actions.set_encoder_log_period(motor, value)
-    assert motor.encoder_log_period_seconds == 1.0
+    assert math.isclose(motor.encoder_log_period_seconds, 1.0)

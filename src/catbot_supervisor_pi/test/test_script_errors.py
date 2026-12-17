@@ -7,9 +7,11 @@ from catbot_supervisor_pi.step import MotorStep, WaitClearStep
 
 
 def state(**updates):
-    return SimpleNamespace(
-        **{**dict.fromkeys(ERROR_FIELDS, 0), "heartbeat_available": True, **updates}
-    )
+    return SimpleNamespace(**{
+        **dict.fromkeys(ERROR_FIELDS, 0),
+        "heartbeat_available": True,
+        **updates,
+    })
 
 
 def test_timeout_reports_only_blocking_axes_and_their_decoded_faults():
@@ -31,12 +33,10 @@ def test_timeout_reports_only_blocking_axes_and_their_decoded_faults():
         motor_command=motor_command,
     )
     runner = ScriptRunner(context)
-    runner.start(
-        [
-            WaitClearStep(names=tuple(body), timeout=3),
-            MotorStep("state", state=3),
-        ]
-    )
+    runner.start([
+        WaitClearStep(names=tuple(body), timeout=3),
+        MotorStep("state", state=3),
+    ])
     runner.tick(0)
     runner.tick(3)
     assert "wait_clear (3 s)" in runner.error

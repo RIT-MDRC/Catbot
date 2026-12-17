@@ -1,5 +1,6 @@
 """StepInterface strategies and ScriptFactory contract, via fake StepContext."""
 
+import math
 from concurrent.futures import Future
 from types import SimpleNamespace
 
@@ -113,9 +114,14 @@ class FakeStepContext:
         return self.job_ready
 
     def motor_command(self, names, operation, state, value, accel_value):
-        self.calls.append(
-            ("motor_command", names, operation, state, value, accel_value)
-        )
+        self.calls.append((
+            "motor_command",
+            names,
+            operation,
+            state,
+            value,
+            accel_value,
+        ))
         return _success()
 
     def supervisor_job(self, name, start, operation):
@@ -290,9 +296,9 @@ def test_registry_returns_script_factories_and_plugins_bypass_budgets(monkeypatc
     scripts = registry(settings)
     assert all(isinstance(factory, ScriptFactory) for factory in scripts.values())
     # Built-in factory steps get OperationalSettings budgets.
-    assert scripts["startup"].build(("a",))[0].timeout == 7.0
+    assert math.isclose(scripts["startup"].build(("a",))[0].timeout, 7.0)
     # Plugin factory steps keep constructed timeouts.
-    assert scripts["custom"].build(("a",))[0].timeout == 99.0
+    assert math.isclose(scripts["custom"].build(("a",))[0].timeout, 99.0)
     assert all(
         isinstance(step, StepInterface) for step in scripts["startup"].build(("a",))
     )

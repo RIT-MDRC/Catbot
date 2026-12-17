@@ -12,6 +12,8 @@ from state_management import (
     device_parser,
 )
 
+RADICAND_TOLERANCE = 1e-10
+
 
 @dataclass(frozen=True)
 class MotionQuantity:
@@ -164,7 +166,7 @@ def actuator_x(angle_degrees: float, linkage: BallscrewLinkage) -> float:
     """Map a knee angle to ballscrew displacement in centimeters."""
     angle = math.radians(angle_degrees)
     radicand = linkage.L2**2 - (linkage.B - linkage.L1 * math.cos(angle)) ** 2
-    if radicand < -1e-10:
+    if radicand < -RADICAND_TOLERANCE:
         raise ValueError("unreachable knee angle")
     return -linkage.L1 * math.sin(angle) - linkage.A + math.sqrt(max(radicand, 0.0))
 

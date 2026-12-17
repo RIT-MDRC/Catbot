@@ -11,6 +11,8 @@ from std_msgs.msg import String
 
 from catbot_interfaces.msg import ActuatorPositionCommand
 
+ACTUATOR_COUNT = 12
+
 
 class SimulationFoundation(Node):
     def __init__(self):
@@ -21,9 +23,9 @@ class SimulationFoundation(Node):
         self.mapping = json.loads(Path(path).expanduser().read_text())
         names = self.mapping["actuator_names"]
         if (
-            len(names) != 12
+            len(names) != ACTUATOR_COUNT
             or any(not isinstance(n, str) or not n.strip() for n in names)
-            or len(set(names)) != 12
+            or len(set(names)) != ACTUATOR_COUNT
         ):
             raise ValueError("Expected 12 unique actuator names")
         self.limits = dict(
@@ -37,7 +39,7 @@ class SimulationFoundation(Node):
                 strict=True,
             )
         )
-        if len(self.limits) != 12 or any(
+        if len(self.limits) != ACTUATOR_COUNT or any(
             not math.isfinite(lo) or not math.isfinite(hi) or lo >= hi
             for lo, hi in self.limits.values()
         ):

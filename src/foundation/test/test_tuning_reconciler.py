@@ -1,5 +1,6 @@
 """TuningReconciler decisions without ROS or CAN hardware."""
 
+import math
 import sys
 from pathlib import Path
 
@@ -36,55 +37,58 @@ def make_reconciler(speed=2.0, accel=3.0, axes=AXES):
 
 def test_initial_tuning_has_only_trajectory_fields_and_mixed_sentinel():
     reconciler = make_reconciler()
-    assert reconciler.tuning["fla.speed_motor_turns_s"] == 2.0
-    assert reconciler.tuning["knee.accel_motor_turns_s2"] == 3.0
+    assert math.isclose(reconciler.tuning["fla.speed_motor_turns_s"], 2.0)
+    assert math.isclose(reconciler.tuning["knee.accel_motor_turns_s2"], 3.0)
     assert not any("gain" in name for name in reconciler.tuning)
     mixed = TuningReconciler(
         ("fla", "fra"),
         JOINT_GROUPS,
         {"fla": (2.0, 3.0), "fra": (5.0, 3.0)},
     )
-    assert mixed.tuning["abduction.speed_motor_turns_s"] == -1.0
-    assert mixed.tuning["abduction.accel_motor_turns_s2"] == 3.0
+    assert math.isclose(mixed.tuning["abduction.speed_motor_turns_s"], -1.0)
+    assert math.isclose(mixed.tuning["abduction.accel_motor_turns_s2"], 3.0)
 
 
 def test_adopt_declared_parameters_validates_and_exempts_mixed_sentinel():
     reconciler = make_reconciler()
     declared = dict(reconciler.tuning, **{"knee.speed_motor_turns_s": -1.0})
     reconciler.adopt_declared_parameters(declared)
-    assert reconciler.tuning["knee.speed_motor_turns_s"] == -1.0
+    assert math.isclose(reconciler.tuning["knee.speed_motor_turns_s"], -1.0)
     with pytest.raises(ValueError, match="must be positive"):
         reconciler.adopt_declared_parameters({"fla.speed_motor_turns_s": 0.0})
 
 
 def test_operator_update_expands_groups_into_explicit_commands():
     reconciler = make_reconciler()
-    decision = reconciler.operator_update(
-        {"flexion.speed_motor_turns_s": 4.0, "flk.accel_motor_turns_s2": 5.0}
-    )
+    decision = reconciler.operator_update({
+        "flexion.speed_motor_turns_s": 4.0,
+        "flk.accel_motor_turns_s2": 5.0,
+    })
     assert decision.commands == (
         *(SetTrajectorySpeed(axis, 4.0) for axis in JOINT_GROUPS["flexion"]),
         SetTrajectoryAcceleration("flk", 5.0),
     )
     # Nothing commits until the adapter reports every write succeeded.
-    assert reconciler.tuning["flexion.speed_motor_turns_s"] == 2.0
+    assert math.isclose(reconciler.tuning["flexion.speed_motor_turns_s"], 2.0)
     assert reconciler.report_operator_result(decision) is None
-    assert reconciler.tuning["flexion.speed_motor_turns_s"] == 4.0
-    assert reconciler.tuning["flf.speed_motor_turns_s"] == 4.0
-    assert reconciler.tuning["flk.accel_motor_turns_s2"] == 5.0
+    assert math.isclose(reconciler.tuning["flexion.speed_motor_turns_s"], 4.0)
+    assert math.isclose(reconciler.tuning["flf.speed_motor_turns_s"], 4.0)
+    assert math.isclose(reconciler.tuning["flk.accel_motor_turns_s2"], 5.0)
 
 
 def test_operator_update_rejects_whole_batch_before_planning_writes():
     reconciler = make_reconciler()
     with pytest.raises(ValueError, match="must be positive"):
-        reconciler.operator_update(
-            {"fla.speed_motor_turns_s": 4.0, "fra.accel_motor_turns_s2": -1.0}
-        )
+        reconciler.operator_update({
+            "fla.speed_motor_turns_s": 4.0,
+            "fra.accel_motor_turns_s2": -1.0,
+        })
     with pytest.raises(ValueError, match="Cannot combine group and per-axis"):
-        reconciler.operator_update(
-            {"flexion.speed_motor_turns_s": 4.0, "flf.speed_motor_turns_s": 2.0}
-        )
-    assert reconciler.tuning["fla.speed_motor_turns_s"] == 2.0
+        reconciler.operator_update({
+            "flexion.speed_motor_turns_s": 4.0,
+            "flf.speed_motor_turns_s": 2.0,
+        })
+    assert math.isclose(reconciler.tuning["fla.speed_motor_turns_s"], 2.0)
 
 
 def test_operator_write_failure_keeps_tuning_and_reports_partial_writes():
@@ -94,7 +98,7 @@ def test_operator_write_failure_keeps_tuning_and_reports_partial_writes():
     assert reason == (
         "CAN rejected frk.speed_motor_turns_s; earlier writes may have applied"
     )
-    assert reconciler.tuning["knee.speed_motor_turns_s"] == 2.0
+    assert math.isclose(reconciler.tuning["knee.speed_motor_turns_s"], 2.0)
 
 
 def test_sync_decision_reports_only_drift_and_recomputes_mixed_group():
@@ -135,7 +139,7 @@ def test_startup_push_waits_throttles_retries_and_reports_error_once():
     assert not outcome.error_changed
     reconciler.startup_push_decision(ready, 12.2)
     outcome = reconciler.report_startup_push_result({"a": True, "b": True})
-    assert outcome.error == ""
+    assert not outcome.error
     assert reconciler.trajectory_defaults_pushed
     assert reconciler.startup_push_decision(ready, 13.3).commands == ()
 

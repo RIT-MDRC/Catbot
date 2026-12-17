@@ -60,7 +60,7 @@ from catbot_supervisor_pi.homing import (
     fault_reason,
     readiness_reason,
 )
-from catbot_supervisor_pi.link_health import LinkHealthStatus
+from catbot_supervisor_pi.link_health import AcceptedHeartbeat, LinkHealthStatus
 from catbot_supervisor_pi.recovery import recovery_axes
 from catbot_supervisor_pi.rpi_configuration import (
     OPERATIONAL_DEFAULTS,
@@ -69,130 +69,13 @@ from catbot_supervisor_pi.rpi_configuration import (
 from catbot_supervisor_pi.scripts import ScriptRunner, registry
 from catbot_supervisor_pi.step import MotorStep, WaitFaultStopStep, WaitStateStep
 
+MAX_HEADROOM_PERCENT = 100
+BOUNDS_PAIR_LENGTH = 2
+MAX_MANUAL_CLIENT_ID_LENGTH = 128
+
 
 class RpiSupervisor(Node):
-    def __init__(self):
-        super().__init__("rpi_supervisor")
-
-        def param(name, default):
-            return self.declare_parameter(
-                name,
-                default,
-                ParameterDescriptor(read_only=name != "manual_drag_timeout"),
-            ).value
-
-        self.settings = OperationalSettings(
-            **{
-                name: param(name, default)
-                for name, default in OPERATIONAL_DEFAULTS.items()
-            }
-        )
-        self.gate = ActionGate(
-            Limits(
-                **{
-                    name: float(param(name, value))
-                    for name, value in vars(Limits()).items()
-                }
-            ),
-            # Actions arrive at the same 50 Hz cadence as the supervisor
-            # tick, so the blend window is a count of forwarded actions.
-            blend_steps=round(
-                self.settings.policy_enable_blend_seconds
-                / self.settings.tick_period_seconds
-            ),
-            freshness_window=float(param("freshness_latch_seconds", 1.0)),
-        )
-        self.gate.probe_sequence = time.monotonic_ns()
-        self.body_timeout = float(param("body_timeout", 0.5))
-        self.manual = ManualControl(
-            drag_timeout=float(param("manual_drag_timeout", 0.5)),
-            move_timeout=self.settings.manual_move_timeout_seconds,
-            position_tolerance=self.settings.position_tolerance_degrees,
-            velocity_tolerance=self.settings.velocity_tolerance_degrees_s,
-        )
-        self.add_on_set_parameters_callback(self.validate_manual_parameters)
-        self.manual_seen = {}
-        self.manual_limits, self.manual_limits_at = {}, float("-inf")
-        self.min_headroom = float(param("min_cpu_headroom_percent", 10.0))
-        self.max_temperature = float(param("max_temperature_c", 80.0))
-        if (
-            not all(
-                math.isfinite(v) and v > 0
-                for v in (self.body_timeout, self.min_headroom, self.max_temperature)
-            )
-            or self.min_headroom > 100
-        ):
-            raise ValueError("Invalid Pi health/body limits")
-        self.names = tuple(param("actuator_names", [""]))
-        if (
-            not self.names
-            or any(not n for n in self.names)
-            or len(set(self.names)) != len(self.names)
-        ):
-            raise ValueError("Configure the complete unique actuator_names roster")
-        self.axis_ids = tuple(param("actuator_axis_ids", list(range(len(self.names)))))
-        if (
-            len(self.axis_ids) != len(self.names)
-            or len(set(self.axis_ids)) != len(self.axis_ids)
-            or any(
-                type(axis) is not int or not 0 <= axis < (1 << (11 - COMMAND_BITS))
-                for axis in self.axis_ids
-            )
-        ):
-            raise ValueError(
-                "actuator_axis_ids must be unique CAN axis IDs matching the roster"
-            )
-        board_axes = tuple(
-            param("controller_reboot_axes", [axis & ~1 for axis in self.axis_ids])
-        )
-        if len(board_axes) != len(self.axis_ids) or any(
-            axis not in self.axis_ids for axis in board_axes
-        ):
-            raise ValueError(
-                "controller_reboot_axes must name configured board representatives"
-            )
-        self.controller_boards = dict(zip(self.axis_ids, board_axes, strict=True))
-        self.health = PiHealth(
-            str(param("network_interface", "eth0")), int(param("foundation_pid", 0))
-        )
-        self.link_health = LinkHealthStatus(
-            heartbeat_age_seconds=self.gate.limits.heartbeat_age,
-            health_period_seconds=getattr(self.settings, "health_period_seconds", 1.0),
-            min_headroom_percent=self.min_headroom,
-            max_temperature_c=self.max_temperature,
-        )
-        self.body, self.body_at = {}, float("-inf")
-        self.positions, self.positions_at = {}, float("-inf")
-        self.script_position_at = float("inf")
-        self.state_cycle = None
-        self.scripts = registry(self.settings)
-        self.script_name = ""
-        self.script_link_required = False
-        self.policy_enable = None
-        self.policy_startup_error = ""
-        self.remote_stop_at = float("-inf")
-        self.emergency_attempt = float("-inf")
-        self.hold_healthy = False
-        self.recovery_generation = 0
-        self.recovery_deadline = None
-        self.recovery_clear_at = None
-        self.recovery_automatic = False
-        self.heartbeat_recovery = HeartbeatRecovery(
-            float(param("heartbeat_recovery_seconds", 1.0))
-        )
-        self.motor = self.create_client(MotorCommand, "/body/control/motor")
-        reconnect_timeout = param("controller_reconnect_timeout", 10.0)
-        if (
-            not isinstance(reconnect_timeout, (int, float))
-            or not math.isfinite(reconnect_timeout)
-            or reconnect_timeout <= 0
-        ):
-            raise ValueError("controller_reconnect_timeout must be positive and finite")
-        self.reboot_wait = None
-        self.reboot_since = {}
-        self.reboot_client = self.create_client(
-            RebootControllers, "/body/control/reboot_controllers"
-        )
+    def _create_interfaces(self):
         self.create_service(
             RebootControllers,
             "/rpi/supervisor/reboot_controllers",
@@ -266,15 +149,133 @@ class RpiSupervisor(Node):
         self.create_timer(self.settings.health_period_seconds, self.sample_health)
         # Boot only disarms. Startup/calibration requires an explicit script request.
         self.script_name = "boot"
-        self.runner.start(
-            [
-                self.settings.apply_timeout(step)
-                for step in [
-                    MotorStep("idle"),
-                    WaitStateStep(state=MotorState.IDLE),
-                ]
+        self.runner.start([
+            self.settings.apply_timeout(step)
+            for step in [
+                MotorStep("idle"),
+                WaitStateStep(state=MotorState.IDLE),
             ]
+        ])
+
+    def _init_state(self, param):
+        self.health = PiHealth(
+            str(param("network_interface", "eth0")), int(param("foundation_pid", 0))
         )
+        self.link_health = LinkHealthStatus(
+            heartbeat_age_seconds=self.gate.limits.heartbeat_age,
+            health_period_seconds=getattr(self.settings, "health_period_seconds", 1.0),
+            min_headroom_percent=self.min_headroom,
+            max_temperature_c=self.max_temperature,
+        )
+        self.body, self.body_at = {}, float("-inf")
+        self.positions, self.positions_at = {}, float("-inf")
+        self.script_position_at = float("inf")
+        self.state_cycle = None
+        self.scripts = registry(self.settings)
+        self.script_name = ""
+        self.script_link_required = False
+        self.policy_enable = None
+        self.policy_startup_error = ""
+        self.remote_stop_at = float("-inf")
+        self.emergency_attempt = float("-inf")
+        self.hold_healthy = False
+        self.recovery_generation = 0
+        self.recovery_deadline = None
+        self.recovery_clear_at = None
+        self.recovery_automatic = False
+        self.heartbeat_recovery = HeartbeatRecovery(
+            float(param("heartbeat_recovery_seconds", 1.0))
+        )
+        self.motor = self.create_client(MotorCommand, "/body/control/motor")
+        reconnect_timeout = param("controller_reconnect_timeout", 10.0)
+        if (
+            not isinstance(reconnect_timeout, (int, float))
+            or not math.isfinite(reconnect_timeout)
+            or reconnect_timeout <= 0
+        ):
+            raise ValueError("controller_reconnect_timeout must be positive and finite")
+        self.reboot_wait = None
+        self.reboot_since = {}
+        self.reboot_client = self.create_client(
+            RebootControllers, "/body/control/reboot_controllers"
+        )
+
+    def __init__(self):
+        super().__init__("rpi_supervisor")
+
+        def param(name, default):
+            return self.declare_parameter(
+                name,
+                default,
+                ParameterDescriptor(read_only=name != "manual_drag_timeout"),
+            ).value
+
+        self.settings = OperationalSettings(**{
+            name: param(name, default) for name, default in OPERATIONAL_DEFAULTS.items()
+        })
+        self.gate = ActionGate(
+            Limits(**{
+                name: float(param(name, value))
+                for name, value in vars(Limits()).items()
+            }),
+            blend_steps=round(
+                self.settings.policy_enable_blend_seconds
+                / self.settings.tick_period_seconds
+            ),
+            freshness_window=float(param("freshness_latch_seconds", 1.0)),
+        )
+        self.gate.probe_sequence = time.monotonic_ns()
+        self.body_timeout = float(param("body_timeout", 0.5))
+        self.manual = ManualControl(
+            drag_timeout=float(param("manual_drag_timeout", 0.5)),
+            move_timeout=self.settings.manual_move_timeout_seconds,
+            position_tolerance=self.settings.position_tolerance_degrees,
+            velocity_tolerance=self.settings.velocity_tolerance_degrees_s,
+        )
+        self.add_on_set_parameters_callback(self.validate_manual_parameters)
+        self.manual_seen = {}
+        self.manual_limits, self.manual_limits_at = {}, float("-inf")
+        self.min_headroom = float(param("min_cpu_headroom_percent", 10.0))
+        self.max_temperature = float(param("max_temperature_c", 80.0))
+        if (
+            not all(
+                math.isfinite(v) and v > 0
+                for v in (self.body_timeout, self.min_headroom, self.max_temperature)
+            )
+            or self.min_headroom > MAX_HEADROOM_PERCENT
+        ):
+            raise ValueError("Invalid Pi health/body limits")
+        self.names = tuple(param("actuator_names", [""]))
+        if (
+            not self.names
+            or any(not n for n in self.names)
+            or len(set(self.names)) != len(self.names)
+        ):
+            raise ValueError("Configure the complete unique actuator_names roster")
+        self.axis_ids = tuple(param("actuator_axis_ids", list(range(len(self.names)))))
+        if (
+            len(self.axis_ids) != len(self.names)
+            or len(set(self.axis_ids)) != len(self.axis_ids)
+            or any(
+                type(axis) is not int or not 0 <= axis < (1 << (11 - COMMAND_BITS))
+                for axis in self.axis_ids
+            )
+        ):
+            raise ValueError(
+                "actuator_axis_ids must be unique CAN axis IDs matching the roster"
+            )
+        board_axes = tuple(
+            param("controller_reboot_axes", [axis & ~1 for axis in self.axis_ids])
+        )
+        if len(board_axes) != len(self.axis_ids) or any(
+            axis not in self.axis_ids for axis in board_axes
+        ):
+            raise ValueError(
+                "controller_reboot_axes must name configured board representatives"
+            )
+        self.controller_boards = dict(zip(self.axis_ids, board_axes, strict=True))
+        self._init_state(param)
+        self._create_interfaces()
 
     def validate_manual_parameters(self, parameters):
         for parameter in parameters:
@@ -297,7 +298,7 @@ class RpiSupervisor(Node):
             raise ValueError("actuator limits roster mismatch")
         parsed = {}
         for name, pair in limits.items():
-            if not isinstance(pair, list) or len(pair) != 2:
+            if not isinstance(pair, list) or len(pair) != BOUNDS_PAIR_LENGTH:
                 raise ValueError("invalid actuator bounds")
             lo, hi = map(float, pair)
             if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
@@ -315,7 +316,7 @@ class RpiSupervisor(Node):
         now = time.monotonic()
         if (
             not request.client_id
-            or len(request.client_id) > 128
+            or len(request.client_id) > MAX_MANUAL_CLIENT_ID_LENGTH
             or not request.actuator_name
             or request.sequence < 1
         ):
@@ -560,14 +561,16 @@ class RpiSupervisor(Node):
         if self.gate.heartbeat_at == now and self.gate.session == message.session:
             self.link_health.record_accepted_heartbeat(
                 now,
-                action_sequence=status_sequence(message.action_sequence),
-                policy_active=message.policy_active,
-                policy_present=message.policy_present,
-                preflight_passed=message.preflight_passed,
-                policy_ready=message.policy_ready,
-                policy_verified=message.policy_verified,
-                bundle_id=message.bundle_id,
-                load_error=message.load_error,
+                AcceptedHeartbeat(
+                    action_sequence=status_sequence(message.action_sequence),
+                    policy_active=message.policy_active,
+                    policy_present=message.policy_present,
+                    preflight_passed=message.preflight_passed,
+                    policy_ready=message.policy_ready,
+                    policy_verified=message.policy_verified,
+                    bundle_id=message.bundle_id,
+                    load_error=message.load_error,
+                ),
             )
         if self.gate.mode == Mode.DEGRADED:
             self.enter_emergency(self.gate.reason, now=now)
@@ -581,6 +584,28 @@ class RpiSupervisor(Node):
                 forwarded=bool(forwarded),
             )
         )
+
+    def _activate_from_startup_hold(self, command, message, now):
+        for name, target in zip(
+            command.actuator_names, command.positions_degrees, strict=False
+        ):
+            if (
+                abs(target - self.positions[name].position_degrees)
+                > self.settings.position_tolerance_degrees
+            ):
+                self.fail_policy_enable(
+                    f"Startup hold differs from measured angle: {name}", now
+                )
+                return False
+        if self.gate.action_sequence != message.sequence or self.gate.action_at != now:
+            return False
+        self.gate.mode = Mode.READY
+        try:
+            self.gate.start(now)
+        except ValueError as error:
+            self.fail_policy_enable(str(error), now)
+            return False
+        return True
 
     def forward_action(self, message):
         now = time.monotonic()
@@ -620,34 +645,10 @@ class RpiSupervisor(Node):
             if reason:
                 self.enter_local_emergency(reason, now)
             else:
-                if activate:
-                    for name, target in zip(
-                        command.actuator_names,
-                        command.positions_degrees,
-                        strict=False,
-                    ):
-                        if (
-                            abs(target - self.positions[name].position_degrees)
-                            > self.settings.position_tolerance_degrees
-                        ):
-                            self.fail_policy_enable(
-                                f"Startup hold differs from measured angle: {name}",
-                                now,
-                            )
-                            return False
-                    # action() validated the held target while forwarding was closed.
-                    # Only a fresh, accepted action can open this new session.
-                    if (
-                        self.gate.action_sequence != message.sequence
-                        or self.gate.action_at != now
-                    ):
-                        return False
-                    self.gate.mode = Mode.READY
-                    try:
-                        self.gate.start(now)
-                    except ValueError as error:
-                        self.fail_policy_enable(str(error), now)
-                        return False
+                if activate and not self._activate_from_startup_hold(
+                    command, message, now
+                ):
+                    return False
                 self.output.publish(command)
                 if activate:
                     self.finish_policy_enable(
@@ -882,13 +883,11 @@ class RpiSupervisor(Node):
             if not response.sent_boards:
                 response.sent_boards = list(result.sent_boards)
                 for board in response.sent_boards:
-                    self.reboot_since.update(
-                        {
-                            axis: now
-                            for axis, representative in self.controller_boards.items()
-                            if representative == board
-                        }
-                    )
+                    self.reboot_since.update({
+                        axis: now
+                        for axis, representative in self.controller_boards.items()
+                        if representative == board
+                    })
             missing = set(self.missing_controller_axes(now))
             response.reconnected_boards = [
                 board
@@ -911,123 +910,7 @@ class RpiSupervisor(Node):
             )
             done.set_result(None)
 
-    def tick(self):
-        now = time.monotonic()
-        self.manual.drag_timeout = float(
-            self.get_parameter("manual_drag_timeout").value
-        )
-        manual_feedback = {
-            name: (
-                p.valid and now - self.positions_at <= self.body_timeout,
-                p.position_degrees,
-                p.velocity_degrees_per_second,
-            )
-            for name, p in self.positions.items()
-        }
-        for name in self.manual.tick(now, manual_feedback):
-            self.get_logger().warning(f"Manual move timed out: {name}")
-        self.update_policy_enable(now)
-        self.update_reboot(now)
-        self._advance_recovery(now)
-        if self.recovery_deadline is not None and now >= self.recovery_deadline:
-            self.enter_emergency(
-                "Foundation recovery timed out",
-                hold_healthy=self.hold_healthy,
-                now=now,
-            )
-        if self.gate.mode == Mode.EMERGENCY and self.hold_healthy:
-            reason = self.system_reason(now)
-            if reason:
-                self.enter_emergency(reason, now=now)
-        if (
-            self.runner.active
-            and (
-                self.script_name in ("home_robot", "zero_all")
-                or (
-                    self.script_name in ("calibrate", "full_calibrate")
-                    and self.state_cycle is not None
-                )
-            )
-        ) or self.gate.mode == Mode.HOLDING:
-            reason = self.homing_fault(now)
-            if not reason and self.gate.mode == Mode.HOLDING:
-                reason = self.local_reason(now)
-            if reason:
-                self.enter_local_emergency(reason, now)
-        if self.runner.active and self.local_script():
-            reason = self.link_health.snapshot(now).health_reason
-            if reason or not self.body_fresh(now):
-                self.enter_emergency(reason or "Foundation state stream stale", now=now)
-        if (
-            self.gate.mode == Mode.EMERGENCY
-            and now - self.remote_stop_at >= self.settings.remote_stop_retry_seconds
-        ):
-            self.stop_policy(now)
-        if self.runner.active and self.script_link_required:
-            reason = self.link_health.snapshot(now).health_reason
-            if reason:
-                self.enter_emergency(reason, now=now)
-        if self.gate.mode in (Mode.READY, Mode.RUNNING):
-            reason = self.local_reason(now)
-            if reason:
-                self.enter_local_emergency(reason, now)
-            elif not self.gate.check(now):
-                self.enter_emergency(self.gate.reason, now=now)
-        elif self.runner.active and self.script_link_required:
-            link_ok = self.gate.check(now, require_action=False)
-            waiting = self.gate.last_rejection.startswith("waiting for first")
-            if (not link_ok and not waiting) or not self.body_fresh(now):
-                # A never-seen peer is waiting, not lost; the script
-                # step's own timeout bounds the wait.
-                self.enter_emergency(
-                    "Link or Foundation lost during script: " + self.gate.reason,
-                    now=now,
-                )
-        elif (
-            self.gate.mode == Mode.EMERGENCY
-            and not self.runner.active
-            and now - self.emergency_attempt >= self.settings.emergency_retry_seconds
-        ) and not self.emergency_stopped(now):
-            self.emergency_attempt = now
-            self.script_name = "emergency"
-            self.runner.start(self.emergency_steps())
-        self.runner.tick(now)
-        if self.runner.error:
-            if self.gate.mode != Mode.EMERGENCY:
-                if not self.system_reason(now) and fault_reason(self.body, self.names):
-                    self.enter_local_emergency(self.runner.error, now)
-                else:
-                    self.enter_emergency(self.runner.error, now=now)
-            elif now - self.emergency_attempt >= self.settings.emergency_retry_seconds:
-                self.emergency_attempt = now
-                self.runner.start(self.emergency_steps())
-        elif not self.runner.active and self.script_name:
-            name, self.script_name = self.script_name, ""
-            if name == "boot":
-                self.gate.mode = Mode.IDLE
-            elif name == "shutdown":
-                self.gate.mode = Mode.SHUTDOWN
-                self.gate.reason = "shutdown complete"
-            elif (
-                name not in ("startup", "restart_policy", "emergency")
-                and not self.script_link_required
-            ):
-                reason = self.local_reason(now)
-                if reason:
-                    self.enter_local_emergency(reason, now)
-                else:
-                    self.gate.mode = Mode.HOLDING
-                    self.gate.reason = (
-                        f"{name} complete; local hold, policy forwarding disabled"
-                    )
-            elif name != "emergency":
-                reason = self.local_reason(now)
-                if reason:
-                    self.enter_local_emergency(reason, now)
-                elif not self.gate.check(now):
-                    self.enter_emergency(self.gate.reason, now=now)
-                else:
-                    self.gate.mode = Mode.READY
+    def _publish_status(self, now):
         self._auto_recover_heartbeat(now)
         prompt = self.runner.prompt
         link_health_snapshot = self.link_health.snapshot(now)
@@ -1147,6 +1030,135 @@ class RpiSupervisor(Node):
             )
         )
 
+    def _finish_script(self, now):
+        name, self.script_name = self.script_name, ""
+        if name == "boot":
+            self.gate.mode = Mode.IDLE
+        elif name == "shutdown":
+            self.gate.mode = Mode.SHUTDOWN
+            self.gate.reason = "shutdown complete"
+        elif (
+            name not in ("startup", "restart_policy", "emergency")
+            and not self.script_link_required
+        ):
+            reason = self.local_reason(now)
+            if reason:
+                self.enter_local_emergency(reason, now)
+            else:
+                self.gate.mode = Mode.HOLDING
+                self.gate.reason = (
+                    f"{name} complete; local hold, policy forwarding disabled"
+                )
+        elif name != "emergency":
+            reason = self.local_reason(now)
+            if reason:
+                self.enter_local_emergency(reason, now)
+            elif not self.gate.check(now):
+                self.enter_emergency(self.gate.reason, now=now)
+            else:
+                self.gate.mode = Mode.READY
+
+    def _tick_runner(self, now):
+        self.runner.tick(now)
+        if self.runner.error:
+            if self.gate.mode != Mode.EMERGENCY:
+                if not self.system_reason(now) and fault_reason(self.body, self.names):
+                    self.enter_local_emergency(self.runner.error, now)
+                else:
+                    self.enter_emergency(self.runner.error, now=now)
+            elif now - self.emergency_attempt >= self.settings.emergency_retry_seconds:
+                self.emergency_attempt = now
+                self.runner.start(self.emergency_steps())
+        elif not self.runner.active and self.script_name:
+            self._finish_script(now)
+
+    def _tick_manual_and_homing(self, now):
+        self.manual.drag_timeout = float(
+            self.get_parameter("manual_drag_timeout").value
+        )
+        manual_feedback = {
+            name: (
+                p.valid and now - self.positions_at <= self.body_timeout,
+                p.position_degrees,
+                p.velocity_degrees_per_second,
+            )
+            for name, p in self.positions.items()
+        }
+        for name in self.manual.tick(now, manual_feedback):
+            self.get_logger().warning(f"Manual move timed out: {name}")
+        self.update_policy_enable(now)
+        self.update_reboot(now)
+        self._advance_recovery(now)
+        if self.recovery_deadline is not None and now >= self.recovery_deadline:
+            self.enter_emergency(
+                "Foundation recovery timed out",
+                hold_healthy=self.hold_healthy,
+                now=now,
+            )
+        if self.gate.mode == Mode.EMERGENCY and self.hold_healthy:
+            reason = self.system_reason(now)
+            if reason:
+                self.enter_emergency(reason, now=now)
+        if (
+            self.runner.active
+            and (
+                self.script_name in ("home_robot", "zero_all")
+                or (
+                    self.script_name in ("calibrate", "full_calibrate")
+                    and self.state_cycle is not None
+                )
+            )
+        ) or self.gate.mode == Mode.HOLDING:
+            reason = self.homing_fault(now)
+            if not reason and self.gate.mode == Mode.HOLDING:
+                reason = self.local_reason(now)
+            if reason:
+                self.enter_local_emergency(reason, now)
+
+    def _tick_gate_safety(self, now):
+        if self.gate.mode in (Mode.READY, Mode.RUNNING):
+            reason = self.local_reason(now)
+            if reason:
+                self.enter_local_emergency(reason, now)
+            elif not self.gate.check(now):
+                self.enter_emergency(self.gate.reason, now=now)
+        elif self.runner.active and self.script_link_required:
+            link_ok = self.gate.check(now, require_action=False)
+            waiting = self.gate.last_rejection.startswith("waiting for first")
+            if (not link_ok and not waiting) or not self.body_fresh(now):
+                self.enter_emergency(
+                    "Link or Foundation lost during script: " + self.gate.reason,
+                    now=now,
+                )
+        elif (
+            self.gate.mode == Mode.EMERGENCY
+            and not self.runner.active
+            and now - self.emergency_attempt >= self.settings.emergency_retry_seconds
+        ) and not self.emergency_stopped(now):
+            self.emergency_attempt = now
+            self.script_name = "emergency"
+            self.runner.start(self.emergency_steps())
+
+    def tick(self):
+        now = time.monotonic()
+        self._tick_manual_and_homing(now)
+        if self.runner.active and self.local_script():
+            reason = self.link_health.snapshot(now).health_reason
+            if reason or not self.body_fresh(now):
+                self.enter_emergency(reason or "Foundation state stream stale", now=now)
+        if (
+            self.gate.mode == Mode.EMERGENCY
+            and now - self.remote_stop_at >= self.settings.remote_stop_retry_seconds
+        ):
+            self.stop_policy(now)
+        if self.runner.active and self.script_link_required:
+            reason = self.link_health.snapshot(now).health_reason
+            if reason:
+                self.enter_emergency(reason, now=now)
+        self._tick_gate_safety(now)
+        self._tick_runner(now)
+        self._publish_status(now)
+
     def respond(self, request, response):
         try:
             self.runner.respond(request.name, time.monotonic())
@@ -1155,7 +1167,7 @@ class RpiSupervisor(Node):
             response.success, response.message = False, str(error)
         return response
 
-    def _run_script_checked(self, request, response, now):
+    def _validate_script_request(self, request):
         if self.policy_enable is not None:
             raise ValueError("Policy enable is in progress")
         if self.manual.active() and request.name != "shutdown":
@@ -1164,12 +1176,11 @@ class RpiSupervisor(Node):
             raise ValueError("Unknown script; emergency uses its dedicated service")
         if request.name == "startup" and self.gate.mode != Mode.IDLE:
             raise ValueError("Startup requires idle mode")
+
+    def _run_script_checked(self, request, response, now):
+        self._validate_script_request(request)
         steps = self.scripts[request.name].build(self.names)
-        if request.name == "home_robot":
-            reason = self.homing_fault(now)
-            if reason:
-                raise ValueError(reason)
-        if request.name == "zero_all":
+        if request.name in ("home_robot", "zero_all"):
             reason = self.homing_fault(now)
             if reason:
                 raise ValueError(reason)
@@ -1307,6 +1318,36 @@ class RpiSupervisor(Node):
             if self.policy_enable is pending:
                 self.fail_policy_enable(f"{type(error).__name__}: {error}", now)
 
+    def _advance_enable_stages(self, pending, now):
+        for _ in range(4):
+            if self.policy_enable is not pending:
+                return False
+            stage = pending["stage"]
+            if stage == "link":
+                detail = self._link_wait_reason(now)
+                if detail:
+                    pending["detail"] = detail
+                    break
+                self._advance_enable_stage(pending, now, "job")
+                pending["job"] = self.jobs.call_async(
+                    SupervisorJob.Request(name="policy", operation="restart")
+                )
+                continue
+            if stage == "job":
+                if pending["accepted"] or not pending["job"].done():
+                    break
+                result = pending["job"].result()
+                if result is None or not result.success:
+                    self.fail_policy_enable(
+                        getattr(result, "message", "Orin policy start failed"), now
+                    )
+                    return False
+                pending["accepted"] = True
+                self._advance_enable_stage(pending, now, "hold")
+                continue
+            break  # hold: forward_action finishes the enable
+        return True
+
     def _update_policy_enable(self, pending, now):
         reason = self.local_reason(now)
         if reason and not (
@@ -1337,35 +1378,8 @@ class RpiSupervisor(Node):
         if now >= pending["stage_deadline"]:
             self.fail_policy_enable(self._enable_timeout_reason(pending), now)
             return
-        # Advance through as many stages as complete this tick; each
-        # stage either progresses, waits, or fails the enable.
-        for _ in range(4):
-            if self.policy_enable is not pending:
-                return
-            stage = pending["stage"]
-            if stage == "link":
-                detail = self._link_wait_reason(now)
-                if detail:
-                    pending["detail"] = detail
-                    break
-                self._advance_enable_stage(pending, now, "job")
-                pending["job"] = self.jobs.call_async(
-                    SupervisorJob.Request(name="policy", operation="restart")
-                )
-                continue
-            if stage == "job":
-                if pending["accepted"] or not pending["job"].done():
-                    break
-                result = pending["job"].result()
-                if result is None or not result.success:
-                    self.fail_policy_enable(
-                        getattr(result, "message", "Orin policy start failed"), now
-                    )
-                    return
-                pending["accepted"] = True
-                self._advance_enable_stage(pending, now, "hold")
-                continue
-            break  # hold: forward_action finishes the enable
+        if not self._advance_enable_stages(pending, now):
+            return
         if self.policy_enable is pending and now >= pending["stage_deadline"]:
             self.fail_policy_enable(self._enable_timeout_reason(pending), now)
 
@@ -1379,6 +1393,38 @@ class RpiSupervisor(Node):
             raise ValueError(reason)
         return reason
 
+    def _begin_policy_enable(self, now):
+        reason = self._validate_policy_enable(now)
+        # Service readiness and link convergence are waited out in
+        # the bounded link stage, not rejected here: on a cold boot
+        # the Orin chain legitimately lags the Pi supervisor.
+        pending = {
+            "previous_session": self.gate.session,
+            "deadline": now + self.settings.policy_startup_timeout_seconds,
+            "done": RosFuture(),
+            "accepted": False,
+            "stage": "link",
+            "detail": reason,
+            "job": None,
+        }
+        pending["stage_deadline"] = min(
+            pending["deadline"],
+            now + self._enable_stage_budget("link"),
+        )
+        # BOOT is a closed gate which explicitly permits session replacement.
+        self.gate.mode = Mode.BOOT
+        self.script_link_required = False
+        self.gate.reason = "preparing policy enable; forwarding disabled"
+        # Startup order: roll the policy worker, then the gate opens
+        # on the measured-pose hold. The link stage waits bounded for
+        # Orin convergence before that; the worker restart is
+        # dispatched from update_policy_enable once the link has
+        # converged. Speed/acceleration are not touched here, so
+        # operator tuning stays in effect for the policy run.
+        self.policy_startup_error = ""
+        self.policy_enable = pending
+        return pending
+
     async def run(self, request, response):
         if self.policy_enable is not None:
             response.success, response.message = (
@@ -1386,39 +1432,10 @@ class RpiSupervisor(Node):
                 "Policy enable is already in progress",
             )
             return response
-        preparing = False
         now = time.monotonic()
+        was_boot = self.gate.mode is Mode.BOOT
         try:
-            reason = self._validate_policy_enable(now)
-            # Service readiness and link convergence are waited out in
-            # the bounded link stage, not rejected here: on a cold boot
-            # the Orin chain legitimately lags the Pi supervisor.
-            pending = {
-                "previous_session": self.gate.session,
-                "deadline": now + self.settings.policy_startup_timeout_seconds,
-                "done": RosFuture(),
-                "accepted": False,
-                "stage": "link",
-                "detail": reason,
-                "job": None,
-            }
-            pending["stage_deadline"] = min(
-                pending["deadline"],
-                now + self._enable_stage_budget("link"),
-            )
-            # BOOT is a closed gate which explicitly permits session replacement.
-            self.gate.mode = Mode.BOOT
-            preparing = True
-            self.script_link_required = False
-            self.gate.reason = "preparing policy enable; forwarding disabled"
-            # Startup order: roll the policy worker, then the gate opens
-            # on the measured-pose hold. The link stage waits bounded for
-            # Orin convergence before that; the worker restart is
-            # dispatched from update_policy_enable once the link has
-            # converged. Speed/acceleration are not touched here, so
-            # operator tuning stays in effect for the policy run.
-            self.policy_startup_error = ""
-            self.policy_enable = pending
+            pending = self._begin_policy_enable(now)
         except Exception as error:
             message = (
                 str(error)
@@ -1427,7 +1444,11 @@ class RpiSupervisor(Node):
             )
             self.policy_startup_error = message
             self.get_logger().error("Policy enable rejected: " + message)
-            if preparing and self.policy_enable is None:
+            if (
+                not was_boot
+                and self.gate.mode is Mode.BOOT
+                and self.policy_enable is None
+            ):
                 self.gate.mode = Mode.HOLDING
                 self.gate.reason = (
                     "policy enable failed; forwarding closed, holding locally"
@@ -1592,6 +1613,19 @@ class RpiSupervisor(Node):
         return response
 
 
+def _shutdown_node(node):
+    try:
+        if rclpy.ok():
+            node.enter_emergency("RPi Supervisor exiting")
+            deadline = time.monotonic() + node.settings.shutdown_timeout_seconds
+            while rclpy.ok() and node.runner.active and time.monotonic() < deadline:
+                rclpy.spin_once(node, timeout_sec=node.settings.tick_period_seconds)
+    except ExternalShutdownException:
+        pass
+    finally:
+        node.destroy_node()
+
+
 def main(args=None):
     rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
     handlers = {
@@ -1609,25 +1643,7 @@ def main(args=None):
             signal.signal(sig, signal.SIG_IGN)
         try:
             if node is not None:
-                try:
-                    # No ROS calls if another owner already shut down the context.
-                    if rclpy.ok():
-                        node.enter_emergency("RPi Supervisor exiting")
-                        deadline = (
-                            time.monotonic() + node.settings.shutdown_timeout_seconds
-                        )
-                        while (
-                            rclpy.ok()
-                            and node.runner.active
-                            and time.monotonic() < deadline
-                        ):
-                            rclpy.spin_once(
-                                node, timeout_sec=node.settings.tick_period_seconds
-                            )
-                except ExternalShutdownException:
-                    pass
-                finally:
-                    node.destroy_node()
+                _shutdown_node(node)
         finally:
             try:
                 rclpy.try_shutdown()
