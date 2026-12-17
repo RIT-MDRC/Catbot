@@ -29,7 +29,7 @@ def parse_smbus2(config):
         (SMBus) the new smbus2 device
     """
     if not isinstance(config, int):
-        raise ValueError("Must be a bus number. Got " + str(config))
+        raise TypeError("Must be a bus number. Got " + str(config))
     return SMBus(config)
 
 
