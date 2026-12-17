@@ -76,11 +76,11 @@ def read_message(can_bus: CanBus, msg) -> None:
         can_bus.heartbeat_kernel[axisId] = msg.timestamp
     try:
         if not can_bus.silence:
-            logger.info("Received message with id " + hex(msg.arbitration_id))
+            logger.info("Received message with id %s", hex(msg.arbitration_id))
         if axisId in can_bus.listeners:
             can_bus.listeners[axisId](msg)
         else:
-            logger.warning("Unhandled message with id " + hex(msg.arbitration_id))
+            logger.warning("Unhandled message with id %s", hex(msg.arbitration_id))
     finally:
         elapsed = time.monotonic() - started
         can_bus.last_callback_seconds = elapsed
@@ -181,15 +181,15 @@ def send_message(
     )
     try:
         bus.bus.send(msg)
-        counts = getattr(bus, "tx_commands", None)
-        if counts is None:
-            counts = bus.tx_commands = {}
-        command = arbitration_id & COMMAND_MASK
-        counts[command] = counts.get(command, 0) + 1
-        return True
     except (can.CanError, OSError):
-        logger.error("Unable to send message on CAN bus.")
+        logger.exception("Unable to send message on CAN bus.")
         return False
+    counts = getattr(bus, "tx_commands", None)
+    if counts is None:
+        counts = bus.tx_commands = {}
+    command = arbitration_id & COMMAND_MASK
+    counts[command] = counts.get(command, 0) + 1
+    return True
 
 
 @device_action(ctx)
@@ -208,10 +208,10 @@ def request_message(
     )
     try:
         bus.bus.send(msg)
-        return True
     except (can.CanError, OSError):
-        logger.error("Unable to request message on CAN bus.")
+        logger.exception("Unable to request message on CAN bus.")
         return False
+    return True
 
 
 @device_action(ctx)

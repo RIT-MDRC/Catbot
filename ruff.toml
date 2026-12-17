@@ -10,7 +10,7 @@ extend-exclude = [
 ]
 
 [lint]
-select = ["I", "UP", "RUF"]
+select = ["I", "UP", "RUF", "B", "BLE", "S", "TRY", "DTZ", "LOG", "G"]
 ignore = ["TRY003", "TRY004", "RUF100"]
 
 [lint.per-file-ignores]
@@ -20,3 +20,6 @@ ignore = ["TRY003", "TRY004", "RUF100"]
 "src/foundation/foundation/main.py" = ["BLE001"]
 "src/foundation/foundation/component/smbus/smbus.py" = ["BLE001"]
 "src/catbot_supervisor_pi/catbot_supervisor_pi/node.py" = ["BLE001"]
+"scripts/verify.py" = ["S602", "S603"]
+"src/foundation/test/test_odrive_position.py" = ["S603"]
+"tests/test_workspace_manifest.py" = ["S314"]

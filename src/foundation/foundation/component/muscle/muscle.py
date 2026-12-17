@@ -65,7 +65,7 @@ def contract(muscle: MuscleObj) -> bool:
     logging.getLogger(__name__).info("Contracting muscle %s", muscle)
     if pressure_actions.lt(muscle.pressure, muscle.pressure_threshold):
         logging.getLogger(__name__).warning(
-            f"{muscle.pressure}: Pressure check failed, cannot contract muscle"
+            "%s: Pressure check failed, cannot contract muscle", muscle.pressure
         )
         return False
     valve_actions.turn_valve_on(muscle.valve)
@@ -87,7 +87,7 @@ def relax(muscle: MuscleObj) -> bool:
     logging.getLogger(__name__).info("relaxing muscle %s", muscle)
     if not valve_actions.get_valve_state(muscle.valve):
         logging.getLogger(__name__).warning(
-            f"{muscle.valve}: Valve check failed, Muscle is already relaxed"
+            "%s: Valve check failed, Muscle is already relaxed", muscle.valve
         )
         return False
     valve_actions.turn_valve_off(muscle.valve)

@@ -1073,7 +1073,7 @@ def test_tuning_sync_recomputes_mixed_group_and_skips_when_current(
 ):
     module, node, _ = body_io
     set_axes(module, node, module.JOINT_GROUPS["flexion"])
-    speeds = dict(zip(node.actuator_names, (2.0, 2.0, 5.0, 2.0)))
+    speeds = dict(zip(node.actuator_names, (2.0, 2.0, 5.0, 2.0), strict=True))
     monkeypatch.setattr(
         module.actuator_actions,
         "get_trajectory_velocity_motor_turns",

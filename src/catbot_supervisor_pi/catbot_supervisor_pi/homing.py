@@ -104,7 +104,7 @@ def at_position(
 ):
     if len(names) != len(targets) or not names:
         return False
-    for name, target in zip(names, targets):
+    for name, target in zip(names, targets, strict=True):
         state = body.get(name)
         if state is None or not state.valid:
             return False

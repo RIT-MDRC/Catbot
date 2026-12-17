@@ -21,11 +21,11 @@ def value_change(func: callable) -> callable:
         Decorated function.
         """
         logging.getLogger(__name__).debug(
-            f"{func.__qualname__} called: {args[0].pin} {args[0].value}"
+            "%s called: %s %s", func.__qualname__, args[0].pin, args[0].value
         )
         func(*args, **kwargs)
         logging.getLogger(__name__).debug(
-            f"{func.__qualname__} finished: {args[0].pin} {args[0].value}"
+            "%s finished: %s %s", func.__qualname__, args[0].pin, args[0].value
         )
 
     return wrapper

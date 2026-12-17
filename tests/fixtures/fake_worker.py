@@ -110,6 +110,7 @@ else:
                         request["feedback"]["joint_positions"],
                         mapping["signs"],
                         mapping["offsets_degrees"],
+                        strict=True,
                     )
                 ]
         elif request.get("type") == "ack":

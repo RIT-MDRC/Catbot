@@ -41,7 +41,7 @@ def nodes(context):
     axis_ids = [hardware["odrive_motor"][name]["axisID"] for name in names]
     board_axes = [
         hardware["odrive_motor"][name].get("controller_reboot_axis", axis & ~1)
-        for name, axis in zip(names, axis_ids)
+        for name, axis in zip(names, axis_ids, strict=True)
     ]
     protocol_config = LaunchConfiguration("protocol_config_file").perform(
         context

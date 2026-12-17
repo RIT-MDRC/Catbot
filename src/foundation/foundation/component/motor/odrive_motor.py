@@ -139,7 +139,7 @@ def read_message(motor: ODriveMotor, msg):
         EVENT_HANDLE[msg_db.name](motor, msg_db.decode(msg.data))
     elif msg_db.name not in EVENT_IGNORE:
         logger.warning(
-            f'Unrecognized message "{msg_db.name}" recieved (id {hex(msg_id)})'
+            'Unrecognized message "%s" recieved (id %s)', msg_db.name, hex(msg_id)
         )
 
 
@@ -169,14 +169,11 @@ def read_heartbeat(motor: ODriveMotor, data):
     if motor.current_state != state:
         motor.current_state = state
         logger.info(
-            f"Axis {motor.axisID} Heartbeat w/ state: "
-            + str(state)
-            + " data: "
-            + f"{data}"
+            "Axis %s Heartbeat w/ state: %s data: %s", motor.axisID, state, data
         )
         if motor.axis_error != 0:
             logger.error(
-                f"Axis {motor.axisID} Error w/ following data: " + str(axis_error)
+                "Axis %s Error w/ following data: %s", motor.axisID, axis_error
             )
     pending = motor.pending_motion
     if pending is not None:
@@ -218,14 +215,14 @@ def update_estimates(motor: ODriveMotor, data):
             and position <= motor.position_min
             and velocity < 0
         ):
-            logger.warning(f"Motor {motor.axisID} has reached its lower bounds.")
+            logger.warning("Motor %s has reached its lower bounds.", motor.axisID)
             stop(motor)
         elif (
             motor.position_max is not None
             and position >= motor.position_max
             and velocity > 0
         ):
-            logger.warning(f"Motor {motor.axisID} has reached its upper bounds.")
+            logger.warning("Motor %s has reached its upper bounds.", motor.axisID)
             stop(motor)
 
 
@@ -233,9 +230,7 @@ def update_estimates(motor: ODriveMotor, data):
 def report_motor_error(motor: ODriveMotor, data):
     motor.motor_error = get_error_num(data["Motor_Error"])
     if motor.motor_error:
-        logger.error(
-            f"Motor Error on axis {motor.axisID} w/ following data: " + str(data)
-        )
+        logger.error("Motor Error on axis %s w/ following data: %s", motor.axisID, data)
 
 
 @event_decorator("Get_Encoder_Error")
@@ -243,7 +238,7 @@ def report_encoder_error(motor: ODriveMotor, data):
     motor.encoder_error = get_error_num(data["Encoder_Error"])
     if motor.encoder_error:
         logger.error(
-            f"Encoder Error on axis {motor.axisID} w/ following data: " + str(data)
+            "Encoder Error on axis %s w/ following data: %s", motor.axisID, data
         )
 
 
@@ -252,7 +247,7 @@ def report_sensorless_error(motor: ODriveMotor, data):
     motor.sensorless_error = get_error_num(data["Sensorless_Error"])
     if motor.sensorless_error:
         logger.error(
-            f"Sensorless Error on axis {motor.axisID} w/ following data: " + str(data)
+            "Sensorless Error on axis %s w/ following data: %s", motor.axisID, data
         )
 
 
@@ -261,7 +256,7 @@ def report_controller_error(motor: ODriveMotor, data):
     motor.controller_error = get_error_num(data["Controller_Error"])
     if motor.controller_error:
         logger.error(
-            f"Controller Error on axis {motor.axisID} w/ following data: " + str(data)
+            "Controller Error on axis %s w/ following data: %s", motor.axisID, data
         )
 
 
@@ -379,21 +374,23 @@ def set_target_position(
     if motor.position_min is not None and position < motor.position_min:
         if motor.strict_bounds:
             logger.error(
-                f"Attempting to set position on motor {motor.axisID} past lower bounds in strict bounds mode. This can be turned off by setting strict_bounds to False in pinconfig.json."
+                "Attempting to set position on motor %s past lower bounds in strict bounds mode. This can be turned off by setting strict_bounds to False in pinconfig.json.",
+                motor.axisID,
             )
             return False
         logger.warning(
-            f"Attempting to set position on motor {motor.axisID} past lower bounds."
+            "Attempting to set position on motor %s past lower bounds.", motor.axisID
         )
         position = motor.position_min
     elif motor.position_max is not None and position > motor.position_max:
         if motor.strict_bounds:
             logger.error(
-                f"Attempting to set position on motor {motor.axisID} past upper bounds in strict bounds mode. This can be turned off by setting strict_bounds to False in pinconfig.json."
+                "Attempting to set position on motor %s past upper bounds in strict bounds mode. This can be turned off by setting strict_bounds to False in pinconfig.json.",
+                motor.axisID,
             )
             return False
         logger.warning(
-            f"Attempting to set position on motor {motor.axisID} past upper bounds."
+            "Attempting to set position on motor %s past upper bounds.", motor.axisID
         )
         position = motor.position_max
     return _send_motion(
@@ -582,7 +579,7 @@ def set_target_velocity(
     auto_arm: bool = True,
 ) -> bool:
     """Select velocity/ramp mode without changing the configured ramp rate."""
-    logger.info(f"Setting target velocity to {velocity}")
+    logger.info("Setting target velocity to %s", velocity)
     if not all(math.isfinite(v) for v in (velocity, torque_FF)):
         return False
     return _send_motion(
@@ -597,7 +594,7 @@ def set_target_velocity(
 
 @device_action(ctx)
 def stop(motor: ODriveMotor):
-    logger.info(f"Stopping motor(Axis: {motor.axisID})")
+    logger.info("Stopping motor(Axis: %s)", motor.axisID)
     if motor.current_state != MotorState.CLOSED_LOOP_CONTROL:
         return
     match motor.control_mode:
@@ -610,19 +607,19 @@ def stop(motor: ODriveMotor):
 
 @device_action(ctx)
 def get_current_position(motor: ODriveMotor) -> float | None:
-    logger.info(f"Getting current position of motor(Axis: {motor.axisID})")
+    logger.info("Getting current position of motor(Axis: %s)", motor.axisID)
     return motor.current_position
 
 
 @device_action(ctx)
 def get_position_limits(motor: ODriveMotor) -> list[float | None]:
-    logger.info(f"Getting position limits of motor(Axis: {motor.axisID})")
+    logger.info("Getting position limits of motor(Axis: %s)", motor.axisID)
     return [motor.position_min, motor.position_max]
 
 
 @device_action(ctx)
 def get_current_velocity(motor: ODriveMotor) -> float | None:
-    logger.info(f"Getting current velocity of motor(Axis: {motor.axisID})")
+    logger.info("Getting current velocity of motor(Axis: %s)", motor.axisID)
     return motor.current_velocity
 
 
@@ -638,14 +635,14 @@ def get_current_velocity(motor: ODriveMotor) -> float | None:
 def request_set_state(motor: ODriveMotor, state: MotorState) -> bool:
     """Set the state of the motor
     Motor will not recieve position/velocity input if not set to CLOSED_LOOP_CONTROL"""
-    logger.info(f"Setting state of motor(Axis: {motor.axisID}) to {state}")
+    logger.info("Setting state of motor(Axis: %s) to %s", motor.axisID, state)
     return send_message(motor, "Set_Axis_State", {"Axis_Requested_State": state})
 
 
 @device_action(ctx)
 def get_state(motor: ODriveMotor) -> MotorState:
     """Returns the most recent state reported by the motor."""
-    logger.info(f"Getting state of motor(Axis: {motor.axisID})")
+    logger.info("Getting state of motor(Axis: %s)", motor.axisID)
     return motor.current_state
 
 
@@ -661,7 +658,8 @@ def set_controller_mode(
         motor.position_min is not None or motor.position_max is not None
     ):
         logger.warning(
-            f"Motor {motor.axisID} has position limits, but is being set to non-position control. Position limits can not be enforced under non-position control."
+            "Motor %s has position limits, but is being set to non-position control. Position limits can not be enforced under non-position control.",
+            motor.axisID,
         )
     res = send_message(
         motor,
@@ -754,7 +752,7 @@ def hold_after_fault(motor: ODriveMotor) -> bool:
 
 @device_action(ctx)
 def set_axis_state(motor: ODriveMotor, state: MotorState) -> bool:
-    logger.info(f"Motor {motor.axisID} is being set to state {state}")
+    logger.info("Motor %s is being set to state %s", motor.axisID, state)
     if state != MotorState.CLOSED_LOOP_CONTROL:
         motor.pending_motion = None
         motor.last_motion_arm_request_time = None
