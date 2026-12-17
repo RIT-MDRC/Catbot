@@ -332,7 +332,7 @@ class RpiSupervisor(Node):
                 or self.runner.active
             ):
                 raise ValueError("manual control unavailable during policy or script")
-            reason = self.system_reason()
+            reason = self.system_reason(now)
             if reason:
                 raise ValueError(reason)
             axis = request.actuator_name
@@ -392,8 +392,10 @@ class RpiSupervisor(Node):
         if self.state_cycle is not None:
             self.state_cycle.observe(self.body)
 
-    def body_fresh(self):
-        return bool(self.body) and time.monotonic() - self.body_at <= self.body_timeout
+    def body_fresh(self, now=None):
+        if now is None:
+            now = time.monotonic()
+        return bool(self.body) and now - self.body_at <= self.body_timeout
 
     def position_state(self, message):
         names = [a.actuator_name for a in message.actuators]
@@ -403,11 +405,13 @@ class RpiSupervisor(Node):
         self.positions = {a.actuator_name: a for a in message.actuators}
         self.positions_at = time.monotonic()
 
-    def measured_positions(self):
+    def measured_positions(self, now=None):
         """Freshest measured joint positions, or raise if unusable."""
+        if now is None:
+            now = time.monotonic()
         if (
             not self.positions
-            or time.monotonic() - self.positions_at > self.body_timeout
+            or now - self.positions_at > self.body_timeout
             or any(
                 name not in self.positions
                 or not self.positions[name].valid
@@ -418,11 +422,13 @@ class RpiSupervisor(Node):
             raise ValueError("Measured positions unavailable for enable blend")
         return {name: self.positions[name].position_degrees for name in self.names}
 
-    def homing_fault(self):
-        reason = self.link_health.snapshot(time.monotonic()).health_reason
+    def homing_fault(self, now=None):
+        if now is None:
+            now = time.monotonic()
+        reason = self.link_health.snapshot(now).health_reason
         if reason:
             return reason
-        if not self.body_fresh():
+        if not self.body_fresh(now):
             return "Homing requires fresh Foundation state"
         return fault_reason(self.body, self.names)
 
@@ -436,23 +442,25 @@ class RpiSupervisor(Node):
             "restart_policy",
         )
 
-    def dispatch(self, step):
+    def dispatch(self, step, now=None):
+        if now is None:
+            now = time.monotonic()
         if self.script_name in ("home_robot", "zero_all") or (
             self.script_name in ("calibrate", "full_calibrate")
             and self.state_cycle is not None
         ):
-            reason = self.homing_fault()
+            reason = self.homing_fault(now)
             if reason:
                 raise RuntimeError(reason)
         if step.kind in ("position", "position_armed"):
             if self.script_link_required and not self.gate.check(
-                time.monotonic(), require_action=False
+                now, require_action=False
             ):
                 raise RuntimeError(self.gate.reason)
-            reason = self.link_health.snapshot(time.monotonic()).health_reason
+            reason = self.link_health.snapshot(now).health_reason
             if reason:
                 raise RuntimeError(reason)
-            if not self.body_fresh() or not all(
+            if not self.body_fresh(now) or not all(
                 self.body[n].heartbeat_available
                 and not self.body[n].axis_error_flags
                 and self.body[n].axis_state
@@ -476,7 +484,7 @@ class RpiSupervisor(Node):
                 publisher = self.moves
             if not publisher.get_subscription_count():
                 return None
-            self.script_position_at = time.monotonic()
+            self.script_position_at = now
             publisher.publish(
                 ActuatorPositionCommand(
                     actuator_names=list(step.names),
@@ -489,10 +497,10 @@ class RpiSupervisor(Node):
         if step.kind == "motor":
             if step.operation not in ("idle", "emergency", "clear_errors"):
                 if self.script_link_required and not self.gate.check(
-                    time.monotonic(), require_action=False
+                    now, require_action=False
                 ):
                     raise RuntimeError(self.gate.reason)
-                if self.link_health.snapshot(time.monotonic()).health_reason:
+                if self.link_health.snapshot(now).health_reason:
                     raise RuntimeError("Pi health prevents motor operation")
             if not self.motor.service_is_ready():
                 return None
@@ -501,7 +509,7 @@ class RpiSupervisor(Node):
                 and step.state == MotorState.CLOSED_LOOP_CONTROL
                 and self.script_name in ("home_robot", "calibrate", "full_calibrate")
                 and (
-                    not self.body_fresh()
+                    not self.body_fresh(now)
                     or any(
                         a.axis_state == MotorState.HOMING for a in self.body.values()
                     )
@@ -536,18 +544,22 @@ class RpiSupervisor(Node):
             )
         raise ValueError(f"Unknown script step: {step.kind}")
 
-    def describe_script_timeout(self, step):
+    def describe_script_timeout(self, step, now=None):
+        if now is None:
+            now = time.monotonic()
         if step.kind == "wait_clear":
             return clear_timeout_reason(
-                self.body, step.names or self.names, step.timeout, self.body_fresh()
+                self.body, step.names or self.names, step.timeout, self.body_fresh(now)
             )
         return None
 
-    def satisfied(self, step):
+    def satisfied(self, step, now=None):
+        if now is None:
+            now = time.monotonic()
         if step.kind == "wait_position":
             return (
                 self.positions_at > self.script_position_at
-                and time.monotonic() - self.positions_at <= self.body_timeout
+                and now - self.positions_at <= self.body_timeout
                 and at_position(
                     self.positions,
                     step.names,
@@ -557,7 +569,7 @@ class RpiSupervisor(Node):
                 )
             )
         if step.kind in ("wait_preflight", "wait_policy_ready"):
-            snapshot = self.link_health.snapshot(time.monotonic())
+            snapshot = self.link_health.snapshot(now)
             return (
                 snapshot.orin_fresh
                 and snapshot.orin_preflight_passed
@@ -570,15 +582,15 @@ class RpiSupervisor(Node):
             )
 
         if step.kind == "wait_policy_stopped":
-            snapshot = self.link_health.snapshot(time.monotonic())
+            snapshot = self.link_health.snapshot(now)
             return snapshot.orin_fresh and not snapshot.orin_policy_present
         if step.kind == "wait_health":
-            return not self.link_health.snapshot(time.monotonic()).health_reason
+            return not self.link_health.snapshot(now).health_reason
         if step.kind == "wait_link":
-            healthy = self.gate.check(time.monotonic(), require_action=True)
+            healthy = self.gate.check(now, require_action=True)
             self.script_link_required = healthy
             return healthy
-        if not self.body_fresh():
+        if not self.body_fresh(now):
             return False
         values = [self.body[n] for n in step.names or self.names]
         if step.kind == "wait_fault_stop":
@@ -629,13 +641,13 @@ class RpiSupervisor(Node):
         self.probes.publish(UInt64(data=self.gate.probe(time.monotonic())))
 
     def heartbeat(self, message):
+        now = time.monotonic()
         if (
             self.script_link_required
             and self.gate.session
             and message.session != self.gate.session
         ):
-            self.enter_emergency("Orin session changed during script")
-        now = time.monotonic()
+            self.enter_emergency("Orin session changed during script", now=now)
         self.gate.heartbeat(
             message.session,
             message.sequence,
@@ -657,7 +669,7 @@ class RpiSupervisor(Node):
                 load_error=message.load_error,
             )
         if self.gate.mode == Mode.DEGRADED:
-            self.enter_emergency(self.gate.reason)
+            self.enter_emergency(self.gate.reason, now=now)
 
     def action(self, message):
         forwarded = self.forward_action(message)
@@ -674,7 +686,7 @@ class RpiSupervisor(Node):
         command = message.command
         enabling = self.policy_enable
         if enabling is not None and now >= enabling["stage_deadline"]:
-            self.fail_policy_enable(self._enable_timeout_reason(enabling))
+            self.fail_policy_enable(self._enable_timeout_reason(enabling), now)
             return False
         link_health_snapshot = self.link_health.snapshot(now)
         activate = bool(
@@ -688,7 +700,7 @@ class RpiSupervisor(Node):
         )
         if set(command.actuator_names) != set(self.names):
             if self.gate.mode in (Mode.READY, Mode.RUNNING):
-                self.enter_emergency("Policy actuator roster mismatch")
+                self.enter_emergency("Policy actuator roster mismatch", now=now)
             return
         accepted = self.gate.action(
             message.session,
@@ -700,12 +712,12 @@ class RpiSupervisor(Node):
             list(command.positions_degrees),
         )
         if self.gate.mode == Mode.DEGRADED:
-            self.enter_emergency(self.gate.reason)
+            self.enter_emergency(self.gate.reason, now=now)
         elif accepted or activate:
             # Check local health/body again at the final publication boundary.
-            reason = self.local_reason()
+            reason = self.local_reason(now)
             if reason:
-                self.enter_local_emergency(reason)
+                self.enter_local_emergency(reason, now)
             else:
                 if activate:
                     for name, target in zip(
@@ -716,7 +728,8 @@ class RpiSupervisor(Node):
                             > self.settings.position_tolerance_degrees
                         ):
                             self.fail_policy_enable(
-                                f"Startup hold differs from measured angle: {name}"
+                                f"Startup hold differs from measured angle: {name}",
+                                now,
                             )
                             return False
                     # action() validated the held target while forwarding was closed.
@@ -730,7 +743,7 @@ class RpiSupervisor(Node):
                     try:
                         self.gate.start(now)
                     except ValueError as error:
-                        self.fail_policy_enable(str(error))
+                        self.fail_policy_enable(str(error), now)
                         return False
                 self.output.publish(command)
                 if activate:
@@ -740,16 +753,20 @@ class RpiSupervisor(Node):
                 return True
         return False
 
-    def system_reason(self):
-        reason = self.link_health.snapshot(time.monotonic()).health_reason
+    def system_reason(self, now=None):
+        if now is None:
+            now = time.monotonic()
+        reason = self.link_health.snapshot(now).health_reason
         if reason:
             return reason
-        if not self.body_fresh():
+        if not self.body_fresh(now):
             return "Foundation state stream stale"
         return ""
 
-    def local_reason(self):
-        reason = self.system_reason()
+    def local_reason(self, now=None):
+        if now is None:
+            now = time.monotonic()
+        reason = self.system_reason(now)
         if reason:
             return reason
         reason = fault_reason(self.body, self.names)
@@ -758,7 +775,7 @@ class RpiSupervisor(Node):
         reason = readiness_reason(self.body)
         if reason:
             return reason
-        if time.monotonic() - self.positions_at > self.body_timeout:
+        if now - self.positions_at > self.body_timeout:
             return "Measured actuator angle stream stale"
         for name in self.names:
             position = self.positions.get(name)
@@ -770,8 +787,10 @@ class RpiSupervisor(Node):
                 return f"Invalid measured actuator angle: {name}"
         return ""
 
-    def enter_local_emergency(self, reason):
-        self.enter_emergency(reason, hold_healthy=not self.system_reason())
+    def enter_local_emergency(self, reason, now=None):
+        if now is None:
+            now = time.monotonic()
+        self.enter_emergency(reason, hold_healthy=not self.system_reason(now), now=now)
 
     def emergency_steps(self):
         if self.hold_healthy:
@@ -781,11 +800,14 @@ class RpiSupervisor(Node):
             ]
         return self.scripts["emergency"](self.names)
 
-    def emergency_stopped(self):
+    def emergency_stopped(self, now=None):
+        if now is None:
+            now = time.monotonic()
         return self.satisfied(
             Step("wait_fault_stop")
             if self.hold_healthy
-            else Step("wait_state", state=MotorState.IDLE)
+            else Step("wait_state", state=MotorState.IDLE),
+            now,
         )
 
     def _auto_recover_heartbeat(self, now):
@@ -800,12 +822,12 @@ class RpiSupervisor(Node):
             self.gate.mode == Mode.EMERGENCY
             and not self.runner.active
             and self.recovery_deadline is None
-            and not self.system_reason()
+            and not self.system_reason(now)
             and not fault_reason(self.body, self.names)
             and 0 <= now - self.positions_at <= self.body_timeout
             and set(self.positions) == set(self.names)
             and all(position.valid for position in self.positions.values())
-            and self.emergency_stopped()
+            and self.emergency_stopped(now)
             and self.reboot_wait is None
             and self.motor.service_is_ready()
         )
@@ -818,7 +840,7 @@ class RpiSupervisor(Node):
             self.get_logger().info(
                 "Heartbeat stable; automatically recovering to idle. Policy motion remains disabled."
             )
-            self._recover_foundation(self.recovery_generation)
+            self._recover_foundation(self.recovery_generation, now)
 
     def sample_health(self):
         now = time.monotonic()
@@ -834,7 +856,9 @@ class RpiSupervisor(Node):
             self.compute_warning_at = now
         self.last_compute_warning = warning
 
-    def enter_emergency(self, reason, *, hold_healthy=False):
+    def enter_emergency(self, reason, *, hold_healthy=False, now=None):
+        if now is None:
+            now = time.monotonic()
         if reason in (
             "waiting for first Orin heartbeat",
             "waiting for first Orin probe echo",
@@ -845,7 +869,7 @@ class RpiSupervisor(Node):
             # observed stream was lost.
             return
         if is_freshness_reason(reason) and not self.gate.freshness_latch.due(
-            reason, time.monotonic()
+            reason, now
         ):
             # Gate checks already block forwarding. All paths into emergency,
             # including timer/script checks, must honor the configured window.
@@ -868,16 +892,20 @@ class RpiSupervisor(Node):
         self.script_link_required = False
         self.script_name = "emergency"
         self.runner.start(self.emergency_steps())
-        self.emergency_attempt = time.monotonic()
+        self.emergency_attempt = now
         # Remote failure cannot delay local IDLE. Both requests are asynchronous.
-        self.stop_policy()
+        self.stop_policy(now)
 
-    def stop_policy(self):
+    def stop_policy(self, now=None):
+        if now is None:
+            now = time.monotonic()
         if self.jobs.service_is_ready():
-            self.remote_stop_at = time.monotonic()
+            self.remote_stop_at = now
             self.jobs.call_async(SupervisorJob.Request(name="policy", start=False))
 
-    def missing_controller_axes(self):
+    def missing_controller_axes(self, now=None):
+        if now is None:
+            now = time.monotonic()
         online = (
             {
                 axis.axis_id
@@ -886,12 +914,13 @@ class RpiSupervisor(Node):
                 and axis.heartbeat_monotonic_seconds
                 > self.reboot_since.get(axis.axis_id, -1)
             }
-            if self.body_fresh()
+            if self.body_fresh(now)
             else set()
         )
         return sorted(set(self.axis_ids) - online)
 
     async def reboot_controllers(self, request, response):
+        now = time.monotonic()
         names = set(request.actuator_names)
         if bool(names) == request.all_controllers or not names.issubset(self.names):
             response.message = "Select known actuator names or all_controllers"
@@ -903,7 +932,7 @@ class RpiSupervisor(Node):
         disarmed = (
             self.gate.mode == Mode.IDLE
             and not self.runner.active
-            and self.emergency_stopped()
+            and self.emergency_stopped(now)
         )
         if (
             not (operator_stop or disarmed)
@@ -921,11 +950,11 @@ class RpiSupervisor(Node):
             response.message = "Invalid reconnect timeout or Foundation unavailable"
             return response
         if disarmed:
-            self.enter_emergency("operator emergency")
+            self.enter_emergency("operator emergency", now=now)
         done = RosFuture()
         try:
             future = self.reboot_client.call_async(request)
-            self.reboot_wait = (time.monotonic() + timeout, future, done, response)
+            self.reboot_wait = (now + timeout, future, done, response)
             await done
         finally:
             self.reboot_wait = None
@@ -953,7 +982,7 @@ class RpiSupervisor(Node):
                             if representative == board
                         }
                     )
-            missing = set(self.missing_controller_axes())
+            missing = set(self.missing_controller_axes(now))
             response.reconnected_boards = [
                 board
                 for board in response.sent_boards
@@ -992,15 +1021,17 @@ class RpiSupervisor(Node):
             self.get_logger().warning(f"Manual move timed out: {name}")
         self.update_policy_enable(now)
         self.update_reboot(now)
-        self._advance_recovery()
+        self._advance_recovery(now)
         if self.recovery_deadline is not None and now >= self.recovery_deadline:
             self.enter_emergency(
-                "Foundation recovery timed out", hold_healthy=self.hold_healthy
+                "Foundation recovery timed out",
+                hold_healthy=self.hold_healthy,
+                now=now,
             )
         if self.gate.mode == Mode.EMERGENCY and self.hold_healthy:
-            reason = self.system_reason()
+            reason = self.system_reason(now)
             if reason:
-                self.enter_emergency(reason)
+                self.enter_emergency(reason, now=now)
         if (
             self.runner.active
             and (
@@ -1011,54 +1042,55 @@ class RpiSupervisor(Node):
                 )
             )
         ) or self.gate.mode == Mode.HOLDING:
-            reason = self.homing_fault()
+            reason = self.homing_fault(now)
             if not reason and self.gate.mode == Mode.HOLDING:
-                reason = self.local_reason()
+                reason = self.local_reason(now)
             if reason:
-                self.enter_local_emergency(reason)
+                self.enter_local_emergency(reason, now)
         if self.runner.active and self.local_script():
-            reason = self.link_health.snapshot(time.monotonic()).health_reason
-            if reason or not self.body_fresh():
-                self.enter_emergency(reason or "Foundation state stream stale")
+            reason = self.link_health.snapshot(now).health_reason
+            if reason or not self.body_fresh(now):
+                self.enter_emergency(reason or "Foundation state stream stale", now=now)
         if (
             self.gate.mode == Mode.EMERGENCY
             and now - self.remote_stop_at >= self.settings.remote_stop_retry_seconds
         ):
-            self.stop_policy()
+            self.stop_policy(now)
         if self.runner.active and self.script_link_required:
             reason = self.link_health.snapshot(now).health_reason
             if reason:
-                self.enter_emergency(reason)
+                self.enter_emergency(reason, now=now)
         if self.gate.mode in (Mode.READY, Mode.RUNNING):
-            reason = self.local_reason()
+            reason = self.local_reason(now)
             if reason:
-                self.enter_local_emergency(reason)
+                self.enter_local_emergency(reason, now)
             elif not self.gate.check(now):
-                self.enter_emergency(self.gate.reason)
+                self.enter_emergency(self.gate.reason, now=now)
         elif self.runner.active and self.script_link_required:
             link_ok = self.gate.check(now, require_action=False)
             waiting = self.gate.last_rejection.startswith("waiting for first")
-            if (not link_ok and not waiting) or not self.body_fresh():
+            if (not link_ok and not waiting) or not self.body_fresh(now):
                 # A never-seen peer is waiting, not lost; the script
                 # step's own timeout bounds the wait.
                 self.enter_emergency(
-                    "Link or Foundation lost during script: " + self.gate.reason
+                    "Link or Foundation lost during script: " + self.gate.reason,
+                    now=now,
                 )
         elif (
             self.gate.mode == Mode.EMERGENCY
             and not self.runner.active
             and now - self.emergency_attempt >= self.settings.emergency_retry_seconds
-        ) and not self.emergency_stopped():
+        ) and not self.emergency_stopped(now):
             self.emergency_attempt = now
             self.script_name = "emergency"
             self.runner.start(self.emergency_steps())
         self.runner.tick(now)
         if self.runner.error:
             if self.gate.mode != Mode.EMERGENCY:
-                if not self.system_reason() and fault_reason(self.body, self.names):
-                    self.enter_local_emergency(self.runner.error)
+                if not self.system_reason(now) and fault_reason(self.body, self.names):
+                    self.enter_local_emergency(self.runner.error, now)
                 else:
-                    self.enter_emergency(self.runner.error)
+                    self.enter_emergency(self.runner.error, now=now)
             elif now - self.emergency_attempt >= self.settings.emergency_retry_seconds:
                 self.emergency_attempt = now
                 self.runner.start(self.emergency_steps())
@@ -1073,20 +1105,20 @@ class RpiSupervisor(Node):
                 name not in ("startup", "restart_policy", "emergency")
                 and not self.script_link_required
             ):
-                reason = self.local_reason()
+                reason = self.local_reason(now)
                 if reason:
-                    self.enter_local_emergency(reason)
+                    self.enter_local_emergency(reason, now)
                 else:
                     self.gate.mode = Mode.HOLDING
                     self.gate.reason = (
                         f"{name} complete; local hold, policy forwarding disabled"
                     )
             elif name != "emergency":
-                reason = self.local_reason()
+                reason = self.local_reason(now)
                 if reason:
-                    self.enter_local_emergency(reason)
+                    self.enter_local_emergency(reason, now)
                 elif not self.gate.check(now):
-                    self.enter_emergency(self.gate.reason)
+                    self.enter_emergency(self.gate.reason, now=now)
                 else:
                     self.gate.mode = Mode.READY
         self._auto_recover_heartbeat(now)
@@ -1153,7 +1185,7 @@ class RpiSupervisor(Node):
                 for error in (health.get("errors", []) if health is not None else [])
             ],
         )
-        hardware_reason = self.local_reason()
+        hardware_reason = self.local_reason(now)
         self.status.publish(
             SupervisorStatus(
                 stamp=self.get_clock().now().to_msg(),
@@ -1203,7 +1235,7 @@ class RpiSupervisor(Node):
                     0.0 if self.gate.rtt is None else self.gate.rtt * 1000
                 ),
                 jitter_ms=status_float(self.gate.jitter * 1000),
-                missing_controller_heartbeat_axes=self.missing_controller_axes(),
+                missing_controller_heartbeat_axes=self.missing_controller_axes(now),
                 health=health_message,
             )
         )
@@ -1217,6 +1249,7 @@ class RpiSupervisor(Node):
         return response
 
     def run_script(self, request, response):
+        now = time.monotonic()
         try:
             if self.policy_enable is not None:
                 raise ValueError("Policy enable is in progress")
@@ -1228,15 +1261,15 @@ class RpiSupervisor(Node):
                 raise ValueError("Startup requires idle mode")
             steps = self.scripts[request.name](self.names)
             if request.name == "home_robot":
-                reason = self.homing_fault()
+                reason = self.homing_fault(now)
                 if reason:
                     raise ValueError(reason)
             if request.name == "zero_all":
-                reason = self.homing_fault()
+                reason = self.homing_fault(now)
                 if reason:
                     raise ValueError(reason)
             if request.name in {f"zero_{axis}" for axis in self.names}:
-                reason = self.local_reason()
+                reason = self.local_reason(now)
                 if reason:
                     raise ValueError(reason)
                 if not all(
@@ -1285,9 +1318,11 @@ class RpiSupervisor(Node):
             pending["result"] = (success, reason)
             pending["done"].set_result(None)
 
-    def fail_policy_enable(self, reason):
+    def fail_policy_enable(self, reason, now=None):
+        if now is None:
+            now = time.monotonic()
         self.finish_policy_enable(False, reason)
-        self.stop_policy()
+        self.stop_policy(now)
 
     # Local freshness reasons that a cold start can legitimately still
     # be converging through. During the link stage these
@@ -1362,14 +1397,14 @@ class RpiSupervisor(Node):
             # KeyboardInterrupt/SystemExit are BaseException and still
             # propagate.
             if self.policy_enable is pending:
-                self.fail_policy_enable(f"{type(error).__name__}: {error}")
+                self.fail_policy_enable(f"{type(error).__name__}: {error}", now)
 
     def _update_policy_enable(self, pending, now):
-        reason = self.local_reason()
+        reason = self.local_reason(now)
         if reason and not (
             pending["stage"] == "link" and self._transient_local_reason(reason)
         ):
-            self.fail_policy_enable(reason)
+            self.fail_policy_enable(reason, now)
             return
         if reason:
             # Wait out the transient freshness reason inside the
@@ -1377,7 +1412,7 @@ class RpiSupervisor(Node):
             # local state.
             pending["detail"] = reason
             if now >= pending["stage_deadline"]:
-                self.fail_policy_enable(self._enable_timeout_reason(pending))
+                self.fail_policy_enable(self._enable_timeout_reason(pending), now)
             return
         link_health_snapshot = self.link_health.snapshot(now)
         if (
@@ -1388,11 +1423,11 @@ class RpiSupervisor(Node):
             and link_health_snapshot.orin_load_error
             not in ("loading", "waiting for provider contract")
         ):
-            self.fail_policy_enable(link_health_snapshot.orin_load_error)
+            self.fail_policy_enable(link_health_snapshot.orin_load_error, now)
             return
         # Expired work cannot acquire a fresh budget by advancing stages.
         if now >= pending["stage_deadline"]:
-            self.fail_policy_enable(self._enable_timeout_reason(pending))
+            self.fail_policy_enable(self._enable_timeout_reason(pending), now)
             return
         # Advance through as many stages as complete this tick; each
         # stage either progresses, waits, or fails the enable.
@@ -1416,7 +1451,7 @@ class RpiSupervisor(Node):
                 result = pending["job"].result()
                 if result is None or not result.success:
                     self.fail_policy_enable(
-                        getattr(result, "message", "Orin policy start failed")
+                        getattr(result, "message", "Orin policy start failed"), now
                     )
                     return
                 pending["accepted"] = True
@@ -1424,7 +1459,7 @@ class RpiSupervisor(Node):
                 continue
             break  # hold: forward_action finishes the enable
         if self.policy_enable is pending and now >= pending["stage_deadline"]:
-            self.fail_policy_enable(self._enable_timeout_reason(pending))
+            self.fail_policy_enable(self._enable_timeout_reason(pending), now)
 
     async def run(self, request, response):
         if self.policy_enable is not None:
@@ -1434,6 +1469,7 @@ class RpiSupervisor(Node):
             )
             return response
         preparing = False
+        now = time.monotonic()
         try:
             if self.manual.active() or self.runner.active:
                 raise ValueError(
@@ -1441,13 +1477,12 @@ class RpiSupervisor(Node):
                 )
             if self.gate.mode not in (Mode.IDLE, Mode.READY, Mode.HOLDING):
                 raise ValueError("Policy enable requires idle, ready or holding mode")
-            reason = self.local_reason()
+            reason = self.local_reason(now)
             if reason and not self._transient_local_reason(reason):
                 raise ValueError(reason)
             # Service readiness and link convergence are waited out in
             # the bounded link stage, not rejected here: on a cold boot
             # the Orin chain legitimately lags the Pi supervisor.
-            now = time.monotonic()
             pending = {
                 "previous_session": self.gate.session,
                 "deadline": now + self.settings.policy_startup_timeout_seconds,
@@ -1536,26 +1571,32 @@ class RpiSupervisor(Node):
         response.success, response.message = True, "emergency latched"
         return response
 
-    def _advance_recovery(self):
+    def _advance_recovery(self, now=None):
+        if now is None:
+            now = time.monotonic()
         if self.recovery_clear_at is None:
             return
         if (
-            self.body_fresh()
+            self.body_fresh(now)
             and self.body_at > self.recovery_clear_at
             and (not self.hold_healthy or not fault_reason(self.body, self.names))
         ):
             self.recovery_clear_at = None
-            self._recover_foundation(self.recovery_generation)
+            self._recover_foundation(self.recovery_generation, now)
 
-    def _recover_foundation(self, generation):
+    def _recover_foundation(self, generation, now=None):
+        if now is None:
+            now = time.monotonic()
         if generation != self.recovery_generation:
             return
-        if not self.emergency_stopped():
-            self.enter_emergency("Recovery lost confirmed stopped axes")
+        if not self.emergency_stopped(now):
+            self.enter_emergency("Recovery lost confirmed stopped axes", now=now)
             return
         future = self.motor.call_async(MotorCommand.Request(operation="recover"))
 
         def complete(result_future):
+            # Completion is a later decision than dispatch; sample once here.
+            completed_at = time.monotonic()
             if generation != self.recovery_generation:
                 return
             try:
@@ -1568,7 +1609,7 @@ class RpiSupervisor(Node):
                     self.gate.mode != Mode.EMERGENCY
                     or self.runner.active
                     or self.reboot_wait is not None
-                    or not self.emergency_stopped()
+                    or not self.emergency_stopped(completed_at)
                     or (
                         (self.hold_healthy or self.recovery_automatic)
                         and bool(fault_reason(self.body, self.names))
@@ -1580,18 +1621,21 @@ class RpiSupervisor(Node):
                 self.recovery_automatic = False
                 self.hold_healthy = False
             except (OSError, RuntimeError, ValueError) as error:
-                self.enter_emergency(str(error), hold_healthy=self.hold_healthy)
+                self.enter_emergency(
+                    str(error), hold_healthy=self.hold_healthy, now=completed_at
+                )
 
         future.add_done_callback(complete)
 
     def recover(self, request, response):
+        now = time.monotonic()
         try:
             if (
                 self.gate.mode != Mode.EMERGENCY
                 or self.runner.active
                 or self.reboot_wait is not None
                 or self.recovery_deadline is not None
-                or not self.emergency_stopped()
+                or not self.emergency_stopped(now)
             ):
                 raise ValueError(
                     "Recovery requires confirmed stopped axes and no pending recovery"
@@ -1602,9 +1646,7 @@ class RpiSupervisor(Node):
                 raise ValueError("Foundation motor service unavailable")
             self.recovery_generation += 1
             generation = self.recovery_generation
-            self.recovery_deadline = (
-                time.monotonic() + self.settings.recovery_timeout_seconds
-            )
+            self.recovery_deadline = now + self.settings.recovery_timeout_seconds
             if selected:
                 future = self.motor.call_async(
                     MotorCommand.Request(
@@ -1628,7 +1670,7 @@ class RpiSupervisor(Node):
 
                 future.add_done_callback(cleared)
             else:
-                self._recover_foundation(generation)
+                self._recover_foundation(generation, now)
             response.success, response.message = (
                 True,
                 "recovery requested; clearing all motor errors; wait for idle status",

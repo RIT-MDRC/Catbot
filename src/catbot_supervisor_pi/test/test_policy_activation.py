@@ -96,7 +96,7 @@ def pi_for_enable(module):
     )
     node.link_health_now = module.time.monotonic
     record_orin_state(node, preflight_passed=True)
-    node.local_reason = lambda: ""
+    node.local_reason = lambda now=None: ""
     node.stop_policy = Mock()
     node.jobs = SimpleNamespace(service_is_ready=lambda: True, call_async=Mock())
     node.names = ("axis_left", "knee")
@@ -120,14 +120,14 @@ def test_enable_rechecks_recovered_hardware_on_explicit_retry(adapters):
 
     async def exercise():
         node = pi_for_enable(module)
-        node.local_reason = lambda: "axis_left not armed"
+        node.local_reason = lambda now=None: "axis_left not armed"
         result = await node.run(None, SimpleNamespace())
         assert not result.success and result.message == "axis_left not armed"
         node.jobs.call_async.assert_not_called()
         node.get_logger().error.assert_called_once_with(
             "Policy enable rejected: axis_left not armed"
         )
-        node.local_reason = lambda: ""
+        node.local_reason = lambda now=None: ""
         job = asyncio.Future()
         node.jobs.call_async.return_value = job
         retry = asyncio.create_task(node.run(None, SimpleNamespace()))
@@ -192,7 +192,7 @@ def test_failed_enable_closes_forwarding_and_preserves_specific_reason(
                 SimpleNamespace(success=False, message="knee outside policy range")
             )
         elif failure == "hardware":
-            node.local_reason = lambda: "encoder stream stale: knee"
+            node.local_reason = lambda now=None: "encoder stream stale: knee"
         else:
             now = node.policy_enable["deadline"]
         node.update_policy_enable(now)
@@ -514,7 +514,7 @@ def test_enable_waits_out_transient_local_freshness_reason(adapters):
 
     async def exercise():
         node = pi_for_enable(module)
-        node.local_reason = lambda: (
+        node.local_reason = lambda now=None: (
             "Foundation actuator heartbeat unavailable: knee (stale)"
         )
         job = asyncio.Future()
@@ -524,7 +524,7 @@ def test_enable_waits_out_transient_local_freshness_reason(adapters):
         node.update_policy_enable(module.time.monotonic())
         assert not task.done()
         assert node.policy_enable["stage"] == "link"
-        node.local_reason = lambda: ""
+        node.local_reason = lambda now=None: ""
         node.update_policy_enable(module.time.monotonic())
         assert node.policy_enable["stage"] == "job"
         node.finish_policy_enable(True, "running from measured hardware pose")
@@ -957,7 +957,7 @@ def test_status_ages_out_orin_and_health_then_recovers(adapters, monkeypatch):
     assert status.health.available is False
     assert status.health.sample_monotonic_seconds == 100.0
     assert status.hardware_ready is False
-    assert node.system_reason() == "Pi health sample stale"
+    assert node.system_reason(clock[0]) == "Pi health sample stale"
 
     # Recovery needs no operator action: next heartbeat + fresh sample.
     heartbeat(2)
@@ -967,3 +967,57 @@ def test_status_ages_out_orin_and_health_then_recovers(adapters, monkeypatch):
     assert status.orin_policy_ready is True
     assert status.health.available is True
     assert status.hardware_ready is True
+
+
+def test_dispatch_uses_one_now_for_gate_and_health_at_boundary(adapters, monkeypatch):
+    """Gate and health checks in one dispatch decision share one timestamp.
+
+    Health is exactly at its 3-period boundary at the first sample and
+    stale at any later sample, so resampling inside dispatch would
+    reject a decision that was valid at its decision time.
+    """
+    module, _ = adapters
+    samples = iter([103.0, 103.01, 103.02])
+    calls = []
+
+    def monotonic():
+        value = next(samples)
+        calls.append(value)
+        return value
+
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=monotonic))
+    node = object.__new__(module.RpiSupervisor)
+    node.script_name = ""
+    node.state_cycle = None
+    node.script_link_required = True
+    gate_calls = []
+    node.gate = SimpleNamespace(
+        reason="",
+        check=lambda now, require_action=True: gate_calls.append(now) or True,
+    )
+    node.link_health = module.LinkHealthStatus(
+        heartbeat_age_seconds=1.0,
+        health_period_seconds=1.0,
+        min_headroom_percent=10.0,
+        max_temperature_c=80.0,
+    )
+    node.link_health.record_health_sample(
+        {
+            "sample_monotonic_seconds": 100.0,
+            "errors": [],
+            "interface_state": "up",
+            "temperature_c": 40.0,
+            "system_cpu_headroom_percent": 50.0,
+        }
+    )
+    dispatched = object()
+    node.motor = SimpleNamespace(
+        service_is_ready=lambda: True,
+        call_async=Mock(return_value=dispatched),
+    )
+
+    result = node.dispatch(module.Step("motor", "state", ("left",), 8))
+
+    assert result is dispatched
+    assert gate_calls == [103.0]
+    assert calls == [103.0]

@@ -20,7 +20,7 @@ def test_clear_timeout_override_changes_when_script_fails():
     settings = OperationalSettings(clear_errors_timeout_seconds=0.8)
     steps = registry(settings)["clear_errors"](NAMES)
     step = next(step for step in steps if step.kind == "wait_clear")
-    runner = ScriptRunner(lambda _: None, lambda _: False)
+    runner = ScriptRunner(lambda step, now: None, lambda step, now: False)
     runner.start([step])
     runner.tick(1.0)
     runner.tick(1.79)
