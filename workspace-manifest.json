@@ -73,6 +73,7 @@
     "src/foundation/test/test_body_control.py",
     "src/foundation/test/test_body_io.py",
     "src/foundation/test/test_body_state.py",
+    "src/foundation/test/test_device_identifier.py",
     "src/foundation/test/test_heartbeat_diagnostics.py",
     "src/foundation/test/test_odrive_position.py",
     "src/foundation/test/test_tuning_reconciler.py",
