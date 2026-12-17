@@ -1197,7 +1197,6 @@ class RpiSupervisor(Node):
                 msg = "Zero position requires all axes in closed loop"
                 raise ValueError(msg)
         if request.name == "shutdown":
-            # Shutdown preempts every script and closes the gate immediately.
             self.gate.mode = Mode.SHUTDOWN
             self.gate.reason = "shutdown requested"
         else:
@@ -1211,7 +1210,6 @@ class RpiSupervisor(Node):
             self.gate.mode = Mode.BOOT
         self.state_cycle = None
         self.runner.start(steps)
-        # Scripts opt into the Orin watchdog explicitly with wait_link.
         self.script_link_required = False
         self.script_name = request.name
         response.success, response.message = (
@@ -1533,7 +1531,6 @@ class RpiSupervisor(Node):
         self.hold_healthy = False
 
     def _on_recovery_complete(self, generation, result_future):
-        # Completion is a later decision than dispatch; sample once here.
         completed_at = time.monotonic()
         if generation != self.recovery_generation:
             return
@@ -1559,7 +1556,6 @@ class RpiSupervisor(Node):
         result = result_future.result()
         if result is None or not result.success:
             raise RuntimeError(getattr(result, "message", "Motor fault clear failed"))
-        # CAN send success is not controller acknowledgement.
         self.recovery_clear_at = time.monotonic()
 
     def _on_recovery_cleared(self, generation, result_future):

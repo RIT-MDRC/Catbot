@@ -408,7 +408,6 @@ class BodyControlNode(Node):
             self.emergency_disarm = True
         if request.operation == "fault_stop":
             self.motion_inhibited = True
-            # Never downgrade an explicit e-stop to a holding stop.
             keep = set() if self.emergency_disarm else self._ready_motor_names()
             failed = []
             for name in names:
@@ -418,7 +417,6 @@ class BodyControlNode(Node):
                     else motor_actions.set_axis_state(name, MotorState.IDLE)
                 )
                 if not sent:
-                    # Feedback may have changed since the readiness snapshot.
                     motor_actions.set_axis_state(name, MotorState.IDLE)
                     failed.append(name)
             response.success = not failed
@@ -466,7 +464,6 @@ class BodyControlNode(Node):
         ):
             msg = "Motion inhibited by emergency; recover first"
             raise ValueError(msg)
-        # Validate the entire batch before issuing any non-idle operation.
         for name in names:
             motor = motor_actions.get_state_snapshot(name)
             if request.operation not in ("idle", "emergency", "clear_errors"):
