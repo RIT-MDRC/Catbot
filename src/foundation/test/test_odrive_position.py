@@ -1135,16 +1135,6 @@ def test_live_motion_tuning_rejects_invalid_limits(value):
         validate_tuning({"axis.accel_motor_turns_s2": value})
 
 
-def test_gain_scale_bounds_and_explicit_baselines():
-    from tuning import validate_tuning
-
-    validate_tuning({"policy_gain_scale": 0.1, "axis.position_gain": 20.0})
-    with pytest.raises(ValueError):
-        validate_tuning({"policy_gain_scale": 1.01})
-    with pytest.raises(ValueError):
-        validate_tuning({"axis.velocity_gain": -1.0})
-
-
 @pytest.mark.parametrize(
     "heartbeat_age,encoder_age,expected",
     [(0.7, 0.3, True), (1.01, 0.1, False), (0.1, 0.41, False)],

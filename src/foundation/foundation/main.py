@@ -38,7 +38,12 @@ from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPo
 from rclpy.signals import SignalHandlerOptions
 from state_management import configure_device
 from std_msgs.msg import String
-from tuning import validate_tuning
+from tuning_reconciler import (
+    RestoreTrajectoryDefault,
+    SetTrajectoryAcceleration,
+    SetTrajectorySpeed,
+    TuningReconciler,
+)
 
 from catbot_description import foundation_config, profile_hash, resolve_profile
 from catbot_interfaces.msg import (
@@ -68,8 +73,6 @@ class BodyControlNode(Node):
     position_state_period_seconds: float
     state_check_period_seconds: float
     error_request_period_seconds: float
-    gain_update_period_seconds: float
-    gain_scale_step: float
     limits_publish_period_seconds: float
 
     def __init__(self):
@@ -91,56 +94,26 @@ class BodyControlNode(Node):
         self._configure_operational_limits()
         self.last_error_request_times = {}
         self.invalid_kinematics = set()
-        self.calibration_capped = set()
-        self.trajectory_defaults_pushed = False
-        self.trajectory_defaults_attempt_at = float("-inf")
-        self.trajectory_defaults_error = ""
-
-        # Neutral by default: configuring per-axis gain baselines later must
-        # not silently apply baseline x 0.1 (Hiro, 2026-12-10).
-        self.tuning = {"policy_gain_scale": 1.0}
-        for name in self.actuator_names:
-            self.tuning.update(
-                {
-                    f"{name}.speed_motor_turns_s": actuator_actions.get_trajectory_velocity_motor_turns(
-                        name
-                    ),
-                    f"{name}.accel_motor_turns_s2": actuator_actions.get_trajectory_acceleration_motor_turns(
-                        name
-                    ),
-                    f"{name}.position_gain": -1.0,
-                    f"{name}.velocity_gain": -1.0,
-                    f"{name}.integrator_gain": -1.0,
-                }
-            )
-        for group, axes in JOINT_GROUPS.items():
-            for field in ("speed_motor_turns_s", "accel_motor_turns_s2"):
-                values = [
-                    self.tuning[f"{axis}.{field}"]
-                    for axis in axes
-                    if axis in self.actuator_names
-                ]
-                self.tuning[f"{group}.{field}"] = (
-                    values[0]
-                    if values and all(v == values[0] for v in values)
-                    else -1.0
+        self.tuning_reconciler = TuningReconciler(
+            self.actuator_names,
+            JOINT_GROUPS,
+            {
+                name: (
+                    actuator_actions.get_trajectory_velocity_motor_turns(name),
+                    actuator_actions.get_trajectory_acceleration_motor_turns(name),
                 )
-            self.tuning[f"{group}.gain_scale"] = 1.0
-            for gain in ("position", "velocity", "integrator"):
-                self.tuning[f"{group}.{gain}_gain"] = -1.0
-        self.tuning = {
-            name: self.declare_parameter(name, float(value)).value
-            for name, value in self.tuning.items()
-        }
-        validate_tuning(
-            {name: value for name, value in self.tuning.items() if value != -1.0}
+                for name in self.actuator_names
+            },
+            ordered_names=self.ordered_motor_names,
+        )
+        self.tuning_reconciler.adopt_declared_parameters(
+            {
+                name: self.declare_parameter(name, float(value)).value
+                for name, value in self.tuning_reconciler.tuning.items()
+            }
         )
         self._syncing_tuning_parameters = False
-        self.applied_gain_scale = self.tuning["policy_gain_scale"]
-        self.applied_group_scales = {group: 1.0 for group in JOINT_GROUPS}
-        self.gains_dirty = True
         self.add_on_set_parameters_callback(self._tune)
-        self.create_timer(self.gain_update_period_seconds, self._apply_gains)
         position_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
@@ -290,70 +263,33 @@ class BodyControlNode(Node):
         )
 
     def _tune(self, parameters):
-        updates = {p.name: p.value for p in parameters if p.name in self.tuning}
+        reconciler = self.tuning_reconciler
+        updates = {p.name: p.value for p in parameters if p.name in reconciler.tuning}
         if getattr(self, "_syncing_tuning_parameters", False):
-            # Authoritative sync from retained/applied limits (see
-            # _sync_tuning_parameters): record only, never write CAN again,
-            # so an external reset cannot bounce back as a tuning request.
-            # Group aggregates may be the -1 "mixed" sentinel here.
-            self.tuning.update(updates)
+            # Authoritative sync from retained limits: record only, never
+            # write CAN again, so an external reset cannot bounce back as
+            # a tuning request.
+            reconciler.record_synced_parameters(updates)
             return SetParametersResult(successful=True)
         try:
-            validate_tuning(updates)
-            expanded = {}
-            group_fields = (
-                "speed_motor_turns_s",
-                "accel_motor_turns_s2",
-                "position_gain",
-                "velocity_gain",
-                "integrator_gain",
-            )
-            for key, value in updates.items():
-                group, _, field = key.rpartition(".")
-                if group in JOINT_GROUPS and field in group_fields:
-                    for axis in JOINT_GROUPS[group]:
-                        if axis in self.actuator_names:
-                            axis_key = f"{axis}.{field}"
-                            if axis_key in updates:
-                                raise ValueError(
-                                    f"Cannot combine group and per-axis updates for {axis_key}"
-                                )
-                            expanded[axis_key] = value
-                elif group not in JOINT_GROUPS:
-                    expanded[key] = value
-            proposed = {**self.tuning, **updates, **expanded}
-            if "policy_gain_scale" in updates and any(
-                proposed[f"{axis}.{gain}_gain"] < 0
-                for axis in self.actuator_names
-                for gain in ("position", "velocity", "integrator")
-            ):
-                raise ValueError("Configure all per-axis gain baselines before scaling")
-            for group, axes in JOINT_GROUPS.items():
-                if f"{group}.gain_scale" in updates and any(
-                    proposed[f"{axis}.{gain}_gain"] < 0
-                    for axis in axes
-                    if axis in self.actuator_names
-                    for gain in ("position", "velocity", "integrator")
-                ):
-                    raise ValueError(f"Configure {group} gain baselines before scaling")
-            for key, value in expanded.items():
-                axis, _, field = key.rpartition(".")
-                if field == "speed_motor_turns_s":
-                    if not actuator_actions.set_trajectory_speed(
-                        axis, value, "motor_turns_per_second"
-                    ):
-                        raise ValueError(
-                            f"CAN rejected {key}; earlier writes may have applied"
-                        )
-                elif (
-                    field == "accel_motor_turns_s2"
-                    and not actuator_actions.set_trajectory_acceleration(axis, value)
-                ):
-                    raise ValueError(
-                        f"CAN rejected {key}; earlier writes may have applied"
+            decision = reconciler.operator_update(updates)
+            for command in decision.commands:
+                if isinstance(command, SetTrajectorySpeed):
+                    sent = actuator_actions.set_trajectory_speed(
+                        command.axis, command.value, "motor_turns_per_second"
                     )
-            self.tuning = proposed
-            self.gains_dirty = True
+                    parameter = f"{command.axis}.speed_motor_turns_s"
+                elif isinstance(command, SetTrajectoryAcceleration):
+                    sent = actuator_actions.set_trajectory_acceleration(
+                        command.axis, command.value
+                    )
+                    parameter = f"{command.axis}.accel_motor_turns_s2"
+                else:  # pragma: no cover - operator decisions plan no restores
+                    raise TypeError(f"Unexpected tuning command: {command!r}")
+                if not sent:
+                    reason = reconciler.report_operator_result(decision, parameter)
+                    return SetParametersResult(successful=False, reason=reason)
+            reconciler.report_operator_result(decision)
             self.get_logger().info("Runtime tuning: " + json.dumps(updates))
             return SetParametersResult(successful=True)
         except (ValueError, TypeError) as error:
@@ -362,46 +298,25 @@ class BodyControlNode(Node):
     def _sync_tuning_parameters(self):
         """Publish retained speed/accel as the ROS tuning parameters.
 
-        Retained per-axis limits are Foundation's authoritative record of
-        the last limits sent to the drives. Operator tuning updates them
-        together with the parameters, but other paths change them without
-        a parameter write: the startup profile push, calibration restore,
-        and an explicit trajectory_default reset. Without this sync the
-        Foxglove tuning panel keeps showing the pre-reset values while the
-        drives run the reset ones. Group aggregates are recomputed from
-        the per-axis values (-1 when they differ), which also repairs a
-        group value made stale by a per-axis update. The calibration cap
-        deliberately does not change retained limits, so the panel keeps
-        showing the operator tuning that the restore will re-apply.
+        ``TuningReconciler.sync_decision`` decides which parameter
+        values drifted from retained limits; this adapter only reads
+        retained limits and applies the sync through ``set_parameters``
+        under the no-bounce guard.
         """
-        tuning = getattr(self, "tuning", None)
+        reconciler = getattr(self, "tuning_reconciler", None)
         set_parameters = getattr(self, "set_parameters", None)
-        if tuning is None or set_parameters is None:
+        if reconciler is None or set_parameters is None:
             return
-        authoritative = {}
-        for axis in self.actuator_names:
-            authoritative[f"{axis}.speed_motor_turns_s"] = (
-                actuator_actions.get_trajectory_velocity_motor_turns(axis)
-            )
-            authoritative[f"{axis}.accel_motor_turns_s2"] = (
-                actuator_actions.get_trajectory_acceleration_motor_turns(axis)
-            )
-        for group, axes in JOINT_GROUPS.items():
-            for field in ("speed_motor_turns_s", "accel_motor_turns_s2"):
-                values = [
-                    authoritative[f"{axis}.{field}"]
-                    for axis in axes
-                    if axis in self.actuator_names
-                ]
-                if values:
-                    authoritative[f"{group}.{field}"] = (
-                        values[0] if all(v == values[0] for v in values) else -1.0
-                    )
-        changed = {
-            name: value
-            for name, value in authoritative.items()
-            if name in tuning and tuning[name] != value
-        }
+        decision = reconciler.sync_decision(
+            {
+                axis: (
+                    actuator_actions.get_trajectory_velocity_motor_turns(axis),
+                    actuator_actions.get_trajectory_acceleration_motor_turns(axis),
+                )
+                for axis in self.actuator_names
+            }
+        )
+        changed = decision.parameter_sync
         if not changed:
             return
         self._syncing_tuning_parameters = True
@@ -426,54 +341,9 @@ class BodyControlNode(Node):
                 "Tuning parameter sync rejected for: " + ", ".join(failed)
             )
         else:
-            # The _tune guard already recorded these; keep the dict exact
-            # even if a parameter callback was not invoked.
-            tuning.update(changed)
-
-    def _apply_gains(self):
-        target = self.tuning["policy_gain_scale"]
-        scale = self.applied_gain_scale + max(
-            -self.gain_scale_step,
-            min(self.gain_scale_step, target - self.applied_gain_scale),
-        )
-        group_scales = {
-            group: current
-            + max(
-                -self.gain_scale_step,
-                min(
-                    self.gain_scale_step,
-                    self.tuning.get(f"{group}.gain_scale", 1.0) - current,
-                ),
-            )
-            for group, current in getattr(self, "applied_group_scales", {}).items()
-        }
-        if (
-            not self.gains_dirty
-            and scale == self.applied_gain_scale
-            and group_scales == getattr(self, "applied_group_scales", {})
-        ):
-            return
-        complete = True
-        for axis in self.actuator_names:
-            gains = [
-                self.tuning[f"{axis}.{gain}_gain"]
-                for gain in ("position", "velocity", "integrator")
-            ]
-            if any(value < 0 for value in gains):
-                continue
-            group = next(
-                (group for group, axes in JOINT_GROUPS.items() if axis in axes), None
-            )
-            group_scale = group_scales.get(group, 1.0)
-            if not actuator_actions.set_controller_gains(
-                axis, *(value * scale * group_scale for value in gains)
-            ):
-                complete = False
-                self.get_logger().error(f"CAN gain update failed: {axis}")
-        if complete:
-            self.applied_gain_scale = scale
-            self.applied_group_scales = group_scales
-            self.gains_dirty = False
+            # The _tune guard already recorded these; keep the recorded
+            # tuning exact even if a parameter callback was not invoked.
+            reconciler.record_synced_parameters(changed)
 
     def _reboot_controllers(self, request, response):
         names = set(request.actuator_names)
@@ -631,7 +501,7 @@ class BodyControlNode(Node):
                 elif request.operation == "trajectory":
                     sent = actuator_actions.configure_trajectory(name)
                 elif request.operation == "trajectory_cap":
-                    self.calibration_capped.add(name)
+                    self.tuning_reconciler.mark_calibration_capped(name)
                     sent = actuator_actions.configure_trajectory_capped(
                         name,
                         request.value,
@@ -640,7 +510,7 @@ class BodyControlNode(Node):
                 elif request.operation == "trajectory_default":
                     sent = actuator_actions.configure_trajectory_default(name)
                     if sent:
-                        self.calibration_capped.discard(name)
+                        self.tuning_reconciler.discard_calibration_capped(name)
                 elif request.operation == "hold":
                     sent = motor_actions.hold_current_position(name)
                 else:
@@ -673,17 +543,17 @@ class BodyControlNode(Node):
 
     def _restore_calibration_limits(self):
         """Restore every capped axis, including after partial calibration or abort."""
-        failed = []
-        for name in sorted(self.calibration_capped):
+        reconciler = self.tuning_reconciler
+        results = {}
+        for command in reconciler.calibration_restore_decision().commands:
+            assert isinstance(command, RestoreTrajectoryDefault)
             try:
-                restored = actuator_actions.configure_trajectory_default(name)
+                results[command.axis] = actuator_actions.configure_trajectory_default(
+                    command.axis
+                )
             except (ValueError, RuntimeError, OSError):
-                restored = False
-            if restored:
-                self.calibration_capped.discard(name)
-            else:
-                failed.append(name)
-        return failed
+                results[command.axis] = False
+        return reconciler.report_calibration_restore_result(results)
 
     def _publish_limits(self) -> None:
         # Reconcile the tuning parameters with retained limits on the
@@ -731,49 +601,36 @@ class BodyControlNode(Node):
     def _push_trajectory_defaults_once(self, snapshots, now):
         """Push profile trap-traj limits once Foundation startup sees all axes.
 
-        Waits until every axis is fresh, fault-free and IDLE or closed-loop
-        (never during calibration/homing, where caps are deliberate), then
-        writes limits only. This initial push is the one place profile
-        limits are applied without an operator request; policy enable
-        deliberately does not re-assert them, so operator tuning set
-        after startup stays in effect. A startup failure here is logged
-        and retried, not silently dropped, and the tuning parameters are
-        synced to the pushed values so the panel shows them.
+        ``TuningReconciler.startup_push_decision`` owns the once/throttle/
+        retry state; this adapter computes per-axis readiness from motor
+        snapshots, executes the restore writes, syncs tuning parameters
+        to the pushed values, and logs the outcome.
         """
-        if self.calibration_capped or getattr(
-            self, "trajectory_defaults_pushed", False
-        ):
+        reconciler = self.tuning_reconciler
+        ready = {
+            name: (
+                motor.current_state in (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
+                and not motor_actions.has_fault(motor)
+                and heartbeat_available(motor, now, self.heartbeat_timeout_seconds)
+                and encoder_available(motor, now, self.encoder_timeout_seconds)
+            )
+            for name, motor in snapshots.items()
+        }
+        decision = reconciler.startup_push_decision(ready, now)
+        if not decision.commands:
             return
-        if now - getattr(self, "trajectory_defaults_attempt_at", float("-inf")) < 1.0:
-            return
-        if set(snapshots) != set(self.ordered_motor_names):
-            return
-        for name in self.ordered_motor_names:
-            motor = snapshots[name]
-            if (
-                motor.current_state
-                not in (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
-                or motor_actions.has_fault(motor)
-                or not heartbeat_available(motor, now, self.heartbeat_timeout_seconds)
-                or not encoder_available(motor, now, self.encoder_timeout_seconds)
-            ):
-                return
-        self.trajectory_defaults_attempt_at = now
-        self.trajectory_defaults_pushed = False
-        failed = [
-            name
-            for name in self.ordered_motor_names
-            if not actuator_actions.configure_trajectory_default(name)
-        ]
+        results = {}
+        for command in decision.commands:
+            assert isinstance(command, RestoreTrajectoryDefault)
+            results[command.axis] = actuator_actions.configure_trajectory_default(
+                command.axis
+            )
         BodyControlNode._sync_tuning_parameters(self)
-        if failed:
-            message = "Profile trap-traj limits not verified for: " + ", ".join(failed)
-            if message != getattr(self, "trajectory_defaults_error", ""):
-                self.get_logger().error(message)
-            self.trajectory_defaults_error = message
+        outcome = reconciler.report_startup_push_result(results)
+        if outcome.error:
+            if outcome.error_changed:
+                self.get_logger().error(outcome.error)
             return
-        self.trajectory_defaults_pushed = True
-        self.trajectory_defaults_error = ""
         self.get_logger().info(
             "Profile trap-traj speed/acceleration limits pushed to every drive"
         )
