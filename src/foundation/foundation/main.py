@@ -266,7 +266,6 @@ class BodyControlNode(Node):
         reconciler = self.tuning_reconciler
         updates = {p.name: p.value for p in parameters if p.name in reconciler.tuning}
         if getattr(self, "_syncing_tuning_parameters", False):
-            # Record sync only; never write CAN or bounce as tuning.
             reconciler.record_synced_parameters(updates)
             return SetParametersResult(successful=True)
         try:
@@ -343,7 +342,6 @@ class BodyControlNode(Node):
                 "Tuning parameter sync rejected for: " + ", ".join(failed)
             )
         else:
-            # Record exact sync even if no parameter callback ran.
             reconciler.record_synced_parameters(changed)
 
     def _reboot_controllers(self, request, response):
@@ -566,7 +564,9 @@ class BodyControlNode(Node):
         return results
 
     def _publish_limits(self) -> None:
-        # 1 Hz sync catches limit changes made without a parameter write.
+        """
+        Publish limits; 1 Hz sync catches non-parameter limit changes.
+        """
         BodyControlNode._sync_tuning_parameters(self)
         limits = {
             name: list(actuator_actions.get_logical_position_limits(name))

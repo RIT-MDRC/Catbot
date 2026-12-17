@@ -40,7 +40,6 @@ class TuningDecision:
     parameter_sync: dict = field(default_factory=dict)
     error: str = ""
     error_changed: bool = False
-    # Proposed values commit only after every operator write succeeds.
     proposed_tuning: dict = field(default_factory=dict)
 
 
@@ -52,7 +51,6 @@ class TuningReconciler:
     ):
         """Seed tuning from retained (speed, accel) pairs; groups use -1 if mixed."""
         self.actuator_names = tuple(actuator_names)
-        # Startup writes follow axis-ID order, as before the split.
         self.ordered_names = tuple(ordered_names or actuator_names)
         self.joint_groups = {group: tuple(axes) for group, axes in joint_groups.items()}
         self.tuning = self._seed_axis_tuning(initial_limits)
