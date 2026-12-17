@@ -8,6 +8,13 @@ import time
 from pathlib import Path
 
 
+def _read_counter(name):
+    try:
+        return int((Path("/sys/class/net/can0/statistics") / name).read_text())
+    except OSError:
+        return None
+
+
 def host_health():
     result = {"process_cpu_seconds": time.process_time(), "pid": os.getpid()}
     counters = {}
@@ -19,12 +26,7 @@ def host_health():
         "tx_packets",
         "tx_errors",
     ):
-        try:
-            counters[name] = int(
-                (Path("/sys/class/net/can0/statistics") / name).read_text()
-            )
-        except OSError:
-            counters[name] = None
+        counters[name] = _read_counter(name)
     result["can0"] = counters
     try:
         result["load_average"] = list(os.getloadavg())
@@ -65,7 +67,8 @@ class HeartbeatDiagnostics:
         if self.pattern is not None and pattern != self.pattern:
             for a, before in zip(message.actuators, self.pattern, strict=False):
                 if before != a.heartbeat_available:
-                    key = f"{a.actuator_name}:{'restored' if a.heartbeat_available else 'lost'}"
+                    change = "restored" if a.heartbeat_available else "lost"
+                    key = f"{a.actuator_name}:{change}"
                     self.changes[key] = self.changes.get(key, 0) + 1
         self.pattern = pattern
         for axis in message.actuators:

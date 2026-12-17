@@ -75,7 +75,8 @@ class FakeDigitalInputDevice:
 
     @value_change
     def toggle(self):
-        """This is used for debugging purposes only. The state of the device is changed physically in the real world."""
+        """This is used for debugging purposes only. The state of the device is
+        changed physically in the real world."""
         self.value = 1 - self.value
         self.is_active = self.value == 1
         if self.value == 1 and self.when_activated is not None:
@@ -96,7 +97,10 @@ class FakeDigitalInputDevice:
             )
 
     def __repr__(self) -> str:
-        return f"FakeDigitalInputDevice(pin={self.pin}, value={self.value}, is_active={self.is_active})"
+        return (
+            f"FakeDigitalInputDevice(pin={self.pin}, value={self.value}, "
+            f"is_active={self.is_active})"
+        )
 
 
 class FakePWMOutputDevice:
@@ -243,7 +247,8 @@ class FakeSMBus:
 
     def process_call(self, i2c_addr, register, value, force=None):
         """
-        Executes a SMBus Process Call, sending a 16-bit value and receiving a 16-bit response
+        Executes a SMBus Process Call, sending a 16-bit value and receiving a 16-bit
+        response
 
         :param i2c_addr: i2c address
         :type i2c_addr: int

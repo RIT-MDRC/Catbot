@@ -30,11 +30,22 @@ def readiness_reason(body):
         ):
             detail = actuator_details(state)
         elif state.axis_state == MotorState.IDLE:
-            detail = f"IDLE/disarmed (state {int(MotorState.IDLE)}), no controller faults; motion requires closed-loop control (state {int(MotorState.CLOSED_LOOP_CONTROL)}). Arm before starting policy motion"
+            detail = (
+                f"IDLE/disarmed (state {int(MotorState.IDLE)}), no controller "
+                f"faults; motion requires closed-loop control (state "
+                f"{int(MotorState.CLOSED_LOOP_CONTROL)}). Arm before starting policy "
+                f"motion"
+            )
         elif state.axis_state == MotorState.CLOSED_LOOP_CONTROL:
-            detail = f"closed loop (state {int(MotorState.CLOSED_LOOP_CONTROL)}), no controller faults; waiting for fresh valid encoder/position feedback"
+            detail = (
+                f"closed loop (state {int(MotorState.CLOSED_LOOP_CONTROL)}), no "
+                f"controller faults; waiting for fresh valid encoder/position feedback"
+            )
         else:
-            detail = f"controller state {state.axis_state}; motion requires closed-loop control (state {int(MotorState.CLOSED_LOOP_CONTROL)})"
+            detail = (
+                f"controller state {state.axis_state}; motion requires closed-loop "
+                f"control (state {int(MotorState.CLOSED_LOOP_CONTROL)})"
+            )
         unavailable.append(f"{name} ({detail})")
     return (
         "Foundation actuator not ready: " + "; ".join(unavailable)

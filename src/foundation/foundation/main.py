@@ -363,7 +363,10 @@ class BodyControlNode(Node):
         if len(by_id) != len(axes) or any(
             board not in by_id for board in board_axes.values()
         ):
-            response.message = "Controller reboot requires unique axis IDs and configured board representatives"
+            response.message = (
+                "Controller reboot requires unique axis IDs and "
+                "configured board representatives"
+            )
             return response
         if bool(names) == request.all_controllers or not names.issubset(axes):
             response.message = "Select known actuators or all_controllers"
@@ -599,7 +602,8 @@ class BodyControlNode(Node):
                         f'Actuator "{name}" encoder feedback cannot be converted '
                         f"to logical coordinates: position={motor.current_position} "
                         f"motor turns, velocity={motor.current_velocity} turns/s; "
-                        "publishing invalid feedback. Check encoder zero and motion profile."
+                        "publishing invalid feedback. Check encoder zero and motion "
+                        "profile."
                     )
             actuator = ActuatorKinematicState()
             actuator.actuator_name = name
@@ -766,13 +770,17 @@ class BodyControlNode(Node):
             self.get_logger().error(
                 "Profile limit restore failed: " + ", ".join(failed)
             )
-        for bus_name in can_actions.get_names():
+
+        def close_can_bus(bus_name):
             try:
                 can_actions.close(bus_name)
             except (OSError, ValueError) as error:
                 self.get_logger().error(
                     "Unable to close CAN bus %s: %s", bus_name, error
                 )
+
+        for bus_name in can_actions.get_names():
+            close_can_bus(bus_name)
         diagnostics = getattr(self, "heartbeat_diagnostics", None)
         if diagnostics is not None:
             diagnostics.close()

@@ -615,7 +615,7 @@ class RpiSupervisor(Node):
         if set(command.actuator_names) != set(self.names):
             if self.gate.mode in (Mode.READY, Mode.RUNNING):
                 self.enter_emergency("Policy actuator roster mismatch", now=now)
-            return
+            return None
         accepted = self.gate.action(
             message.session,
             message.sequence,
@@ -754,7 +754,8 @@ class RpiSupervisor(Node):
             self.recovery_generation += 1
             self.recovery_deadline = now + self.settings.recovery_timeout_seconds
             self.get_logger().info(
-                "Heartbeat stable; automatically recovering to idle. Policy motion remains disabled."
+                "Heartbeat stable; automatically recovering to idle. Policy motion "
+                "remains disabled."
             )
             self._recover_foundation(self.recovery_generation, now)
 
@@ -855,7 +856,10 @@ class RpiSupervisor(Node):
             or self.reboot_wait
             or self.recovery_deadline is not None
         ):
-            response.message = "Requires disarmed or operator emergency with no recovery or reboot in progress"
+            response.message = (
+                "Requires disarmed or operator emergency with no "
+                "recovery or reboot in progress"
+            )
             return response
         timeout = self.get_parameter("controller_reconnect_timeout").value
         if (

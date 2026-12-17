@@ -1,6 +1,7 @@
 """Hardware-free tests for the ODrive position sample and controller helpers."""
 
 import asyncio
+import contextlib
 import subprocess
 import sys
 import textwrap
@@ -331,12 +332,20 @@ def test_sample_import_registers_parsers_without_opening_can(tmp_path) -> None:
 
                 sys.path.insert(0, sys.argv[1])
                 sys.path.insert(0, sys.argv[2])
-                with patch("can.Bus", side_effect=AssertionError("CAN opened during import")):
+                with patch(
+                    "can.Bus",
+                    side_effect=AssertionError("CAN opened during import"),
+                ):
                     import odrive_position_test
 
                 from state_management import get_context
 
-                for name in ("can_bus", "odrive_motor", "actuator_motion_profile", "actuator"):
+                for name in (
+                    "can_bus",
+                    "odrive_motor",
+                    "actuator_motion_profile",
+                    "actuator",
+                ):
                     context = get_context(name)
                     assert context is not None, name
                     assert context.parse_device is not None, name
@@ -377,13 +386,8 @@ def test_parse_angle_degrees_rejects_empty_invalid_and_non_finite_values() -> No
         "inf",
         "-inf",
     ):
-        try:
+        with pytest.raises(ValueError):
             parse_angle_degrees(invalid_value)
-        except ValueError:
-            pass
-        else:
-            msg = f"invalid angle was accepted: {invalid_value}"
-            raise AssertionError(msg)
 
 
 def test_position_target_degrees_supports_absolute_and_relative_commands() -> None:
@@ -468,10 +472,8 @@ def test_motor_test_tui_reports_can_error_changes() -> None:
             {name: SimpleNamespace(**vars(state)) for name, state in motors.items()}
         )
         on_ready()
-        try:
+        with contextlib.suppress(EOFError):
             read_command("angle> ")
-        except EOFError:
-            pass
         return 0
 
     async def exercise() -> None:

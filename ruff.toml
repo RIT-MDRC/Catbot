@@ -10,7 +10,11 @@ extend-exclude = [
 ]
 
 [lint]
-select = ["I", "UP", "RUF", "B", "BLE", "S", "TRY", "DTZ", "LOG", "G"]
+select = [
+    "I", "UP", "RUF",
+    "B", "BLE", "S", "TRY", "DTZ", "LOG", "G",
+    "E", "W", "F", "SIM", "RET", "PIE", "C4", "ISC", "ICN", "PERF", "FURB", "A",
+]
 ignore = ["RUF100"]
 
 [lint.per-file-ignores]
@@ -20,5 +24,11 @@ ignore = ["RUF100"]
 "src/foundation/foundation/main.py" = ["BLE001"]
 "src/catbot_supervisor_pi/catbot_supervisor_pi/node.py" = ["BLE001"]
 "scripts/verify.py" = ["S602", "S603"]
-"src/foundation/test/test_odrive_position.py" = ["S603"]
 "tests/test_workspace_manifest.py" = ["S314"]
+"src/foundation/test/test_actuator.py" = ["E402"]
+"src/foundation/test/test_body_control.py" = ["E402"]
+"src/foundation/test/test_body_state.py" = ["E402"]
+"src/foundation/test/test_device_identifier.py" = ["E402"]
+"src/foundation/test/test_odrive_position.py" = ["E402", "S603"]
+"src/foundation/test/test_tuning_reconciler.py" = ["E402"]
+"src/foundation/foundation/component/motor/pin/speed_pin.py" = ["A001"]

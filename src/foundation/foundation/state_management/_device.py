@@ -46,8 +46,7 @@ class Context:
         def wrapped_func(value, _identifier):
             if isinstance(value, dict):
                 value["_identifier"] = _identifier
-            device = func(value)
-            return device
+            return func(value)
 
         self.parse_device = wrapped_func
         for sub_context in self.masked_device_contexts:
@@ -87,13 +86,15 @@ class Context:
         return cast(Callable[Concatenate[Device | str, Params], Return], wrapper)
 
     def identifier(self):
-        """function used to mark an attribute of a class as an identifier for the device decorator to find and correctly parse the device.
+        """function used to mark an attribute of a class as an identifier for the device
+        decorator to find and correctly parse the device.
 
         Args:
             ctx (Context): context of where the attribute device is stored
 
         Returns:
-            Identifier: Identifier class that stores the context for the device decorator to find and correctly parse the device.
+            Identifier: Identifier class that stores the context for the device
+            decorator to find and correctly parse the device.
         """
         return Identifier(self)
 
@@ -173,15 +174,16 @@ def create_masked_context(
 
 
 def get_context(device_name: str) -> Context | None:
-    """NOTE: This function will not throw if context is missing. Returns None instead."""
+    """NOTE: This function will not throw if context is missing. Returns None
+    instead."""
     logger.debug("Getting context for %s", device_name)
-    ctx = DEVICE_CONTEXT_COLLECTION.get(device_name, None)
-    return ctx
+    return DEVICE_CONTEXT_COLLECTION.get(device_name)
 
 
 def device_parser(ctx: Context):
     """DEPRECATED: See Context.device_parser
-    This function is used to mark a function as a device parser. This will be used to parse the device from the pinconfig file.
+    This function is used to mark a function as a device parser. This will be used to
+    parse the device from the pinconfig file.
 
     Args:
         ctx (Context): Context object that is responsible for the device.
@@ -193,8 +195,7 @@ def device_parser(ctx: Context):
         def wrapped_func(value, _identifier):
             if isinstance(value, dict):
                 value["_identifier"] = _identifier
-            device = func(value)
-            return device
+            return func(value)
 
         ctx.parse_device = wrapped_func
         for sub_context in ctx.masked_device_contexts:
@@ -206,7 +207,8 @@ def device_parser(ctx: Context):
 
 def device_exit(ctx: Context):
     """DEPRECATED: See Context.device_exit
-    This function is used to mark a function as a device exit. This will run when the script is exiting when using the context manager.
+    This function is used to mark a function as a device exit. This will run when the
+    script is exiting when using the context manager.
     This will be used to clean up the device and free the resources.
 
     Args:
@@ -229,8 +231,10 @@ def device_action(
     Callable[Concatenate[Device | str, Params], Return],
 ]:
     """DEPRECATED: See Context.device_action
-    This function is used to mark a function as a device action. This will be used to run the action on the device.
-    This will be help retrieve the device from the store and run the action using the device name.
+    This function is used to mark a function as a device action. This will be used to
+    run the action on the device.
+    This will be help retrieve the device from the store and run the action using the
+    device name.
 
     Args:
         ctx (Context): Context object that is responsible for the device.
@@ -270,13 +274,15 @@ def device_action(
 
 
 def identifier(ctx: Context):
-    """DEPRECATED: function used to mark an attribute of a class as an identifier for the device decorator to find and correctly parse the device.
+    """DEPRECATED: function used to mark an attribute of a class as an identifier for
+    the device decorator to find and correctly parse the device.
 
     Args:
         ctx (Context): context of where the attribute device is stored
 
     Returns:
-        Identifier: Identifier class that stores the context for the device decorator to find and correctly parse the device.
+        Identifier: Identifier class that stores the context for the device decorator to
+        find and correctly parse the device.
     """
     return Identifier(ctx)
 
@@ -318,7 +324,10 @@ def device(cls):
             if isinstance(value, str):
                 # identifier
                 if not (value in ctx.store or value in ctx.stored_keys):
-                    msg = f"{ctx}: {value} does not exist. Unique identifiers: \n{ctx.stored_keys}"
+                    msg = (
+                        f"{ctx}: {value} does not exist. Unique identifiers: "
+                        f"\n{ctx.stored_keys}"
+                    )
                     raise ValueError(msg)
                 if value not in ctx.stored_keys:
                     ctx.stored_keys.add(value)
@@ -326,7 +335,11 @@ def device(cls):
                 return value
 
             if ctx.parse_device is None:
-                msg = f"{ctx}: {key} is an identifier attribute but no parser is registered for this context. Please register a parser using the @device_parser decorator."
+                msg = (
+                    f"{ctx}: {key} is an identifier attribute but no parser is "
+                    "registered for this context. Please register a parser using "
+                    "the @device_parser decorator."
+                )
                 raise ValueError(msg)
             # when an attribute's parameter is passed in as an attribute value
             newDevice = ctx.parse_device(value, _identifier=_identifier)
@@ -378,22 +391,35 @@ def configure_device(
     file_kv_generator=open_json,
     log_level: str = "Debug",
 ):
-    """configure the devices from the pinconfig file. This will parse the devices and store them in the global store.
+    """configure the devices from the pinconfig file. This will parse the devices and
+    store them in the global store.
 
     Args:
-        file_name (str, optional): file of the pinconfiguration. Defaults to "pinconfig.json".
-        file_kv_generator (callable[[file_name: str], Generator[tuple[str, Any], Any, None]], optional): function for opening the pinconfig. Defaults to open_json.
+        file_name (str, optional): file of the pinconfiguration. Defaults to
+        "pinconfig.json".
+        file_kv_generator (callable[[file_name: str], Generator[tuple[str, Any], Any,
+        None]], optional): function for opening the pinconfig. Defaults to open_json.
 
     Details:
-        file_kv_generator is a function that takes in a file name and returns a generator that yields a tuple of the key and the value. This is used to open the pinconfig file and parse the devices.
-        The expected behavior is that the file_kv_generator will parse the config and return a generator for the first layer of key and value pairs.
-        The key should be the identifier of the device parser and the value should be the object with device identifier and attributes.
-        The expected behavior is that the file_kv_generator will parse the config and return a generator for the first layer of key and value pairs.
-        The key should be the identifier of the device parser and the value should be the object with device identifier and attributes.
+        file_kv_generator is a function that takes in a file name and returns a
+        generator that yields a tuple of the key and the value. This is used to open the
+        pinconfig file and parse the devices.
+        The expected behavior is that the file_kv_generator will parse the config and
+        return a generator for the first layer of key and value pairs.
+        The key should be the identifier of the device parser and the value should be
+        the object with device identifier and attributes.
+        The expected behavior is that the file_kv_generator will parse the config and
+        return a generator for the first layer of key and value pairs.
+        The key should be the identifier of the device parser and the value should be
+        the object with device identifier and attributes.
 
     WARNING:
-        This method will skip any parser that was not registered in the device parser list.
-        This could happen for two reasons. The device store was not initialized due to the file that the initializer is in was not imported in the script file(memory benefit), or the parser's identifier had a typo in the pinconfig file(Will need to be fixed immediately).
+        This method will skip any parser that was not registered in the device parser
+        list.
+        This could happen for two reasons. The device store was not initialized due to
+        the file that the initializer is in was not imported in the script file(memory
+        benefit), or the parser's identifier had a typo in the pinconfig file(Will need
+        to be fixed immediately).
     """
     configure_logger(log_level)
     logger.info("Configuring devices...")
@@ -405,17 +431,26 @@ def configure_device(
         if ctx.masked_from and (casted_devices := config.get("__cast", None)):
             for masked_key, masked_device_identifier in casted_devices.items():
                 if not isinstance(masked_device_identifier, str):
-                    msg = f"Masked device {masked_device_identifier} is not a valid identifier in {ctx}"
+                    msg = (
+                        f"Masked device {masked_device_identifier} is not a valid "
+                        f"identifier in {ctx}"
+                    )
                     raise TypeError(msg)
                 casting_device = ctx.masked_from.store.get(masked_device_identifier)
                 if casting_device is None:
-                    msg = f"Masked device {masked_device_identifier} not found in {ctx.masked_from}"
+                    msg = (
+                        f"Masked device {masked_device_identifier} not found in "
+                        f"{ctx.masked_from}"
+                    )
                     raise ValueError(msg)
                 register_device(ctx, masked_key, casting_device)
             del config["__cast"]
         for key, device_attr in config.items():
             if ctx.parse_device is None:
-                msg = f"{ctx}: No parser is registered for this context. Please register a parser using the @device_parser decorator."
+                msg = (
+                    f"{ctx}: No parser is registered for this context. Please register "
+                    "a parser using the @device_parser decorator."
+                )
                 raise ValueError(msg)
             device = ctx.parse_device(device_attr, _identifier=key)
             register_device(ctx, key, device)

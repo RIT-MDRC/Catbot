@@ -137,7 +137,7 @@ def set_axes(module, node, names, speed=2.0, accel=3.0):
     node.tuning_reconciler = module.TuningReconciler(
         node.actuator_names,
         module.JOINT_GROUPS,
-        {name: (speed, accel) for name in node.actuator_names},
+        dict.fromkeys(node.actuator_names, (speed, accel)),
         ordered_names=node.ordered_motor_names,
     )
 
@@ -962,7 +962,7 @@ def test_restore_failure_is_reported_and_retried(body_io, monkeypatch):
         module.actuator_actions, "configure_trajectory_default", restore
     )
     result = command(body_io, "emergency")
-    assert not result.success and "Profile limit restore failed: a" == result.message
+    assert not result.success and result.message == "Profile limit restore failed: a"
     assert node.tuning_reconciler.calibration_capped == {"a"}
     assert command(body_io, "emergency").success
     assert not node.tuning_reconciler.calibration_capped

@@ -163,7 +163,8 @@ def validate_launch_defaults(launch_source, manifest):
         == {"RPI_DEFAULTS", "FOUNDATION_DEFAULTS"}
         for node in merged
     ), (
-        "rpi.launch.py must declare arguments from {**RPI_DEFAULTS, **FOUNDATION_DEFAULTS}"
+        "rpi.launch.py must declare arguments from "
+        "{**RPI_DEFAULTS, **FOUNDATION_DEFAULTS}"
     )
     nodes = {
         (
@@ -279,7 +280,8 @@ def test_defaults_negative_controls():
 
     table = (
         configuration
-        + "\n| Launch argument | Default |\n| --- | ---: |\n| `tick_period_seconds` | 0.02 |\n"
+        + "\n| Launch argument | Default |\n| --- | ---: |\n| `tick_period_seconds` | "
+        "0.02 |\n"
     )
     with pytest.raises(AssertionError):
         validate_configuration_no_default_values(table, default_names)

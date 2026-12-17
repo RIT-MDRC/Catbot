@@ -458,7 +458,8 @@ def prompted_maintenance(names, state):
             steps.append(
                 OperatorStep(
                     f"Support the robot and check clearance for {step.names[0]}. "
-                    f"Confirm to request controller state {state}; this can move the motor.",
+                    f"Confirm to request controller state {state}; this can move the "
+                    f"motor.",
                     timeout=120.0,
                 )
             )

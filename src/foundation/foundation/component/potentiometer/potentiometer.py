@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 
-from component.adc import adc_actions
 from state_management import (
     create_context,
     device,
@@ -15,7 +14,8 @@ from .pin import analog_pin_actions
 @dataclass
 class Potentiometer:
     input_device: analog_pin_actions.AnalogPin
-    # constants used for mapping data to degree can be changed from the config including the cached_data
+    # constants used for mapping data to degree can be changed from the config including
+    # the cached_data
     max_degree: int = 285
     min_degree: int = 0
     max_data: int = 4096
@@ -58,7 +58,8 @@ def get_data(potentiometer: Potentiometer):
         potentiometer (adc_actions.ADCAnalogInputDevice): potentiometer device object
 
     Returns:
-        int: integer representation of the bytearr returned by the adc(adc_actions.ADCAnalogInputDevice)
+        int: integer representation of the bytearr returned by the
+        adc(adc_actions.ADCAnalogInputDevice)
     """
     return analog_pin_actions.read_data(potentiometer.input_device)
 
@@ -67,7 +68,8 @@ def get_data(potentiometer: Potentiometer):
 def get_degree(potentiometer: Potentiometer):
     """
     Get the degree of the potentiometer. Map function for converting data to degree.
-    formula used: ((data - MIN_DATA) * ((MAX_DEGREE - MIN_DEGREE) / (MAX_DATA - MIN_DATA))) + MIN_DEGREE
+    formula used: ((data - MIN_DATA) * ((MAX_DEGREE - MIN_DEGREE) / (MAX_DATA -
+    MIN_DATA))) + MIN_DEGREE
 
     Args:
     potentiometer: Potentiometer = potentiometer object

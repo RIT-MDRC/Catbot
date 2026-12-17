@@ -91,7 +91,8 @@ def i2c_wrrd(smbus2: SMBus, address, write_data, read_length) -> list:
 @device_action(ctx)
 def i2c_rdwr(smbus2: SMBus, *actions) -> list:
     """
-    Read bytes or write bytes from the smbus2 device in any order in a unspecified amount given in actions argument.
+    Read bytes or write bytes from the smbus2 device in any order in a unspecified
+    amount given in actions argument.
 
     Args:
         smbus2 (SMBus): the smbus2 device

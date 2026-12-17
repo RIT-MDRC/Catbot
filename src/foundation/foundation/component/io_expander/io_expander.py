@@ -5,7 +5,6 @@ import board
 import busio
 from adafruit_mcp230xx.mcp23017 import MCP23017, DigitalInOut
 from digitalio import Direction, Pull
-from gpiozero import DigitalInputDevice
 from state_management import (
     create_context,
     device,
@@ -16,7 +15,8 @@ from state_management import (
 
 from . import interrupt_pin_action
 
-# Plugin for IOExpander. Set this to True in the sample script file if you use a component that uses the IOExpander
+# Plugin for IOExpander. Set this to True in the sample script file if you use a
+# component that uses the IOExpander
 USE = False
 
 
@@ -59,7 +59,8 @@ class IOExpander:
         input_channels = {
             [name: str]: int = pin identifier and pin number
         }
-        total_channels: int = max amount of channels allowed on each ioexpander (default 8)
+        total_channels: int = max amount of channels allowed on each ioexpander (default
+        8)
     }
 
     """
@@ -81,7 +82,7 @@ ctx = create_context("io_expander", IOExpander)
 
 @device_parser(ctx)
 def parse_io_expander(config: dict) -> IOExpander:
-    if not "address" in config:
+    if "address" not in config:
         msg = "Missing address in config (io_expander.address)"
         raise ValueError(msg)
 
@@ -101,7 +102,7 @@ def parse_io_expander(config: dict) -> IOExpander:
     expander = IOExpander(**config)
     expander.input_devices = [None] * expander.total_channels
 
-    if not IOExpanderInputDevice in input_device_ctx.allowed_classes:
+    if IOExpanderInputDevice not in input_device_ctx.allowed_classes:
         input_device_ctx.allowed_classes = (
             IOExpanderInputDevice,
             *input_device_ctx.allowed_classes,
