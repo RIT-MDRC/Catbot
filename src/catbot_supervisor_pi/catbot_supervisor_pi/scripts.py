@@ -34,17 +34,15 @@ class StepContext(Protocol):
     @property
     def gate_reason(self) -> str: ...
 
-    def now(self) -> float: ...
+    def before_dispatch(self, step: "StepInterface", now: float) -> None: ...
 
-    def before_dispatch(self, step: "StepInterface") -> None: ...
+    def gate_check(self, require_action: bool, now: float) -> bool: ...
 
-    def gate_check(self, require_action: bool) -> bool: ...
+    def health_reason(self, now: float) -> str: ...
 
-    def health_reason(self) -> str: ...
+    def link_health_snapshot(self, now: float): ...
 
-    def link_health_snapshot(self): ...
-
-    def body_fresh(self) -> bool: ...
+    def body_fresh(self, now: float) -> bool: ...
 
     def body_axes(self) -> dict: ...
 
@@ -60,7 +58,7 @@ class StepContext(Protocol):
 
     def supervisor_job(self, name, start, operation): ...
 
-    def publish_position(self, names, positions, armed): ...
+    def publish_position(self, names, positions, armed, now): ...
 
     def begin_state_cycle(self, names, state) -> None: ...
 
@@ -105,14 +103,14 @@ class StepInterface(ABC):
         return f"{self.kind} {getattr(self, 'operation', '')}"
 
     @abstractmethod
-    def dispatch(self, context: StepContext):
+    def dispatch(self, context: StepContext, now: float):
         """Start the step effect; return a future, or None to retry."""
 
     @abstractmethod
-    def satisfied(self, context: StepContext) -> bool:
+    def satisfied(self, context: StepContext, now: float) -> bool:
         """Return whether a wait step condition currently holds."""
 
-    def describe_timeout(self, context: StepContext) -> str | None:
+    def describe_timeout(self, context: StepContext, now: float) -> str | None:
         return None
 
 
@@ -120,7 +118,7 @@ class StepInterface(ABC):
 class ActionStepInterface(StepInterface):
     """StepInterface strategy completed by its dispatch future."""
 
-    def satisfied(self, context: StepContext) -> bool:
+    def satisfied(self, context: StepContext, now: float) -> bool:
         return False
 
 
@@ -130,7 +128,7 @@ class WaitStepInterface(StepInterface):
 
     is_wait: ClassVar[bool] = True
 
-    def dispatch(self, context: StepContext):
+    def dispatch(self, context: StepContext, now: float):
         return None
 
 
@@ -146,11 +144,11 @@ class MotorStep(ActionStepInterface):
 
     kind: ClassVar[str] = "motor"
 
-    def dispatch(self, context: StepContext):
+    def dispatch(self, context: StepContext, now: float):
         if self.operation not in ("idle", "emergency", "clear_errors"):
-            if context.script_link_required and not context.gate_check(False):
+            if context.script_link_required and not context.gate_check(False, now):
                 raise RuntimeError(context.gate_reason)
-            if context.health_reason():
+            if context.health_reason(now):
                 raise RuntimeError("Pi health prevents motor operation")
         if not context.motor_service_ready():
             return None
@@ -159,7 +157,7 @@ class MotorStep(ActionStepInterface):
             and self.state == MotorState.CLOSED_LOOP_CONTROL
             and context.script_name in ("home_robot", "calibrate", "full_calibrate")
             and (
-                not context.body_fresh()
+                not context.body_fresh(now)
                 or any(
                     axis.axis_state == MotorState.HOMING
                     for axis in context.body_axes().values()
@@ -195,14 +193,14 @@ class PositionStep(ActionStepInterface):
     def kind(self) -> str:
         return "position_armed" if self.armed else "position"
 
-    def dispatch(self, context: StepContext):
-        if context.script_link_required and not context.gate_check(False):
+    def dispatch(self, context: StepContext, now: float):
+        if context.script_link_required and not context.gate_check(False, now):
             raise RuntimeError(context.gate_reason)
-        reason = context.health_reason()
+        reason = context.health_reason(now)
         if reason:
             raise RuntimeError(reason)
         body = context.body_axes()
-        if not context.body_fresh() or not all(
+        if not context.body_fresh(now) or not all(
             body[name].heartbeat_available
             and not body[name].axis_error_flags
             and body[name].axis_state
@@ -215,7 +213,7 @@ class PositionStep(ActionStepInterface):
             for name in self.names
         ):
             raise RuntimeError("Zero position requires selected axes in closed loop")
-        return context.publish_position(self.names, self.positions, self.armed)
+        return context.publish_position(self.names, self.positions, self.armed, now)
 
 
 @dataclass(frozen=True)
@@ -240,7 +238,7 @@ class JobStep(ActionStepInterface):
             "stop": "policy_stop_timeout_seconds",
         }.get(self.operation, "script_step_timeout_seconds")
 
-    def dispatch(self, context: StepContext):
+    def dispatch(self, context: StepContext, now: float):
         if not context.job_service_ready():
             return None
         return context.supervisor_job(
@@ -256,8 +254,8 @@ class WaitBodyStepInterface(WaitStepInterface):
 
     names: tuple[str, ...] = ()
 
-    def satisfied(self, context: StepContext) -> bool:
-        if not context.body_fresh():
+    def satisfied(self, context: StepContext, now: float) -> bool:
+        if not context.body_fresh(now):
             return False
         body = context.body_axes()
         values = [body[name] for name in self.names or context.actuator_names]
@@ -296,12 +294,12 @@ class WaitClearStep(WaitBodyStepInterface):
             axis.heartbeat_available and not axis.axis_error_flags for axis in values
         )
 
-    def describe_timeout(self, context: StepContext) -> str:
+    def describe_timeout(self, context: StepContext, now: float) -> str:
         return clear_timeout_reason(
             context.body_axes(),
             self.names or context.actuator_names,
             self.timeout,
-            context.body_fresh(),
+            context.body_fresh(now),
         )
 
 
@@ -375,11 +373,11 @@ class WaitPositionStep(WaitStepInterface):
     kind: ClassVar[str] = "wait_position"
     default_timeout_policy: ClassVar[str] = "position_move_timeout_seconds"
 
-    def satisfied(self, context: StepContext) -> bool:
+    def satisfied(self, context: StepContext, now: float) -> bool:
         position_tolerance, velocity_tolerance = context.position_tolerances()
         return (
             context.positions_at > context.script_position_at
-            and context.now() - context.positions_at <= context.body_timeout
+            and now - context.positions_at <= context.body_timeout
             and at_position(
                 context.position_axes(),
                 self.names,
@@ -397,8 +395,8 @@ class WaitPreflightStep(WaitStepInterface):
     kind: ClassVar[str] = "wait_preflight"
     default_timeout_policy: ClassVar[str] = "policy_startup_timeout_seconds"
 
-    def satisfied(self, context: StepContext) -> bool:
-        snapshot = context.link_health_snapshot()
+    def satisfied(self, context: StepContext, now: float) -> bool:
+        snapshot = context.link_health_snapshot(now)
         return snapshot.orin_fresh and snapshot.orin_preflight_passed
 
 
@@ -409,8 +407,8 @@ class WaitPolicyReadyStep(WaitStepInterface):
     kind: ClassVar[str] = "wait_policy_ready"
     default_timeout_policy: ClassVar[str] = "policy_startup_timeout_seconds"
 
-    def satisfied(self, context: StepContext) -> bool:
-        snapshot = context.link_health_snapshot()
+    def satisfied(self, context: StepContext, now: float) -> bool:
+        snapshot = context.link_health_snapshot(now)
         return (
             snapshot.orin_fresh
             and snapshot.orin_preflight_passed
@@ -427,8 +425,8 @@ class WaitPolicyStoppedStep(WaitStepInterface):
     kind: ClassVar[str] = "wait_policy_stopped"
     default_timeout_policy: ClassVar[str] = "policy_stop_timeout_seconds"
 
-    def satisfied(self, context: StepContext) -> bool:
-        snapshot = context.link_health_snapshot()
+    def satisfied(self, context: StepContext, now: float) -> bool:
+        snapshot = context.link_health_snapshot(now)
         return snapshot.orin_fresh and not snapshot.orin_policy_present
 
 
@@ -439,8 +437,8 @@ class WaitHealthStep(WaitStepInterface):
     kind: ClassVar[str] = "wait_health"
     default_timeout_policy: ClassVar[str] = "health_wait_timeout_seconds"
 
-    def satisfied(self, context: StepContext) -> bool:
-        return not context.link_health_snapshot().health_reason
+    def satisfied(self, context: StepContext, now: float) -> bool:
+        return not context.link_health_snapshot(now).health_reason
 
 
 @dataclass(frozen=True)
@@ -450,8 +448,8 @@ class WaitLinkStep(WaitStepInterface):
     kind: ClassVar[str] = "wait_link"
     default_timeout_policy: ClassVar[str] = "policy_startup_timeout_seconds"
 
-    def satisfied(self, context: StepContext) -> bool:
-        healthy = context.gate_check(True)
+    def satisfied(self, context: StepContext, now: float) -> bool:
+        healthy = context.gate_check(True, now)
         context.script_link_required = healthy
         return healthy
 
@@ -473,7 +471,7 @@ class OperatorStep(WaitStepInterface):
     def prompt_text(self) -> str:
         return self.text
 
-    def satisfied(self, context: StepContext) -> bool:
+    def satisfied(self, context: StepContext, now: float) -> bool:
         return False
 
 
@@ -485,7 +483,7 @@ class DelayStep(WaitStepInterface):
     complete_at_deadline: ClassVar[bool] = True
     default_timeout_policy: ClassVar[str] = "homing_delay_seconds"
 
-    def satisfied(self, context: StepContext) -> bool:
+    def satisfied(self, context: StepContext, now: float) -> bool:
         return False
 
 
@@ -1012,7 +1010,7 @@ class ScriptRunner:
                     self._finish_if_done()
                 return
             if now >= self.deadline:
-                detail = step.describe_timeout(self.context)
+                detail = step.describe_timeout(self.context, now)
                 raise RuntimeError(
                     detail or f"Script step timed out: {step.timeout_label}"
                 )
@@ -1021,10 +1019,10 @@ class ScriptRunner:
                     self.prompt = {"id": uuid4().hex, "text": step.prompt_text}
                 return
             if not step.is_wait and self.future is None:
-                self.context.before_dispatch(step)
-                self.future = step.dispatch(self.context)
+                self.context.before_dispatch(step, now)
+                self.future = step.dispatch(self.context, now)
             done = (
-                step.satisfied(self.context)
+                step.satisfied(self.context, now)
                 if step.is_wait
                 else self.future is not None and self.future.done()
             )

@@ -79,23 +79,23 @@ class FakeStepContext:
         self.calls = []
         self.cycle = None
 
-    def now(self):
-        return 10.1
+    def before_dispatch(self, step, now):
+        self.calls.append(("before_dispatch", step.kind, now))
 
-    def before_dispatch(self, step):
-        self.calls.append(("before_dispatch", step.kind))
-
-    def gate_check(self, require_action):
-        self.calls.append(("gate_check", require_action))
+    def gate_check(self, require_action, now):
+        self.calls.append(("gate_check", require_action, now))
         return self.gate_result
 
-    def health_reason(self):
+    def health_reason(self, now):
+        self.calls.append(("health_reason", now))
         return self.health
 
-    def link_health_snapshot(self):
+    def link_health_snapshot(self, now):
+        self.calls.append(("link_health_snapshot", now))
         return self.snapshot
 
-    def body_fresh(self):
+    def body_fresh(self, now):
+        self.calls.append(("body_fresh", now))
         return True
 
     def body_axes(self):
@@ -123,8 +123,8 @@ class FakeStepContext:
         self.calls.append(("supervisor_job", name, start, operation))
         return _success()
 
-    def publish_position(self, names, positions, armed):
-        self.calls.append(("publish_position", names, positions, armed))
+    def publish_position(self, names, positions, armed, now):
+        self.calls.append(("publish_position", names, positions, armed, now))
         return _success()
 
     def begin_state_cycle(self, names, state):
@@ -137,23 +137,23 @@ class FakeStepContext:
 def test_motor_step_dispatch_checks_gate_health_and_service():
     context = FakeStepContext()
     step = MotorStep("state", ("a",), MotorState.HOMING)
-    assert step.dispatch(context).done()
+    assert step.dispatch(context, 10.1).done()
     assert ("begin_state_cycle", ("a",), MotorState.HOMING) in context.calls
     assert context.calls[-1][0] == "motor_command"
 
     context.script_link_required = True
     context.gate_result = False
     with pytest.raises(RuntimeError, match="gate closed"):
-        MotorStep("state", ("a",), 8).dispatch(context)
+        MotorStep("state", ("a",), 8).dispatch(context, 10.1)
     # Exempt operations skip gate and health checks.
     context.health = "Pi hot"
-    assert MotorStep("idle").dispatch(context).done()
+    assert MotorStep("idle").dispatch(context, 10.1).done()
     context.gate_result = True
     with pytest.raises(RuntimeError, match="Pi health prevents"):
-        MotorStep("state", ("a",), 8).dispatch(context)
+        MotorStep("state", ("a",), 8).dispatch(context, 10.1)
     context.health = ""
     context.motor_ready = False
-    assert MotorStep("state", ("a",), 8).dispatch(context) is None
+    assert MotorStep("state", ("a",), 8).dispatch(context, 10.1) is None
 
 
 def test_motor_step_refuses_arm_while_homing_in_home_scripts():
@@ -161,7 +161,9 @@ def test_motor_step_refuses_arm_while_homing_in_home_scripts():
     context.script_name = "home_robot"
     context.body["a"].axis_state = MotorState.HOMING
     with pytest.raises(RuntimeError, match="Cannot arm"):
-        MotorStep("state", ("b",), MotorState.CLOSED_LOOP_CONTROL).dispatch(context)
+        MotorStep("state", ("b",), MotorState.CLOSED_LOOP_CONTROL).dispatch(
+            context, 10.1
+        )
 
 
 def test_position_step_dispatch_checks_axes_and_armed_state():
@@ -171,20 +173,20 @@ def test_position_step_dispatch_checks_axes_and_armed_state():
     }
     step = PositionStep(names=("a",), positions=(0.0,), armed=True)
     assert step.kind == "position_armed"
-    assert step.dispatch(context).done()
-    assert context.calls[-1] == ("publish_position", ("a",), (0.0,), True)
+    assert step.dispatch(context, 10.1).done()
+    assert context.calls[-1] == ("publish_position", ("a",), (0.0,), True, 10.1)
     context.body["a"].ready = False
     with pytest.raises(RuntimeError, match="closed loop"):
-        step.dispatch(context)
+        step.dispatch(context, 10.1)
     context.body["a"].ready = True
     context.body["a"].axis_state = MotorState.HOMING
     with pytest.raises(RuntimeError, match="fresh idle or closed-loop"):
-        PositionStep(names=("a",), positions=(0.0,)).dispatch(context)
+        PositionStep(names=("a",), positions=(0.0,)).dispatch(context, 10.1)
 
 
 def test_job_step_dispatch_and_timeout_policies():
     context = FakeStepContext()
-    assert JobStep("policy", "start").dispatch(context).done()
+    assert JobStep("policy", "start").dispatch(context, 10.1).done()
     assert context.calls[-1] == ("supervisor_job", "policy", True, "start")
     assert JobStep("policy", "start").timeout_policy == "job_restart_timeout_seconds"
     assert JobStep("policy", "stop").timeout_policy == "policy_stop_timeout_seconds"
@@ -193,20 +195,20 @@ def test_job_step_dispatch_and_timeout_policies():
         == "script_step_timeout_seconds"
     )
     context.job_ready = False
-    assert JobStep("policy", "stop").dispatch(context) is None
+    assert JobStep("policy", "stop").dispatch(context, 10.1) is None
 
 
 def test_wait_body_steps_satisfied_from_body_axes():
     context = FakeStepContext()
-    assert WaitStateStep(state=1).satisfied(context)
-    assert WaitClearStep().satisfied(context)
+    assert WaitStateStep(state=1).satisfied(context, 10.1)
+    assert WaitClearStep().satisfied(context, 10.1)
     context.body = {
         name: _axis(state=MotorState.CLOSED_LOOP_CONTROL) for name in ("a", "b")
     }
-    assert WaitReadyStep().satisfied(context)
+    assert WaitReadyStep().satisfied(context, 10.1)
     context.body["a"].axis_error_flags = 4
-    assert not WaitClearStep().satisfied(context)
-    assert "wait_clear" in WaitClearStep().describe_timeout(context)
+    assert not WaitClearStep().satisfied(context, 10.1)
+    assert "wait_clear" in WaitClearStep().describe_timeout(context, 10.1)
 
 
 def test_wait_cycle_step_requires_matching_completed_cycle():
@@ -215,33 +217,35 @@ def test_wait_cycle_step_requires_matching_completed_cycle():
         names=("a",), state=MotorState.HOMING, complete=lambda body: True
     )
     step = WaitCycleStep(names=("a",), state=MotorState.HOMING)
-    assert step.satisfied(context)
+    assert step.satisfied(context, 10.1)
     assert step.timeout_policy == "homing_timeout_seconds"
     calibration = WaitCycleStep(
         names=("a",), state=MotorState.FULL_CALIBRATION_SEQUENCE
     )
     assert calibration.timeout_policy == "calibration_timeout_seconds"
-    assert not calibration.satisfied(context)
+    assert not calibration.satisfied(context, 10.1)
 
 
 def test_wait_position_and_link_health_steps():
     context = FakeStepContext()
-    assert WaitPositionStep(names=("a", "b"), positions=(0.0, 0.0)).satisfied(context)
-    assert WaitPreflightStep().satisfied(context)
-    assert WaitPolicyReadyStep().satisfied(context)
-    assert WaitPolicyStoppedStep().satisfied(context)
-    assert WaitHealthStep().satisfied(context)
+    assert WaitPositionStep(names=("a", "b"), positions=(0.0, 0.0)).satisfied(
+        context, 10.1
+    )
+    assert WaitPreflightStep().satisfied(context, 10.1)
+    assert WaitPolicyReadyStep().satisfied(context, 10.1)
+    assert WaitPolicyStoppedStep().satisfied(context, 10.1)
+    assert WaitHealthStep().satisfied(context, 10.1)
     context.snapshot.orin_fresh = False
-    assert not WaitPolicyReadyStep().satisfied(context)
-    assert not WaitPolicyStoppedStep().satisfied(context)
+    assert not WaitPolicyReadyStep().satisfied(context, 10.1)
+    assert not WaitPolicyStoppedStep().satisfied(context, 10.1)
 
 
 def test_wait_link_step_records_link_requirement():
     context = FakeStepContext()
-    assert WaitLinkStep().satisfied(context)
+    assert WaitLinkStep().satisfied(context, 10.1)
     assert context.script_link_required is True
     context.gate_result = False
-    assert not WaitLinkStep().satisfied(context)
+    assert not WaitLinkStep().satisfied(context, 10.1)
     assert context.script_link_required is False
 
 

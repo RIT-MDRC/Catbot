@@ -44,20 +44,21 @@ class FakeStepContext:
         self.job_results = list(job_results or [])
         self.body = body or {}
         self.ready = {"value": False}
+        self.seen_now = []
 
-    def now(self):
-        return 0.0
+    def before_dispatch(self, step, now):
+        self.seen_now.append(("before_dispatch", step.kind, now))
 
-    def before_dispatch(self, step):
-        pass
-
-    def gate_check(self, require_action):
+    def gate_check(self, require_action, now):
+        self.seen_now.append(("gate_check", require_action, now))
         return True
 
-    def health_reason(self):
+    def health_reason(self, now):
+        self.seen_now.append(("health_reason", now))
         return ""
 
-    def link_health_snapshot(self):
+    def link_health_snapshot(self, now):
+        self.seen_now.append(("link_health_snapshot", now))
         return SimpleNamespace(
             orin_fresh=True,
             orin_preflight_passed=True,
@@ -68,7 +69,8 @@ class FakeStepContext:
             health_reason="",
         )
 
-    def body_fresh(self):
+    def body_fresh(self, now):
+        self.seen_now.append(("body_fresh", now))
         return bool(self.body)
 
     def body_axes(self):
@@ -100,7 +102,8 @@ class FakeStepContext:
             return self.job_results.pop(0)
         return _success_future()
 
-    def publish_position(self, names, positions, armed):
+    def publish_position(self, names, positions, armed, now):
+        self.seen_now.append(("publish_position", now))
         self.dispatched.append(
             PositionStep(names=tuple(names), positions=tuple(positions), armed=armed)
         )
@@ -229,6 +232,22 @@ def test_runner_waits_for_service_and_confirmation_then_advances():
     assert context.dispatched == [idle, idle, hold]
     assert not runner.active
     assert not runner.error
+
+
+def test_runner_passes_tick_now_to_before_dispatch_and_satisfied():
+    context = FakeStepContext(body={"a": _axis(state=1)})
+    context.actuator_names = ("a",)
+    context.script_link_required = True
+    runner = ScriptRunner(context)
+    runner.start([MotorStep("state", ("a",), 8), WaitStateStep(state=1, timeout=1.0)])
+    runner.tick(10.0)
+    runner.tick(10.25)
+    assert context.seen_now == [
+        ("before_dispatch", "motor", 10.0),
+        ("gate_check", False, 10.0),
+        ("health_reason", 10.0),
+        ("body_fresh", 10.25),
+    ]
 
 
 @pytest.mark.parametrize("kind", ["service", "wait"])

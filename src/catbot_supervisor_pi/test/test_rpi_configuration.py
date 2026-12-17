@@ -23,7 +23,7 @@ def test_clear_timeout_override_changes_when_script_fails():
     runner = ScriptRunner(
         SimpleNamespace(
             actuator_names=NAMES,
-            body_fresh=lambda: False,
+            body_fresh=lambda now: False,
             body_axes=dict,
         )
     )

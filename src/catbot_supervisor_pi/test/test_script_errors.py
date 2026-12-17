@@ -25,7 +25,7 @@ def test_timeout_reports_only_blocking_axes_and_their_decoded_faults():
     motor_command = Mock()
     context = SimpleNamespace(
         actuator_names=tuple(body),
-        body_fresh=lambda: True,
+        body_fresh=lambda now: True,
         body_axes=lambda: body,
         motor_command=motor_command,
     )
