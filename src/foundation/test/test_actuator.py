@@ -128,7 +128,7 @@ def clear_component_stores():
         ctx.stored_keys.update(keys)
 
 
-@pytest.mark.parametrize("inverted,direction", [(False, 1), (True, -1)])
+@pytest.mark.parametrize(("inverted", "direction"), [(False, 1), (True, -1)])
 def test_bidirectional_position_and_velocity_conversion(inverted, direction):
     actuator, _ = make_actuator("joint", inverted=inverted)
 
@@ -173,9 +173,15 @@ def test_knee_ballscrew_profile_maps_angles_and_caps_at_55_degrees():
 
     assert motor.position_min == pytest.approx(expected_turns[55])
     assert motor.position_max == pytest.approx(expected_turns[-55])
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="outside the actuator profile bounds",
+    ):
         actuator_actions.validate_target_position(actuator, -55.001)
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="outside the actuator profile bounds",
+    ):
         actuator_actions.validate_target_position(actuator, 55.001)
 
 
@@ -221,9 +227,15 @@ def test_boundaries_are_accepted_and_outside_targets_rejected():
     assert actuator_actions.validate_target_position(actuator, 40) == pytest.approx(
         64 / 9
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="outside the actuator profile bounds",
+    ):
         actuator_actions.validate_target_position(actuator, -40.001)
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="outside the actuator profile bounds",
+    ):
         actuator_actions.validate_target_position(actuator, 40.001)
 
 
@@ -270,7 +282,10 @@ def test_trajectory_cap_limits_speed_without_changing_retained_runtime():
     assert actuator.trajectory_velocity_motor_turns == pytest.approx(15)
     assert actuator.trajectory_acceleration_motor_turns == pytest.approx(30)
     for value in (0, -1, float("nan"), float("inf")):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match="trajectory speed cap must be finite and positive",
+        ):
             actuator_actions.configure_trajectory_capped(actuator, value)
 
 
@@ -292,7 +307,10 @@ def test_trajectory_cap_limits_acceleration_without_changing_retained_runtime():
     assert actuator.trajectory_velocity_motor_turns == pytest.approx(15)
     assert actuator.trajectory_acceleration_motor_turns == pytest.approx(60)
     for value in (-1, float("nan"), float("inf")):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match="acceleration cap must be finite",
+        ):
             actuator_actions.configure_trajectory_capped(actuator, 10.0, value)
 
 
@@ -410,14 +428,20 @@ def test_failed_or_invalid_acceleration_does_not_replace_retained_setting():
         assert actuator.trajectory_acceleration_motor_turns == 1
         send.reset_mock()
         for value in (0, -1, float("nan"), float("inf"), -float("inf")):
-            with pytest.raises(ValueError):
+            with pytest.raises(
+                ValueError,
+                match="trajectory acceleration must be finite and positive",
+            ):
                 actuator_actions.set_trajectory_acceleration(actuator, value)
         send.assert_not_called()
         assert actuator.trajectory_acceleration_motor_turns == 1
 
 
 def test_profile_and_competing_raw_bounds_are_rejected():
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="motor_turns_per_actuator_turn must be finite and positive",
+    ):
         ActuatorMotionProfile(
             motor_turns_per_actuator_turn=0,
             position_min=quantity(-1, "degrees"),
@@ -456,7 +480,10 @@ def test_configuration_parser_accepts_explicit_quantities():
     assert actuator_actions.position_to_motor_turns(actuator, 30) == pytest.approx(3)
     motor.current_position = 3
     assert actuator_actions.get_current_position(actuator) == pytest.approx(30)
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="outside the actuator profile bounds",
+    ):
         actuator_actions.validate_target_position(actuator, 36)
 
 
