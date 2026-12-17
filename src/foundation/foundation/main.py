@@ -405,7 +405,6 @@ class BodyControlNode(Node):
         return response
 
     def _validate_motor_batch(self, names: list[str], request: object) -> None:
-        # Validate the entire batch before issuing any non-idle operation.
         for name in names:
             motor = motor_actions.get_state_snapshot(name)
             if request.operation not in ("idle", "emergency", "clear_errors"):

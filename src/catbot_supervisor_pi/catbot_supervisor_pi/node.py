@@ -1388,8 +1388,6 @@ class RpiSupervisor(Node):
                 self.fail_policy_enable(f"{type(error).__name__}: {error}", now)
 
     def _advance_enable_stages(self, pending: dict[str, object], now: float) -> bool:
-        # Advance through as many stages as complete this tick; each
-        # stage either progresses, waits, or fails the enable.
         for _ in range(4):
             if self.policy_enable is not pending:
                 return False
@@ -1611,7 +1609,6 @@ class RpiSupervisor(Node):
         self.hold_healthy = False
 
     def _on_recovery_complete(self, generation: int, result_future: Future) -> None:
-        # Completion is a later decision than dispatch; sample once here.
         completed_at = time.monotonic()
         if generation != self.recovery_generation:
             return
