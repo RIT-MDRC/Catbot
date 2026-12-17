@@ -47,7 +47,7 @@ def configure_logger(level: str = "Debug"):
     :param level: the level to log at
     """
     lvl = map_level(level)
-    print(f"Configuring logger {level}...")
+    logging.getLogger(__name__).info("Configuring logger %s...", level)
     start_time = d.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d.%H:%M:%S.%f")
     filename = "foundation." + __main__.__file__.split("/")[-1].split(".")[0]
     log_dir = Path(".log")
@@ -56,7 +56,7 @@ def configure_logger(level: str = "Debug"):
     logging.basicConfig(
         filename=log_path,
         format="foundation:%(filename)s: %(message)s",
-        level=lvl,  # TODO: hook it to env or config file
+        level=lvl,  # caller-chosen; no env/config hook wired yet
         force=True,
     )
     pattern = re.compile(

@@ -55,7 +55,7 @@ class CanBus:
 
     def __post_init__(self):
         self.busConfig = {**DEFAULT_BUS_CONFIG, **self.busConfig}
-        bus_factory = typing.cast(typing.Callable[..., can.BusABC], can.Bus)
+        bus_factory = typing.cast("typing.Callable[..., can.BusABC]", can.Bus)
         self.bus = bus_factory(**self.busConfig)
         self.notifier = can.Notifier(self.bus, [lambda msg: read_message(self, msg)])
 
@@ -69,16 +69,16 @@ def read_message(can_bus: CanBus, msg) -> None:
         lag = time.time() - msg.timestamp
         if lag > can_bus.peak_receive_lag:
             can_bus.peak_receive_lag, can_bus.peak_receive_lag_at = lag, started
-    axisId = msg.arbitration_id >> COMMAND_BITS
+    axis_id = msg.arbitration_id >> COMMAND_BITS
     if msg.arbitration_id & COMMAND_MASK == HEARTBEAT_COMMAND:
-        can_bus.heartbeat_counts[axisId] = can_bus.heartbeat_counts.get(axisId, 0) + 1
-        can_bus.heartbeat_dispatch[axisId] = started
-        can_bus.heartbeat_kernel[axisId] = msg.timestamp
+        can_bus.heartbeat_counts[axis_id] = can_bus.heartbeat_counts.get(axis_id, 0) + 1
+        can_bus.heartbeat_dispatch[axis_id] = started
+        can_bus.heartbeat_kernel[axis_id] = msg.timestamp
     try:
         if not can_bus.silence:
             logger.info("Received message with id %s", hex(msg.arbitration_id))
-        if axisId in can_bus.listeners:
-            can_bus.listeners[axisId](msg)
+        if axis_id in can_bus.listeners:
+            can_bus.listeners[axis_id](msg)
         else:
             logger.warning("Unhandled message with id %s", hex(msg.arbitration_id))
     finally:
@@ -235,16 +235,16 @@ def send_message_recurring(
 
 @device_action(ctx)
 def add_listener(
-    bus: CanBus, axisID: int, callback: typing.Callable[[object], None]
+    bus: CanBus, axis_id: int, callback: typing.Callable[[object], None]
 ) -> None:
     """Adds a listener to check for messages on a certain axis. There should be one
     listener per axis."""
-    if axisID in bus.listeners:
+    if axis_id in bus.listeners:
         logger.warning(
             "Attempting to register multiple listeners for the same CAN Axis when only "
             "one allowed. Overriding old listener."
         )
-    bus.listeners[axisID] = callback
+    bus.listeners[axis_id] = callback
 
 
 @device_action(ctx)

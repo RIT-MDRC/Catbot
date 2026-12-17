@@ -26,7 +26,6 @@ setup(
     maintainer="catbot",
     description="Main low-level control node",
     license="My license",
-    # tests_require=["pytest"],
     entry_points={
         "console_scripts": [
             "main = foundation.main:main",
