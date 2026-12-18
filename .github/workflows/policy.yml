@@ -22,7 +22,7 @@ jobs:
       # verification step is declared in verification-manifest.json and
       # executed by scripts/verify.py, the same runner used locally.
       - name: Declared verification steps
-        run: python3 scripts/verify.py
+        run: uv run --locked --group dev python scripts/verify.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -69,5 +69,4 @@ jobs:
       - name: Build adapters and generated interfaces
         shell: bash
         run: |
-          source /opt/ros/humble/setup.bash
-          colcon build --base-paths src --cmake-args -DBUILD_TESTING=OFF
+          bash scripts/verify-ros-build.sh

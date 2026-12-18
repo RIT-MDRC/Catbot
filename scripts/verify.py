@@ -18,8 +18,6 @@ are declared only where a floor already exists.
 
 import argparse
 import json
-import shlex
-import subprocess
 import sys
 from pathlib import Path
 
@@ -53,26 +51,20 @@ def validate_manifest(manifest):
         if step.get("scope") not in SCOPES:
             raise ManifestError(f"step {name}: scope must be one of {SCOPES}")
         commands = step.get("commands")
-        shell = step.get("shell")
-        if bool(commands) == bool(shell):
-            raise ManifestError(
-                f"step {name}: declare exactly one of commands or shell"
-            )
-        if commands is not None:
-            if not isinstance(commands, list) or not commands:
-                raise ManifestError(f"step {name}: commands must be a non-empty list")
-            for command in commands:
-                if (
-                    not isinstance(command, list)
-                    or not command
-                    or not all(isinstance(part, str) and part for part in command)
-                ):
-                    raise ManifestError(
-                        f"step {name}: each command must be a non-empty "
-                        "list of non-empty strings"
-                    )
-        if shell is not None and (not isinstance(shell, str) or not shell):
-            raise ManifestError(f"step {name}: shell must be a non-empty string")
+        if "shell" in step:
+            raise ManifestError(f"step {name}: shell is unsupported; use commands")
+        if not isinstance(commands, list) or not commands:
+            raise ManifestError(f"step {name}: commands must be a non-empty list")
+        for command in commands:
+            if (
+                not isinstance(command, list)
+                or not command
+                or not all(isinstance(part, str) and part for part in command)
+            ):
+                raise ManifestError(
+                    f"step {name}: each command must be a non-empty "
+                    "list of non-empty strings"
+                )
         coverage = step.get("coverage")
         if coverage is not None:
             if not isinstance(coverage, dict) or not coverage.get("report"):
@@ -131,26 +123,11 @@ def check_coverage_floor(step, root=ROOT):
     return None
 
 
-def run_step(step, root=ROOT):
+def run_step(step, session, root=ROOT):
     print(f"== verification step: {step['name']} ({step['scope']})", flush=True)
-    if step.get("shell"):
-        print(f"+ {step['shell']}", flush=True)
-        result = subprocess.run(step["shell"], check=False, shell=True, cwd=root)
-        if result.returncode != 0:
-            return result.returncode
-    else:
-        for command in step["commands"]:
-            print(f"+ {shlex.join(command)}", flush=True)
-            try:
-                result = subprocess.run(command, check=False, cwd=root)
-            except OSError as error:
-                print(
-                    f"step {step['name']}: cannot run {command[0]}: {error}",
-                    file=sys.stderr,
-                )
-                return 127
-            if result.returncode != 0:
-                return result.returncode
+    session.chdir(root)
+    for command in step["commands"]:
+        session.run(*command, external=True)
     error = check_coverage_floor(step, root=root)
     if error:
         print(error, file=sys.stderr)
@@ -158,10 +135,10 @@ def run_step(step, root=ROOT):
     return 0
 
 
-def run_manifest(manifest, names=(), include_ci_only=False, root=ROOT):
+def run_manifest(manifest, session, names=(), include_ci_only=False, root=ROOT):
     steps = select_steps(manifest["steps"], names, include_ci_only)
     for step in steps:
-        code = run_step(step, root=root)
+        code = run_step(step, session, root=root)
         if code != 0:
             print(
                 f"verification failed at step {step['name']} (exit {code})",
@@ -172,7 +149,7 @@ def run_manifest(manifest, names=(), include_ci_only=False, root=ROOT):
     return 0
 
 
-def main(argv=None):
+def main(argv=None, session=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
     parser.add_argument(
@@ -197,8 +174,30 @@ def main(argv=None):
             for step in manifest["steps"]:
                 print(f"{step['name']}\t{step['scope']}")
             return 0
+        select_steps(manifest["steps"], args.steps, args.include_ci_only)
+        if session is None:
+            import nox
+
+            original_argv = sys.argv
+            sys.argv = [
+                "nox",
+                "--noxfile",
+                str(ROOT / "noxfile.py"),
+                "--session",
+                "verify",
+                "--",
+                *(sys.argv[1:] if argv is None else argv),
+            ]
+            try:
+                nox.main()
+            except SystemExit as error:
+                return error.code
+            finally:
+                sys.argv = original_argv
+            return 0
         return run_manifest(
             manifest,
+            session,
             names=args.steps,
             include_ci_only=args.include_ci_only,
             root=Path(args.manifest).resolve().parent,
