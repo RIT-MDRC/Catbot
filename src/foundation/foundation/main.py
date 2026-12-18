@@ -334,7 +334,7 @@ class BodyControlNode(Node):
             self._syncing_tuning_parameters = False
         failed = [
             name
-            for name, result in zip(changed, results)
+            for name, result in zip(changed, results, strict=True)
             if not getattr(result, "successful", False)
         ]
         if failed:
@@ -387,138 +387,134 @@ class BodyControlNode(Node):
         )
         return response
 
-    def _motor_command(self, request, response):
-        names = list(request.actuator_names) or self.ordered_motor_names
-        try:
-            validate_motor_command(
-                names,
-                self.actuator_names,
-                request.operation,
-                request.state,
-                getattr(request, "value", 0.0),
-                getattr(request, "accel_value", 0.0),
-            )
-            if request.operation in ("emergency", "fault_stop", "recover") and set(
-                names
-            ) != set(self.actuator_names):
-                raise ValueError("Stop/recovery requires the complete actuator roster")
-            if request.operation == "emergency":
-                self.motion_inhibited = True
-                self.emergency_disarm = True
-            if request.operation == "fault_stop":
-                self.motion_inhibited = True
-                # Never downgrade an explicit e-stop to a holding stop.
-                keep = set() if self.emergency_disarm else self._ready_motor_names()
-                failed = []
-                for name in names:
-                    sent = (
-                        motor_actions.hold_after_fault(name)
-                        if name in keep
-                        else motor_actions.set_axis_state(name, MotorState.IDLE)
-                    )
-                    if not sent:
-                        # Feedback may have changed since the readiness snapshot.
-                        motor_actions.set_axis_state(name, MotorState.IDLE)
-                        failed.append(name)
-                response.success = not failed
-                response.message = (
-                    "motion inhibited; healthy closed-loop axes retained"
-                    if not failed
-                    else "Send failed: " + ", ".join(failed)
-                )
-                return response
-            if request.operation == "recover":
-                allow_hold = not self.emergency_disarm
-                ready = self._ready_motor_names() if allow_hold else set()
-                if any(
-                    not heartbeat_available(
-                        motor_actions.get_state_snapshot(name),
-                        time.monotonic(),
-                        self.heartbeat_timeout_seconds,
-                    )
-                    or (
-                        motor_actions.get_state_snapshot(name).current_state
-                        != MotorState.IDLE
-                        and name not in ready
-                    )
-                    or (
-                        allow_hold
-                        and motor_actions.has_fault(
-                            motor_actions.get_state_snapshot(name)
-                        )
-                    )
-                    for name in names
-                ):
-                    raise ValueError(
-                        "Recovery requires fresh IDLE axes after emergency or healthy "
-                        "closed-loop axes after fault stop; clear actuator faults first"
-                    )
-                self.motion_inhibited = False
-                self.emergency_disarm = False
-                response.success, response.message = (
-                    True,
-                    "motion latch cleared; axis states and targets unchanged",
-                )
-                return response
-            if self.motion_inhibited and (
-                request.operation == "hold"
-                or (
-                    request.operation == "state"
-                    and request.state != int(MotorState.IDLE)
-                )
-            ):
-                raise ValueError("Motion inhibited by emergency; recover first")
-            # Validate the entire batch before issuing any non-idle operation.
-            for name in names:
-                motor = motor_actions.get_state_snapshot(name)
-                if request.operation not in ("idle", "emergency", "clear_errors"):
-                    if not heartbeat_available(
-                        motor, time.monotonic(), self.heartbeat_timeout_seconds
-                    ):
-                        raise ValueError(f"No fresh heartbeat for {name}")
-                    if motor_actions.has_fault(motor):
-                        raise ValueError(f"Axis fault on {name}")
-                    needs_encoder = request.operation in (
-                        "hold",
-                        "trajectory",
-                        "trajectory_cap",
-                        "trajectory_default",
-                    ) or (
-                        request.operation == "state"
-                        and request.state == int(MotorState.CLOSED_LOOP_CONTROL)
-                    )
-                    if needs_encoder and not encoder_available(
-                        motor, time.monotonic(), self.encoder_timeout_seconds
-                    ):
-                        raise ValueError(f"No fresh encoder for {name}")
+    def _motor_command_checked(self, names, request, response):
+        validate_motor_command(
+            names,
+            self.actuator_names,
+            request.operation,
+            request.state,
+            getattr(request, "value", 0.0),
+            getattr(request, "accel_value", 0.0),
+        )
+        if request.operation in ("emergency", "fault_stop", "recover") and set(
+            names
+        ) != set(self.actuator_names):
+            raise ValueError("Stop/recovery requires the complete actuator roster")
+        if request.operation == "emergency":
+            self.motion_inhibited = True
+            self.emergency_disarm = True
+        if request.operation == "fault_stop":
+            self.motion_inhibited = True
+            keep = set() if self.emergency_disarm else self._ready_motor_names()
             failed = []
             for name in names:
-                if request.operation in ("idle", "emergency"):
-                    sent = motor_actions.set_axis_state(name, MotorState.IDLE)
-                elif request.operation == "clear_errors":
-                    sent = motor_actions.clear_error_message(name)
-                elif request.operation == "trajectory":
-                    sent = actuator_actions.configure_trajectory(name)
-                elif request.operation == "trajectory_cap":
-                    self.tuning_reconciler.mark_calibration_capped(name)
-                    sent = actuator_actions.configure_trajectory_capped(
-                        name,
-                        request.value,
-                        getattr(request, "accel_value", 0.0),
-                    )
-                elif request.operation == "trajectory_default":
-                    sent = actuator_actions.configure_trajectory_default(name)
-                    if sent:
-                        self.tuning_reconciler.discard_calibration_capped(name)
-                elif request.operation == "hold":
-                    sent = motor_actions.hold_current_position(name)
-                else:
-                    sent = motor_actions.set_axis_state(name, MotorState(request.state))
+                sent = (
+                    motor_actions.hold_after_fault(name)
+                    if name in keep
+                    else motor_actions.set_axis_state(name, MotorState.IDLE)
+                )
                 if not sent:
+                    motor_actions.set_axis_state(name, MotorState.IDLE)
                     failed.append(name)
             response.success = not failed
             response.message = (
-                "sent" if not failed else "Send failed: " + ", ".join(failed)
+                "motion inhibited; healthy closed-loop axes retained"
+                if not failed
+                else "Send failed: " + ", ".join(failed)
+            )
+            return response
+        if request.operation == "recover":
+            allow_hold = not self.emergency_disarm
+            ready = self._ready_motor_names() if allow_hold else set()
+            if any(
+                not heartbeat_available(
+                    motor_actions.get_state_snapshot(name),
+                    time.monotonic(),
+                    self.heartbeat_timeout_seconds,
+                )
+                or (
+                    motor_actions.get_state_snapshot(name).current_state
+                    != MotorState.IDLE
+                    and name not in ready
+                )
+                or (
+                    allow_hold
+                    and motor_actions.has_fault(motor_actions.get_state_snapshot(name))
+                )
+                for name in names
+            ):
+                raise ValueError(
+                    "Recovery requires fresh IDLE axes after emergency or healthy "
+                    "closed-loop axes after fault stop; clear actuator faults first"
+                )
+            self.motion_inhibited = False
+            self.emergency_disarm = False
+            response.success, response.message = (
+                True,
+                "motion latch cleared; axis states and targets unchanged",
+            )
+            return response
+        if self.motion_inhibited and (
+            request.operation == "hold"
+            or (request.operation == "state" and request.state != int(MotorState.IDLE))
+        ):
+            raise ValueError("Motion inhibited by emergency; recover first")
+        for name in names:
+            motor = motor_actions.get_state_snapshot(name)
+            if request.operation not in ("idle", "emergency", "clear_errors"):
+                if not heartbeat_available(
+                    motor, time.monotonic(), self.heartbeat_timeout_seconds
+                ):
+                    raise ValueError(f"No fresh heartbeat for {name}")
+                if motor_actions.has_fault(motor):
+                    raise ValueError(f"Axis fault on {name}")
+                needs_encoder = request.operation in (
+                    "hold",
+                    "trajectory",
+                    "trajectory_cap",
+                    "trajectory_default",
+                ) or (
+                    request.operation == "state"
+                    and request.state == int(MotorState.CLOSED_LOOP_CONTROL)
+                )
+                if needs_encoder and not encoder_available(
+                    motor, time.monotonic(), self.encoder_timeout_seconds
+                ):
+                    raise ValueError(f"No fresh encoder for {name}")
+        failed = []
+        for name in names:
+            if request.operation in ("idle", "emergency"):
+                sent = motor_actions.set_axis_state(name, MotorState.IDLE)
+            elif request.operation == "clear_errors":
+                sent = motor_actions.clear_error_message(name)
+            elif request.operation == "trajectory":
+                sent = actuator_actions.configure_trajectory(name)
+            elif request.operation == "trajectory_cap":
+                self.tuning_reconciler.mark_calibration_capped(name)
+                sent = actuator_actions.configure_trajectory_capped(
+                    name,
+                    request.value,
+                    getattr(request, "accel_value", 0.0),
+                )
+            elif request.operation == "trajectory_default":
+                sent = actuator_actions.configure_trajectory_default(name)
+                if sent:
+                    self.tuning_reconciler.discard_calibration_capped(name)
+            elif request.operation == "hold":
+                sent = motor_actions.hold_current_position(name)
+            else:
+                sent = motor_actions.set_axis_state(name, MotorState(request.state))
+            if not sent:
+                failed.append(name)
+        response.success = not failed
+        response.message = "sent" if not failed else "Send failed: " + ", ".join(failed)
+        return response
+
+    def _motor_command(self, request, response):
+        names = list(request.actuator_names) or self.ordered_motor_names
+        try:
+            return BodyControlNode._motor_command_checked(
+                self, names, request, response
             )
         except ValueError as error:
             response.success = False
@@ -552,7 +548,8 @@ class BodyControlNode(Node):
     def _execute_restore_commands(commands, *, catch_errors):
         results = {}
         for command in commands:
-            assert isinstance(command, RestoreTrajectoryDefault)
+            if not isinstance(command, RestoreTrajectoryDefault):
+                raise TypeError("restore commands must be RestoreTrajectoryDefault")
             try:
                 results[command.axis] = actuator_actions.configure_trajectory_default(
                     command.axis
@@ -707,28 +704,32 @@ class BodyControlNode(Node):
     def _move_position_callback(self, message: ActuatorPositionCommand) -> None:
         self._position_callback(message, auto_arm=True)
 
+    def _checked_position_targets(self, message, auto_arm):
+        if self.motion_inhibited:
+            raise ValueError("Motion inhibited by emergency; recover first")
+        targets = prepare_position_targets(
+            list(message.actuator_names),
+            list(message.positions_degrees),
+            self.actuator_names,
+            self._ready_motor_names(allow_idle=auto_arm),
+        )
+        for name, _ in targets:
+            motor = motor_actions.get_state_snapshot(name)
+            if motor.current_state not in (
+                (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
+                if auto_arm
+                else (MotorState.CLOSED_LOOP_CONTROL,)
+            ):
+                raise ValueError(
+                    f'Actuator "{name}" is no longer in closed-loop control'
+                )
+        return targets
+
     def _position_callback(
         self, message: ActuatorPositionCommand, *, auto_arm=False
     ) -> None:
         try:
-            if self.motion_inhibited:
-                raise ValueError("Motion inhibited by emergency; recover first")
-            targets = prepare_position_targets(
-                list(message.actuator_names),
-                list(message.positions_degrees),
-                self.actuator_names,
-                self._ready_motor_names(allow_idle=auto_arm),
-            )
-            for name, _ in targets:
-                motor = motor_actions.get_state_snapshot(name)
-                if motor.current_state not in (
-                    (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
-                    if auto_arm
-                    else (MotorState.CLOSED_LOOP_CONTROL,)
-                ):
-                    raise ValueError(
-                        f'Actuator "{name}" is no longer in closed-loop control'
-                    )
+            targets = BodyControlNode._checked_position_targets(self, message, auto_arm)
         except ValueError as error:
             self.get_logger().error(f"Rejected position command: {error}")
             return

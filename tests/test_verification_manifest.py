@@ -10,8 +10,10 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+from nox.command import CommandFailed
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("verify", ROOT / "scripts/verify.py")
@@ -52,7 +54,9 @@ def test_manifest_declares_required_steps():
         if step["name"] != "ros-build"
     )
     assert ["npm", "test"] in step_by_name(manifest, "npm-tests")["commands"]
-    assert "colcon build" in step_by_name(manifest, "ros-build")["shell"]
+    assert step_by_name(manifest, "ros-build")["commands"] == [
+        ["bash", "scripts/verify-ros-build.sh"]
+    ]
 
 
 def test_unit_step_matches_workspace_manifest_inventory():
@@ -75,7 +79,11 @@ def test_unit_step_matches_workspace_manifest_inventory():
 def test_workflow_unit_job_calls_runner_and_ros_job_keeps_colcon():
     workflow = (ROOT / ".github/workflows/policy.yml").read_text()
     assert "scripts/verify.py" in workflow
-    assert "colcon build --base-paths src" in workflow
+    assert "bash scripts/verify-ros-build.sh" in workflow
+    assert (
+        "colcon build --base-paths src"
+        in (ROOT / "scripts/verify-ros-build.sh").read_text()
+    )
     # The workflow must not re-declare the unit test list the
     # verification manifest owns.
     assert "test_odrive_position.py" not in workflow
@@ -102,7 +110,13 @@ def test_failing_step_propagates_nonzero(tmp_path):
         }
     )
     verify.validate_manifest(manifest)
-    assert verify.run_manifest(manifest, root=tmp_path) == 7
+    session = Mock()
+    session.run.side_effect = CommandFailed("exit 7")
+    with pytest.raises(CommandFailed):
+        verify.run_manifest(manifest, session, root=tmp_path)
+    session.run.assert_called_once_with(
+        *manifest["steps"][0]["commands"][0], external=True
+    )
 
 
 def test_missing_or_unknown_command_fails():
@@ -133,13 +147,13 @@ def test_coverage_floor_failure_fails_runner(tmp_path):
         }
     )
     verify.validate_manifest(manifest)
-    assert verify.run_manifest(manifest, root=tmp_path) == 1
+    assert verify.run_manifest(manifest, Mock(), root=tmp_path) == 1
 
     report.write_text(json.dumps({"totals": {"percent_covered": 95.0}}))
-    assert verify.run_manifest(manifest, root=tmp_path) == 0
+    assert verify.run_manifest(manifest, Mock(), root=tmp_path) == 0
 
     report.unlink()
-    assert verify.run_manifest(manifest, root=tmp_path) == 1
+    assert verify.run_manifest(manifest, Mock(), root=tmp_path) == 1
 
 
 def test_duplicate_and_bad_scope_rejected():
@@ -160,3 +174,26 @@ def test_ruff_steps_are_repo_wide():
         assert commands[0][-1] == ".", f"{name} must lint the whole repo"
     ban = step_by_name(manifest, "suppression-ban")["commands"]
     assert ban == [["python3", "scripts/check_suppression_ban.py"]]
+
+
+def test_shell_steps_rejected():
+    with pytest.raises(verify.ManifestError, match="shell is unsupported"):
+        verify.validate_manifest(
+            manifest_with(
+                {
+                    "name": "shell",
+                    "scope": "local",
+                    "shell": "echo unsafe",
+                    "commands": [["echo", "safe"]],
+                }
+            )
+        )
+
+
+def test_command_arguments_are_preserved(tmp_path):
+    session = Mock()
+    command = ["echo", "literal; $(touch injected)", "two words"]
+    manifest = manifest_with({"name": "argv", "scope": "local", "commands": [command]})
+    assert verify.run_manifest(manifest, session, root=tmp_path) == 0
+    session.run.assert_called_once_with(*command, external=True)
+    session.chdir.assert_called_once_with(tmp_path)

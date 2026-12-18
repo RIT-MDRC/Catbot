@@ -63,7 +63,7 @@ class HeartbeatDiagnostics:
         pattern = tuple(a.heartbeat_available for a in message.actuators)
         initial = self.pattern is None
         if self.pattern is not None and pattern != self.pattern:
-            for a, before in zip(message.actuators, self.pattern):
+            for a, before in zip(message.actuators, self.pattern, strict=False):
                 if before != a.heartbeat_available:
                     key = f"{a.actuator_name}:{'restored' if a.heartbeat_available else 'lost'}"
                     self.changes[key] = self.changes.get(key, 0) + 1

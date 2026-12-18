@@ -102,7 +102,7 @@ def prepare_position_targets(
         raise ValueError("Position command contains duplicate actuator names")
 
     targets = []
-    for name, degrees in zip(actuator_names, positions_degrees):
+    for name, degrees in zip(actuator_names, positions_degrees, strict=True):
         if name not in actuators:
             raise ValueError(f'Unknown actuator "{name}"')
         actuator: Actuator | str

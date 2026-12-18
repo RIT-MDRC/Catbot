@@ -56,3 +56,10 @@ acknowledgements, stale-stream emergency disarm, explicit recovery, shutdown,
 and the local calibration batch flow. Foundation hardware and Pi health
 readings are doubled; this does not establish physical motor behavior or
 measured Pi CPU headroom.
+
+Run verification with `uv run --locked --group dev python scripts/verify.py`
+or `uv run --locked --group dev nox -s verify`. Both use Nox sessions with
+the existing locked environment. Runner options (`--list`, repeated `--step`,
+`--manifest`, `--include-ci-only`) follow `--` when invoking Nox directly.
+Manifest commands are argument arrays; ROS setup lives in
+`scripts/verify-ros-build.sh`, shared with the Humble CI job.

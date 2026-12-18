@@ -1,6 +1,7 @@
 import logging
 import re
 from datetime import datetime as d
+from datetime import timezone
 from pathlib import Path
 
 import __main__
@@ -44,7 +45,7 @@ def configure_logger(level: str = "Debug"):
     """
     lvl = map_level(level)
     print(f"Configuring logger {level}...")
-    start_time = d.now().strftime("%Y-%m-%d.%H:%M:%S.%f")
+    start_time = d.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d.%H:%M:%S.%f")
     filename = "foundation." + __main__.__file__.split("/")[-1].split(".")[0]
     log_dir = Path(".log")
     log_dir.mkdir(parents=True, exist_ok=True)

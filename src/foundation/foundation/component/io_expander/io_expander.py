@@ -117,7 +117,7 @@ def parse_io_expander(config: dict) -> IOExpander:
     def on_interrupt():
         logging.getLogger(__name__).info("Interrupt triggered")
         for pin_flag in expander.mcp.int_flag:
-            logging.getLogger(__name__).info(f"pin_flag: {pin_flag}")
+            logging.getLogger(__name__).info("pin_flag: %s", pin_flag)
             if (
                 (device := expander.input_devices[pin_flag])
                 and device.value

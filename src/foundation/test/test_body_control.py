@@ -65,7 +65,7 @@ def clear_component_stores():
         ctx.store.clear()
         ctx.stored_keys.clear()
     yield
-    for ctx, (store, keys) in zip(contexts, snapshots):
+    for ctx, (store, keys) in zip(contexts, snapshots, strict=True):
         ctx.store.clear()
         ctx.store.update(store)
         ctx.stored_keys.clear()

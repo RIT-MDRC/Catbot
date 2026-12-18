@@ -12,11 +12,11 @@ import ast
 import copy
 import json
 import re
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
 from catbot_supervisor_pi.rpi_configuration import RPI_DEFAULTS
+from defusedxml import ElementTree as ET
 from foundation.configuration import FOUNDATION_DEFAULTS
 
 ROOT = Path(__file__).resolve().parents[1]

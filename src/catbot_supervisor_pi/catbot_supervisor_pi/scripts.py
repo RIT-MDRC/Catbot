@@ -543,6 +543,40 @@ class ScriptRunner:
             return
         self.error = message
 
+    def _tick_checked(self, step, now):
+        if self.deadline is None:
+            self.deadline = now + step.timeout
+        if step.complete_at_deadline:
+            if now >= self.deadline:
+                self.index += 1
+                self.deadline = None
+                self._finish_if_done()
+            return
+        if now >= self.deadline:
+            detail = step.describe_timeout(self.context, now)
+            raise RuntimeError(detail or f"Script step timed out: {step.timeout_label}")
+        if step.prompt_text is not None:
+            if self.prompt is None:
+                self.prompt = {"id": uuid4().hex, "text": step.prompt_text}
+            return
+        if not step.is_wait and self.future is None:
+            self.context.before_dispatch(step, now)
+            self.future = step.dispatch(self.context, now)
+        done = (
+            step.satisfied(self.context, now)
+            if step.is_wait
+            else self.future is not None and self.future.done()
+        )
+        if not done:
+            return
+        if self.future is not None:
+            result = self.future.result()
+            if result is None or not result.success:
+                raise RuntimeError(getattr(result, "message", "service failed"))
+        self.index += 1
+        self.deadline = self.future = None
+        self._finish_if_done()
+
     def tick(self, now):
         if not self.active:
             return
@@ -550,39 +584,6 @@ class ScriptRunner:
         if step.cleanup or self._cleanup_started:
             self._cleanup_started = True
         try:
-            if self.deadline is None:
-                self.deadline = now + step.timeout
-            if step.complete_at_deadline:
-                if now >= self.deadline:
-                    self.index += 1
-                    self.deadline = None
-                    self._finish_if_done()
-                return
-            if now >= self.deadline:
-                detail = step.describe_timeout(self.context, now)
-                raise RuntimeError(
-                    detail or f"Script step timed out: {step.timeout_label}"
-                )
-            if step.prompt_text is not None:
-                if self.prompt is None:
-                    self.prompt = {"id": uuid4().hex, "text": step.prompt_text}
-                return
-            if not step.is_wait and self.future is None:
-                self.context.before_dispatch(step, now)
-                self.future = step.dispatch(self.context, now)
-            done = (
-                step.satisfied(self.context, now)
-                if step.is_wait
-                else self.future is not None and self.future.done()
-            )
-            if not done:
-                return
-            if self.future is not None:
-                result = self.future.result()
-                if result is None or not result.success:
-                    raise RuntimeError(getattr(result, "message", "service failed"))
-            self.index += 1
-            self.deadline = self.future = None
-            self._finish_if_done()
+            self._tick_checked(step, now)
         except (RuntimeError, ValueError, OSError, KeyError) as error:
             self._fail(str(error))

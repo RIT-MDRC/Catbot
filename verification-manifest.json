@@ -149,7 +149,12 @@
     {
       "name": "ros-build",
       "scope": "ci-only",
-      "shell": "source /opt/ros/humble/setup.bash && colcon build --base-paths src --cmake-args -DBUILD_TESTING=OFF"
+      "commands": [
+        [
+          "bash",
+          "scripts/verify-ros-build.sh"
+        ]
+      ]
     }
   ]
 }

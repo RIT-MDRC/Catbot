@@ -63,7 +63,7 @@ def parse_output_device(config):
         (DigitalOutputDevice) the new output device
     """
     if not isinstance(config, int):
-        raise ValueError("Must be a pin number. Got " + str(config))
+        raise TypeError("Must be a pin number. Got " + str(config))
     if is_dev():
         return FakeDigitalOutputDevice(config)
     else:
@@ -107,7 +107,7 @@ Example:
 @device_parser
 def parse_valve(attribute: int):
     if not isinstance(attribute, int):
-        raise ValueError("Must be a pin number. Got " + str(attribute))
+        raise TypeError("Must be a pin number. Got " + str(attribute))
     if is_dev():
         return FakeDigitalOutputDevice(attribute)
     else:
@@ -146,7 +146,7 @@ valve_action, valve_parser = create_output_device_component("valve")
 @valve_parser
 def parse_valve(arribute: int):
     if not isinstance(arribute, int):
-        raise ValueError("Must be a pin number. Got " + str(arribute))
+        raise TypeError("Must be a pin number. Got " + str(arribute))
     if is_dev():
         return FakeDigitalOutputDevice(arribute)
     else:
@@ -235,7 +235,7 @@ device_action, device_parser = create_device_store(
 @device_parser
 def parse_valve(config):
     if not isinstance(config, int):
-        raise ValueError("Must be a pin number. Got " + str(config))
+        raise TypeError("Must be a pin number. Got " + str(config))
     if is_dev():
         return FakeDigitalOutputDevice(config)
     else:
