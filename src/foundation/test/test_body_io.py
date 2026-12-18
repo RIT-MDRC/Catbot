@@ -2,12 +2,16 @@
 
 import importlib.util
 import json
+import math
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
+from mapping_fixture import profile_values
+
+from catbot_description import load_profile, profile_hash
 
 
 @pytest.fixture
@@ -256,7 +260,6 @@ def test_readiness_still_rejects_stale_invalid_or_faulted_feedback(
 def test_position_publisher_keeps_roster_and_logs_conversion_failure_once(
     body_io, monkeypatch
 ):
-    import math
 
     module, node, _ = body_io
     monkeypatch.setattr(
@@ -620,7 +623,7 @@ def test_main_disarms_and_closes_can_before_context_shutdown(
     def spin(_):
         if exit_kind == "external_shutdown":
             context["ok"] = False
-            raise module.ExternalShutdownException()
+            raise module.ExternalShutdownException
         module.signal.raise_signal(getattr(module.signal, exit_kind))
 
     def shutdown():
@@ -651,7 +654,7 @@ def test_main_disarms_and_closes_can_before_context_shutdown(
 
 def test_tuning_validates_whole_batch_before_can(body_io, monkeypatch):
     module, node = body_io[:2]
-    node.get_logger = lambda: Mock()
+    node.get_logger = Mock
     set_axes(module, node, ("a",), speed=1.0, accel=1.0)
     speed = Mock(return_value=True)
     monkeypatch.setattr(module.actuator_actions, "set_trajectory_speed", speed)
@@ -670,7 +673,7 @@ def test_tuning_validates_whole_batch_before_can(body_io, monkeypatch):
 
 def test_operator_tuning_rejects_unexpected_restore_command(body_io, monkeypatch):
     module, node = body_io[:2]
-    node.get_logger = lambda: Mock()
+    node.get_logger = Mock
     set_axes(module, node, ("a",), speed=1.0, accel=1.0)
     speed = Mock(return_value=True)
     acceleration = Mock(return_value=True)
@@ -707,7 +710,7 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
     body_io, monkeypatch
 ):
     module, node = body_io[:2]
-    node.get_logger = lambda: Mock()
+    node.get_logger = Mock
     set_axes(
         module,
         node,
@@ -745,7 +748,7 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
 
 def test_group_speed_failure_reports_partial_can_writes(body_io, monkeypatch):
     module, node = body_io[:2]
-    node.get_logger = lambda: Mock()
+    node.get_logger = Mock
     set_axes(module, node, module.JOINT_GROUPS["knee"])
     send = Mock(side_effect=[True, False])
     monkeypatch.setattr(module.actuator_actions, "set_trajectory_speed", send)
@@ -830,9 +833,6 @@ def test_reboot_uses_configured_sparse_axis_board_group(body_io, monkeypatch):
 
 @pytest.fixture
 def wired_profile():
-    from mapping_fixture import profile_values
-
-    from catbot_description import load_profile
 
     profile = profile_values()
     profile["foundation"] = {
@@ -844,7 +844,6 @@ def wired_profile():
 def test_profile_is_configured_before_its_hash_is_published(
     body_io, monkeypatch, wired_profile
 ):
-    from catbot_description import profile_hash
 
     module, node, _ = body_io
     profile = wired_profile

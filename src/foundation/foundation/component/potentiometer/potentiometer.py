@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 
 from state_management import (
@@ -42,7 +43,7 @@ def parse_potentiometer(config: dict):
     """
     if isinstance(config, str):
         config = {"input_device": config}
-    print(config)
+    logging.getLogger(__name__).debug("potentiometer config: %s", config)
     pot = Potentiometer(**config)
     pot.cached_data = (
         pot.cached_data if pot.cached_data is not None else create_cached_data(pot)

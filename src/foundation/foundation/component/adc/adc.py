@@ -50,7 +50,6 @@ class ADC:
         :param register: list = register to read from
         :return: int = value read
         """
-        # print(str(self.address) + " {0:08b}".format(register))
         write = i2c_msg.write(self.address, [register])
         read = i2c_msg.read(self.address, 2)
         return smbus_actions.i2c_rdwr(self.i2c, write, read)  # [[write data], [0,0]]
@@ -102,15 +101,15 @@ def parse_adc(config: dict):
         register: int = 1 << 3 | channel_to_adc_addr(addr)
         register = (register << 2) | power_down  # 2 power down bits
         register = register << 2  # 2 unused bits
-        analogDevice = ADCAnalogInputDevice(adc, register)
+        analog_device = ADCAnalogInputDevice(adc, register)
         register_device(
-            analog_input_device_ctx, f"{adc._identifier}.{name}", analogDevice
+            analog_input_device_ctx, f"{adc._identifier}.{name}", analog_device
         )
         logging.getLogger(__name__).info(
             "Created analog input device %s with address %s: %s",
             name,
             f"{register:08b}",
-            analogDevice,
+            analog_device,
         )
     return adc
 

@@ -2,6 +2,7 @@ from concurrent.futures import Future
 from types import SimpleNamespace
 
 import pytest
+from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import (
     ScriptFactory,
     ScriptRunner,
@@ -177,7 +178,6 @@ def test_builtin_arming_never_reconfigures_or_overwrites_motor_targets(name):
 
 
 def test_calibration_speed_cap_comes_from_operational_settings():
-    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 
     names = tuple(
         f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
@@ -190,7 +190,6 @@ def test_calibration_speed_cap_comes_from_operational_settings():
 
 
 def test_calibration_accel_cap_comes_from_operational_settings():
-    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 
     names = tuple(
         f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
@@ -318,9 +317,7 @@ def test_script_registry_and_axis_order_are_extensible(monkeypatch):
 
     monkeypatch.setattr(
         "catbot_supervisor_pi.scripts.entry_points",
-        lambda **kwargs: [
-            SimpleNamespace(name="custom", load=lambda: CustomScriptFactory())
-        ],
+        lambda **kwargs: [SimpleNamespace(name="custom", load=CustomScriptFactory)],
     )
     scripts = registry()
     assert isinstance(scripts["custom"], ScriptFactory)
@@ -440,7 +437,6 @@ def test_enable_policy_steps_never_restart_a_present_policy():
 
 
 def _enable_runner(policy_present, ready, dispatched):
-    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 
     context = FakeStepContext()
     context.ready = ready
@@ -512,7 +508,6 @@ def test_zero_scripts_target_selected_motor_and_wait_for_settled_feedback():
     names = tuple(
         f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
     )
-    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 
     settings = OperationalSettings(
         zero_ready_timeout_seconds=6.0, position_move_timeout_seconds=9.0

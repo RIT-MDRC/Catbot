@@ -14,19 +14,29 @@ select = [
     "I", "UP", "RUF",
     "B", "BLE", "S", "TRY", "DTZ", "LOG", "G",
     "E", "W", "F", "SIM", "RET", "PIE", "C4", "ISC", "ICN", "PERF", "FURB", "A",
+    "N", "PLC", "PLW", "SLF", "ERA", "TD", "FIX001", "FIX003", "FIX004",
+    "T20", "PTH", "TC", "RSE",
 ]
 ignore = ["TRY003"]
 
 [lint.per-file-ignores]
-"tests/**" = ["S101"]
-"**/test_*.py" = ["S101"]
-"**/test/**" = ["S101"]
+"tests/**" = ["S101", "T20", "SLF"]
+"**/test_*.py" = ["S101", "T20", "SLF"]
+"**/test/**" = ["S101", "T20", "SLF"]
 "src/foundation/foundation/main.py" = ["BLE001"]
 "src/catbot_supervisor_pi/catbot_supervisor_pi/node.py" = ["BLE001"]
+"src/foundation/foundation/component/adc/adc.py" = ["SLF001"]
 "src/foundation/test/test_actuator.py" = ["E402"]
 "src/foundation/test/test_body_control.py" = ["E402"]
 "src/foundation/test/test_body_state.py" = ["E402"]
 "src/foundation/test/test_device_identifier.py" = ["E402"]
-"src/foundation/test/test_odrive_position.py" = ["E402"]
+"src/foundation/test/test_odrive_position.py" = ["E402", "PLC0415"]
 "src/foundation/test/test_tuning_reconciler.py" = ["E402"]
 "src/foundation/foundation/component/motor/pin/speed_pin.py" = ["A001"]
+"scripts/verify.py" = ["T20", "PLC0415"]
+"scripts/check_suppression_ban.py" = ["T20"]
+"src/foundation/foundation/component/motor/odrive_motor.py" = ["N802", "N815"]
+"src/foundation/foundation/component/can/can_bus.py" = ["N815"]
+"src/foundation/foundation/component/io_expander/io_expander.py" = ["SLF001"]
+"src/foundation/foundation/component/latch/latch.py" = ["SLF001"]
+"src/foundation/foundation/state_management/_device.py" = ["SLF001"]

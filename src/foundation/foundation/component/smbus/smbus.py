@@ -1,3 +1,4 @@
+import logging
 from typing import Annotated
 
 from state_management import (
@@ -79,13 +80,13 @@ def i2c_wrrd(smbus2: SMBus, address, write_data, read_length) -> list:
     """
     try:
         smbus2.write_byte_data(address, 0, write_data)
-    except OSError as e:
-        print(f"error: {e}")
+    except OSError:
+        logging.getLogger(__name__).exception("smbus write failed")
 
     try:
         return smbus2.read_byte_data(address, read_length)
-    except OSError as e:
-        print(f"error: {e}")
+    except OSError:
+        logging.getLogger(__name__).exception("smbus read failed")
 
 
 @device_action(ctx)
