@@ -6,13 +6,11 @@ from catbot_supervisor.script_errors import ERROR_FIELDS
 
 def recovery_axes(body, names):
     if not names or set(body) != set(names):
-        msg = "Recovery requires the complete actuator state roster"
-        raise ValueError(msg)
+        raise ValueError("Recovery requires the complete actuator state roster")
     for name in names:
         state = body[name]
         if not state.heartbeat_available:
-            msg = f"Recovery requires a fresh heartbeat: {name}"
-            raise ValueError(msg)
+            raise ValueError(f"Recovery requires a fresh heartbeat: {name}")
         if state.axis_state not in (
             MotorState.IDLE,
             MotorState.CLOSED_LOOP_CONTROL,
@@ -20,6 +18,5 @@ def recovery_axes(body, names):
             any(getattr(state, field) for field in ERROR_FIELDS)
             and state.axis_state != MotorState.IDLE
         ):
-            msg = f"Fault clearing requires a stopped axis: {name}"
-            raise ValueError(msg)
+            raise ValueError(f"Fault clearing requires a stopped axis: {name}")
     return tuple(names)

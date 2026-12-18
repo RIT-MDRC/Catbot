@@ -36,8 +36,7 @@ ODRIVE_CAN_DB = cast(
 )
 
 if ODRIVE_CAN_DB.get_message_by_name("Heartbeat").frame_id != HEARTBEAT_COMMAND:
-    msg = "Heartbeat command does not match the configured DBC"
-    raise ValueError(msg)
+    raise ValueError("Heartbeat command does not match the configured DBC")
 
 
 @device
@@ -87,8 +86,7 @@ class ODriveMotor:
         if type(self.axisID) is not int or not 0 <= self.axisID < (
             1 << (11 - COMMAND_BITS)
         ):
-            msg = "CAN axisID is outside the configured standard-ID layout"
-            raise ValueError(msg)
+            raise ValueError("CAN axisID is outside the configured standard-ID layout")
         can_actions.add_listener(
             self.bus, self.axisID, lambda msg: read_message(self, msg)
         )
@@ -304,8 +302,7 @@ def validate_feedback_timeouts(heartbeat, encoder, arm):
             or not math.isfinite(value)
             or value <= 0
         ):
-            msg = f"{name} timeout must be positive and finite"
-            raise ValueError(msg)
+            raise ValueError(f"{name} timeout must be positive and finite")
 
 
 @device_action(ctx)
@@ -325,8 +322,7 @@ def set_encoder_log_period(motor: ODriveMotor, period_seconds: float):
         or not math.isfinite(period_seconds)
         or period_seconds <= 0
     ):
-        msg = "encoder_log_period_seconds must be positive and finite"
-        raise ValueError(msg)
+        raise ValueError("encoder_log_period_seconds must be positive and finite")
     motor.encoder_log_period_seconds = period_seconds
 
 
@@ -357,8 +353,9 @@ def get_state_snapshot(motor: ODriveMotor) -> ODriveMotorState:
 def set_position_bounds(motor: ODriveMotor, minimum: float, maximum: float) -> None:
     """Set validated raw position bounds for an actuator-owned motor."""
     if motor.position_min is not None or motor.position_max is not None:
-        msg = "actuator-referenced ODrive motors may not define raw position bounds"
-        raise ValueError(msg)
+        raise ValueError(
+            "actuator-referenced ODrive motors may not define raw position bounds"
+        )
     motor.position_min, motor.position_max = sorted((minimum, maximum))
 
 
@@ -776,8 +773,7 @@ def set_controller_gains(
 ) -> bool:
     """ODrive 0.5.6 cascaded position/velocity gains; no mode or arming changes."""
     if any(not math.isfinite(v) or v < 0 for v in (position, velocity, integrator)):
-        msg = "controller gains must be finite and nonnegative"
-        raise ValueError(msg)
+        raise ValueError("controller gains must be finite and nonnegative")
     return send_message(motor, "Set_Pos_Gain", {"Pos_Gain": position}) and send_message(
         motor,
         "Set_Vel_Gains",

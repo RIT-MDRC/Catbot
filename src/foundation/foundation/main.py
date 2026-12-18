@@ -222,8 +222,7 @@ class BodyControlNode(Node):
                 or not math.isfinite(value)
                 or value <= 0
             ):
-                msg = f"{name} must be positive and finite"
-                raise ValueError(msg)
+                raise ValueError(f"{name} must be positive and finite")
             values[name] = value
         for name, value in values.items():
             setattr(self, name, value)
@@ -296,8 +295,7 @@ class BodyControlNode(Node):
                 )
                 parameter = f"{command.axis}.accel_motor_turns_s2"
             else:
-                msg = f"Unexpected tuning command: {command!r}"
-                raise TypeError(msg)
+                raise TypeError(f"Unexpected tuning command: {command!r}")
             if not sent:
                 return parameter
         return None
@@ -401,8 +399,7 @@ class BodyControlNode(Node):
         if request.operation in ("emergency", "fault_stop", "recover") and set(
             names
         ) != set(self.actuator_names):
-            msg = "Stop/recovery requires the complete actuator roster"
-            raise ValueError(msg)
+            raise ValueError("Stop/recovery requires the complete actuator roster")
         if request.operation == "emergency":
             self.motion_inhibited = True
             self.emergency_disarm = True
@@ -446,11 +443,10 @@ class BodyControlNode(Node):
                 )
                 for name in names
             ):
-                msg = (
+                raise ValueError(
                     "Recovery requires fresh IDLE axes after emergency or healthy "
                     "closed-loop axes after fault stop; clear actuator faults first"
                 )
-                raise ValueError(msg)
             self.motion_inhibited = False
             self.emergency_disarm = False
             response.success, response.message = (
@@ -462,19 +458,16 @@ class BodyControlNode(Node):
             request.operation == "hold"
             or (request.operation == "state" and request.state != int(MotorState.IDLE))
         ):
-            msg = "Motion inhibited by emergency; recover first"
-            raise ValueError(msg)
+            raise ValueError("Motion inhibited by emergency; recover first")
         for name in names:
             motor = motor_actions.get_state_snapshot(name)
             if request.operation not in ("idle", "emergency", "clear_errors"):
                 if not heartbeat_available(
                     motor, time.monotonic(), self.heartbeat_timeout_seconds
                 ):
-                    msg = f"No fresh heartbeat for {name}"
-                    raise ValueError(msg)
+                    raise ValueError(f"No fresh heartbeat for {name}")
                 if motor_actions.has_fault(motor):
-                    msg = f"Axis fault on {name}"
-                    raise ValueError(msg)
+                    raise ValueError(f"Axis fault on {name}")
                 needs_encoder = request.operation in (
                     "hold",
                     "trajectory",
@@ -487,8 +480,7 @@ class BodyControlNode(Node):
                 if needs_encoder and not encoder_available(
                     motor, time.monotonic(), self.encoder_timeout_seconds
                 ):
-                    msg = f"No fresh encoder for {name}"
-                    raise ValueError(msg)
+                    raise ValueError(f"No fresh encoder for {name}")
         failed = []
         for name in names:
             if request.operation in ("idle", "emergency"):
@@ -557,8 +549,7 @@ class BodyControlNode(Node):
         results = {}
         for command in commands:
             if not isinstance(command, RestoreTrajectoryDefault):
-                msg = "restore commands must be RestoreTrajectoryDefault"
-                raise TypeError(msg)
+                raise TypeError("restore commands must be RestoreTrajectoryDefault")
             try:
                 results[command.axis] = actuator_actions.configure_trajectory_default(
                     command.axis
@@ -715,8 +706,7 @@ class BodyControlNode(Node):
 
     def _checked_position_targets(self, message, auto_arm):
         if self.motion_inhibited:
-            msg = "Motion inhibited by emergency; recover first"
-            raise ValueError(msg)
+            raise ValueError("Motion inhibited by emergency; recover first")
         targets = prepare_position_targets(
             list(message.actuator_names),
             list(message.positions_degrees),
@@ -730,8 +720,9 @@ class BodyControlNode(Node):
                 if auto_arm
                 else (MotorState.CLOSED_LOOP_CONTROL,)
             ):
-                msg = f'Actuator "{name}" is no longer in closed-loop control'
-                raise ValueError(msg)
+                raise ValueError(
+                    f'Actuator "{name}" is no longer in closed-loop control'
+                )
         return targets
 
     def _position_callback(

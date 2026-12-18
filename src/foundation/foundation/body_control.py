@@ -18,8 +18,7 @@ def validate_motor_command(
         or len(names) != len(set(names))
         or any(n not in configured for n in names)
     ):
-        msg = "Motor command requires unique configured actuator names"
-        raise ValueError(msg)
+        raise ValueError("Motor command requires unique configured actuator names")
     if operation not in {
         "idle",
         "emergency",
@@ -32,21 +31,18 @@ def validate_motor_command(
         "hold",
         "state",
     }:
-        msg = "Unknown immediate motor operation"
-        raise ValueError(msg)
+        raise ValueError("Unknown immediate motor operation")
     if operation == "trajectory_cap":
         if not math.isfinite(value) or value <= 0:
-            msg = "trajectory_cap requires a finite positive speed cap"
-            raise ValueError(msg)
+            raise ValueError("trajectory_cap requires a finite positive speed cap")
         if accel_value != 0.0 and (not math.isfinite(accel_value) or accel_value <= 0):
-            msg = "trajectory_cap acceleration cap must be finite and positive"
-            raise ValueError(msg)
+            raise ValueError(
+                "trajectory_cap acceleration cap must be finite and positive"
+            )
     elif value != 0.0:
-        msg = "Motor command value is only used by trajectory_cap"
-        raise ValueError(msg)
+        raise ValueError("Motor command value is only used by trajectory_cap")
     elif accel_value != 0.0:
-        msg = "Motor command accel_value is only used by trajectory_cap"
-        raise ValueError(msg)
+        raise ValueError("Motor command accel_value is only used by trajectory_cap")
     if operation == "state" and state not in {
         int(MotorState.IDLE),
         int(MotorState.CLOSED_LOOP_CONTROL),
@@ -54,8 +50,7 @@ def validate_motor_command(
         int(MotorState.MOTOR_CALIBRATION),
         int(MotorState.FULL_CALIBRATION_SEQUENCE),
     }:
-        msg = "Unsupported explicit motor state"
-        raise ValueError(msg)
+        raise ValueError("Unsupported explicit motor state")
 
 
 def actuators_by_axis_id(
@@ -74,8 +69,7 @@ def actuators_by_axis_id(
         for _, actuator in ordered
     ]
     if len(axis_ids) != len(set(axis_ids)):
-        msg = "Configured ODrive CAN axis IDs must be unique"
-        raise ValueError(msg)
+        raise ValueError("Configured ODrive CAN axis IDs must be unique")
     return ordered
 
 
@@ -87,8 +81,7 @@ def actuator_names_by_axis_id(actuator_names: Collection[str]) -> list[str]:
     )
     axis_ids = [motor_actions.get_state_snapshot(name).axis_id for name in ordered]
     if len(axis_ids) != len(set(axis_ids)):
-        msg = "Configured ODrive CAN axis IDs must be unique"
-        raise ValueError(msg)
+        raise ValueError("Configured ODrive CAN axis IDs must be unique")
     return ordered
 
 
@@ -100,20 +93,18 @@ def prepare_position_targets(
 ) -> list[tuple[str, float]]:
     """Validate a sparse command completely before returning logical targets."""
     if not actuator_names:
-        msg = "Position command must name at least one actuator"
-        raise ValueError(msg)
+        raise ValueError("Position command must name at least one actuator")
     if len(actuator_names) != len(positions_degrees):
-        msg = "actuator_names and positions_degrees must have the same length"
-        raise ValueError(msg)
+        raise ValueError(
+            "actuator_names and positions_degrees must have the same length"
+        )
     if len(actuator_names) != len(set(actuator_names)):
-        msg = "Position command contains duplicate actuator names"
-        raise ValueError(msg)
+        raise ValueError("Position command contains duplicate actuator names")
 
     targets = []
     for name, degrees in zip(actuator_names, positions_degrees, strict=True):
         if name not in actuators:
-            msg = f'Unknown actuator "{name}"'
-            raise ValueError(msg)
+            raise ValueError(f'Unknown actuator "{name}"')
         actuator: Actuator | str
         if isinstance(actuators, Mapping):
             actuator = actuators[name]
@@ -122,21 +113,19 @@ def prepare_position_targets(
             actuator = name
             motor_name = name
         if name not in ready_actuator_names:
-            msg = f'Actuator "{name}" is not ready for position control'
-            raise ValueError(msg)
+            raise ValueError(f'Actuator "{name}" is not ready for position control')
         motor = motor_actions.get_state_snapshot(motor_name)
         if motor.axis_error:
-            msg = f'Actuator "{name}" has ODrive axis error 0x{motor.axis_error:x}'
-            raise ValueError(msg)
+            raise ValueError(
+                f'Actuator "{name}" has ODrive axis error 0x{motor.axis_error:x}'
+            )
         if not math.isfinite(degrees):
-            msg = f'Actuator "{name}" has a non-finite position'
-            raise ValueError(msg)
+            raise ValueError(f'Actuator "{name}" has a non-finite position')
 
         try:
             actuator_actions.validate_target_position(actuator, degrees)
         except ValueError as error:
-            msg = f'Actuator "{name}" {error}'
-            raise ValueError(msg) from error
+            raise ValueError(f'Actuator "{name}" {error}') from error
         targets.append((name, degrees))
 
     return targets

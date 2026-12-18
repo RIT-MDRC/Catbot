@@ -382,8 +382,7 @@ def test_parse_angle_degrees_rejects_empty_invalid_and_non_finite_values() -> No
         except ValueError:
             pass
         else:
-            msg = f"invalid angle was accepted: {invalid_value}"
-            raise AssertionError(msg)
+            raise AssertionError(f"invalid angle was accepted: {invalid_value}")
 
 
 def test_position_target_degrees_supports_absolute_and_relative_commands() -> None:

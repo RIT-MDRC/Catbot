@@ -82,8 +82,7 @@ ctx = create_context("io_expander", IOExpander)
 @device_parser(ctx)
 def parse_io_expander(config: dict) -> IOExpander:
     if not "address" in config:
-        msg = "Missing address in config (io_expander.address)"
-        raise ValueError(msg)
+        raise ValueError("Missing address in config (io_expander.address)")
 
     hex_addr = int(config["address"], 16)
     mcp = MCP23017(busio.I2C(board.SCL, board.SDA), address=hex_addr)

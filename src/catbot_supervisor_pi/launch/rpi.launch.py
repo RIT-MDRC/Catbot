@@ -25,8 +25,7 @@ def nodes(context):
     names = mapping["actuator_names"]
     spec = find_spec("foundation")
     if spec is None or spec.origin is None:
-        msg = "Build and source Foundation before launching"
-        raise RuntimeError(msg)
+        raise RuntimeError("Build and source Foundation before launching")
     hardware_path = Path(
         LaunchConfiguration("hardware_config_file").perform(context)
         or Path(spec.origin).parent / "pinconfig.json"

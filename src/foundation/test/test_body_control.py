@@ -84,8 +84,7 @@ def test_duplicate_axis_ids_are_rejected() -> None:
     except ValueError as error:
         assert "unique" in str(error)
     else:
-        msg = "duplicate CAN axis IDs were accepted"
-        raise AssertionError(msg)
+        raise AssertionError("duplicate CAN axis IDs were accepted")
 
 
 def test_sparse_command_only_returns_named_actuators() -> None:
@@ -127,8 +126,7 @@ def test_invalid_sparse_commands_are_rejected_before_targets_are_returned() -> N
             prepare_position_targets(names, positions, motors, {"bra"})
         except ValueError:
             continue
-        msg = f"invalid command was accepted: {names}, {positions}"
-        raise AssertionError(msg)
+        raise AssertionError(f"invalid command was accepted: {names}, {positions}")
 
 
 def test_unready_or_faulted_requested_actuator_is_rejected() -> None:
@@ -139,8 +137,7 @@ def test_unready_or_faulted_requested_actuator_is_rejected() -> None:
             prepare_position_targets(["bra"], [0.0], motors, ready)
         except ValueError:
             continue
-        msg = "unready or faulted actuator was accepted"
-        raise AssertionError(msg)
+        raise AssertionError("unready or faulted actuator was accepted")
 
 
 @pytest.mark.parametrize(

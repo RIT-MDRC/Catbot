@@ -229,12 +229,12 @@ def registry(settings: OperationalSettings | None = None):
             scripts[f"zero_{axis}"] = ZeroAxisScriptFactory(configured, axis)
     for plugin in entry_points(group="catbot_supervisor.scripts"):
         if plugin.name in scripts:
-            msg = f"Script already registered: {plugin.name}"
-            raise ValueError(msg)
+            raise ValueError(f"Script already registered: {plugin.name}")
         factory = plugin.load()
         if not isinstance(factory, ScriptFactory):
-            msg = f"Script plugin must load to a ScriptFactory instance: {plugin.name}"
-            raise TypeError(msg)
+            raise TypeError(
+                f"Script plugin must load to a ScriptFactory instance: {plugin.name}"
+            )
         scripts[plugin.name] = factory
     return scripts
 
@@ -263,8 +263,7 @@ def zero_position(names, selected):
         or len(set(selected)) != len(selected)
         or not set(selected).issubset(names)
     ):
-        msg = "Zero position requires distinct configured actuator names"
-        raise ValueError(msg)
+        raise ValueError("Zero position requires distinct configured actuator names")
     zero = (0.0,) * len(selected)
     return [
         WaitReadyStep(
@@ -299,16 +298,14 @@ def calibrate_robot(
         or not math.isfinite(speed_cap_motor_turns_s)
         or speed_cap_motor_turns_s <= 0
     ):
-        msg = "Calibration speed cap must be finite and positive"
-        raise ValueError(msg)
+        raise ValueError("Calibration speed cap must be finite and positive")
     if (
         isinstance(accel_cap_motor_turns_s2, bool)
         or not isinstance(accel_cap_motor_turns_s2, (int, float))
         or not math.isfinite(accel_cap_motor_turns_s2)
         or accel_cap_motor_turns_s2 <= 0
     ):
-        msg = "Calibration acceleration cap must be finite and positive"
-        raise ValueError(msg)
+        raise ValueError("Calibration acceleration cap must be finite and positive")
     groups = (
         ("flk", "frk", "blk", "brk", "flf", "frf", "blf", "brf"),
         ("bla", "bra"),
@@ -316,8 +313,9 @@ def calibrate_robot(
     )
     required = {name for group in groups for name in group}
     if len(names) != len(required) or set(names) != required:
-        msg = "Robot calibration requires the complete standard 12-actuator roster"
-        raise ValueError(msg)
+        raise ValueError(
+            "Robot calibration requires the complete standard 12-actuator roster"
+        )
     steps = [
         # Push Foundation's trajectory config to every drive first, with the
         # speed and acceleration capped: CANSimple cannot read the drives'
@@ -377,8 +375,7 @@ def home_robot(names, *, front_flexion_degrees=30.0):
         ("fla", "fra", "bla", "bra"),
     )
     if set(names) != {name for group in groups for name in group}:
-        msg = "home_robot requires the complete standard 12-actuator roster"
-        raise ValueError(msg)
+        raise ValueError("home_robot requires the complete standard 12-actuator roster")
     steps = [MotorStep("idle"), WaitStateStep(state=MotorState.IDLE)]
     for index, group in enumerate(groups):
         if index == 1:
@@ -515,11 +512,9 @@ class ScriptRunner:
 
     def respond(self, token, now):
         if not self.active or self.prompt is None or token != self.prompt["id"]:
-            msg = "No matching operator prompt"
-            raise ValueError(msg)
+            raise ValueError("No matching operator prompt")
         if self.deadline is None or now >= self.deadline:
-            msg = "Operator prompt expired"
-            raise ValueError(msg)
+            raise ValueError("Operator prompt expired")
         self.index += 1
         self.deadline = self.future = self.prompt = None
         self._finish_if_done()
