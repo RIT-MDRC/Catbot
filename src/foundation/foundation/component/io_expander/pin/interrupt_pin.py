@@ -1,8 +1,12 @@
+from typing import Annotated
+
 from gpiozero import DigitalInputDevice
-from state_management import create_masked_context, device_action
+from state_management import Identifier, create_masked_context, device_action
 from state_management.generic_devices.generic_devices import input_device_ctx
 
 ctx = create_masked_context(input_device_ctx, "expander_interrupt")
+
+InterruptPin = Annotated[DigitalInputDevice, Identifier(ctx)]
 
 
 @device_action(ctx)

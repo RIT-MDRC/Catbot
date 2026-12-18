@@ -1,2 +1,18 @@
 target-version = "py310"
-extend-exclude = ["external", "src/zed-ros2-wrapper"]
+line-length = 88
+extend-exclude = [
+    "external",
+    "src/zed-ros2-wrapper",
+    "src/catbot_description",
+    "src/catbot_interfaces",
+    "src/catbot_supervisor",
+    "src/foundation/foundation/samples",
+]
+
+[lint]
+select = ["I", "UP", "RUF"]
+
+[lint.per-file-ignores]
+"tests/**" = ["S101", "T20", "ANN", "D", "PLR", "SLF"]
+"**/test_*.py" = ["S101", "T20", "ANN", "D", "PLR", "SLF"]
+"**/test/**" = ["S101", "T20", "ANN", "D", "PLR", "SLF"]

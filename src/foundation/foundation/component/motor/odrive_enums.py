@@ -1,6 +1,17 @@
 from enum import IntFlag
 
-from catbot_description.protocol import ControlMode, InputMode, MotorState  # noqa: F401
+from catbot_description.protocol import ControlMode, InputMode, MotorState
+
+__all__ = [
+    "AxisError",
+    "ControlMode",
+    "ControllerError",
+    "EncoderError",
+    "InputMode",
+    "MotorError",
+    "MotorState",
+    "SensorlessError",
+]
 
 
 class AxisError(IntFlag):

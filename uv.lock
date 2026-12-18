@@ -234,8 +234,8 @@ dev = [
     { name = "black", specifier = ">=24.10,<27" },
     { name = "pytest", specifier = ">=8,<10" },
     { name = "pytest-cov", specifier = ">=6,<8" },
-    { name = "ruff", specifier = ">=0.17.4" },
-    { name = "ty", specifier = ">=0.0.99" },
+    { name = "ruff", specifier = "==0.17.4" },
+    { name = "ty", specifier = "==0.0.99" },
 ]
 ros-intellisense = [
     { name = "common-interfaces-intellisense", specifier = ">=0.1.0" },

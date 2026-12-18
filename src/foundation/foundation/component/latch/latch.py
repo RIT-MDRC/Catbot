@@ -7,11 +7,10 @@ from state_management import (
     create_generic_context,
     device,
     device_parser,
-    identifier,
     output_device_ctx,
     register_device,
 )
-from state_management.utils.deviceMock import value_change
+from state_management.utils.device_mock import value_change
 
 from .pin import latch_pin_actions
 
@@ -76,13 +75,13 @@ class VirtualDigitalOutputDevice:
 @dataclass
 class Latch:
     pins: dict[str, int]
+    data: latch_pin_actions.DataPin
+    enab: latch_pin_actions.EnabPin
+    addr_1: latch_pin_actions.AddrPin
+    addr_2: latch_pin_actions.AddrPin
+    addr_3: latch_pin_actions.AddrPin
     queue: list[tuple[str, int]] = field(default_factory=list)
     lock: bool = False
-    data: DigitalOutputDevice = identifier(latch_pin_actions.data_pin_ctx)  # noqa: RUF009 - framework parser identifier
-    enab: DigitalOutputDevice = identifier(latch_pin_actions.enab_pin_ctx)  # noqa: RUF009 - framework parser identifier
-    addr_1: DigitalOutputDevice = identifier(latch_pin_actions.addr_pin_ctx)  # noqa: RUF009 - framework parser identifier
-    addr_2: DigitalOutputDevice = identifier(latch_pin_actions.addr_pin_ctx)  # noqa: RUF009 - framework parser identifier
-    addr_3: DigitalOutputDevice = identifier(latch_pin_actions.addr_pin_ctx)  # noqa: RUF009 - framework parser identifier
     _identifier: str = field(default="latch")
 
     def set(self, addr: str, state: int) -> None:

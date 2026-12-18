@@ -5,7 +5,6 @@ from state_management import (
     device,
     device_action,
     device_parser,
-    identifier,
 )
 
 from . import raw_motor_actions
@@ -14,9 +13,7 @@ from . import raw_motor_actions
 @device
 @dataclass
 class Motor:
-    raw_motor = identifier(raw_motor_actions.ctx)
-    # negative_limit_switch = identifier(input_device_ctx)
-    # positive_limit_switch = identifier(input_device_ctx)
+    raw_motor: raw_motor_actions.RawMotorDevice
 
 
 ctx = create_context("motor", (Motor,))

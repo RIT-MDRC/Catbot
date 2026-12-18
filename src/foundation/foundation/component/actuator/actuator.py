@@ -8,7 +8,6 @@ from state_management import (
     device,
     device_action,
     device_parser,
-    identifier,
 )
 
 from ..motor import motor_actions
@@ -21,10 +20,8 @@ from . import motion_profile as profile_actions
 class Actuator:
     """One ODrive motor governed by one reusable motion profile."""
 
-    motor: motor_actions.ODriveMotor = identifier(motor_actions.ctx)  # noqa: RUF009
-    profile: profile_actions.ActuatorMotionProfile = identifier(  # noqa: RUF009
-        profile_actions.ctx
-    )
+    motor: motor_actions.ODriveMotorDevice
+    profile: profile_actions.MotionProfile
     trajectory_velocity_motor_turns: float = field(init=False)
     trajectory_acceleration_motor_turns: float = field(init=False)
 

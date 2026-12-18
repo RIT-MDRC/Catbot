@@ -2,8 +2,15 @@
 
 import math
 from dataclasses import dataclass, field
+from typing import Annotated
 
-from state_management import create_context, device, device_action, device_parser
+from state_management import (
+    Identifier,
+    create_context,
+    device,
+    device_action,
+    device_parser,
+)
 
 
 @dataclass(frozen=True)
@@ -93,6 +100,8 @@ class ActuatorMotionProfile:
 
 
 ctx = create_context("actuator_motion_profile", (ActuatorMotionProfile,))
+
+MotionProfile = Annotated[ActuatorMotionProfile, Identifier(ctx)]
 
 
 @device_action(ctx)

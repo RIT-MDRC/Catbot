@@ -67,6 +67,7 @@
           "src/foundation/test/test_body_control.py",
           "src/foundation/test/test_body_io.py",
           "src/foundation/test/test_body_state.py",
+          "src/foundation/test/test_device_identifier.py",
           "src/foundation/test/test_heartbeat_diagnostics.py",
           "src/foundation/test/test_odrive_position.py",
           "src/foundation/test/test_tuning_reconciler.py",
@@ -114,10 +115,7 @@
           "dev",
           "ruff",
           "check",
-          "src/foundation",
-          "src/catbot_supervisor_pi",
-          "tests",
-          "scripts"
+          "."
         ]
       ]
     },
@@ -134,10 +132,17 @@
           "ruff",
           "format",
           "--check",
-          "src/foundation",
-          "src/catbot_supervisor_pi",
-          "tests",
-          "scripts"
+          "."
+        ]
+      ]
+    },
+    {
+      "name": "suppression-ban",
+      "scope": "local",
+      "commands": [
+        [
+          "python3",
+          "scripts/check_suppression_ban.py"
         ]
       ]
     },

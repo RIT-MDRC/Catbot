@@ -30,6 +30,24 @@ jobs:
           path: |
             **/*-coverage.json
             **/*-tests.xml
+  lint:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize shared catbot-common packages
+        run: |
+          git -c safe.directory="$GITHUB_WORKSPACE" -c url.https://github.com/.insteadOf=git@github.com: submodule update --init external/catbot-common
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: 'uv.lock'
+      - name: Ruff check
+        run: uv run --locked --group dev ruff check .
+      - name: Ruff format check
+        run: uv run --locked --group dev ruff format --check .
+      - name: Inline suppression ban
+        run: python3 scripts/check_suppression_ban.py
   ros:
     runs-on: ubuntu-22.04
     container: ros:humble-ros-base-jammy

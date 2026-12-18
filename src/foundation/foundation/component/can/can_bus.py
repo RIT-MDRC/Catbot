@@ -5,10 +5,12 @@ import sys
 import time
 import typing
 from dataclasses import dataclass, field
+from typing import Annotated
 
 import can
 from catbot_description.protocol import COMMAND_BITS, COMMAND_MASK, HEARTBEAT_COMMAND
 from state_management import (
+    Identifier,
     create_generic_context,
     device,
     device_action,
@@ -86,6 +88,8 @@ def read_message(can_bus: CanBus, msg) -> None:
 
 
 ctx = create_generic_context("can_bus", [CanBus])
+
+CanBusDevice = Annotated[CanBus, Identifier(ctx)]
 
 
 @device_parser(ctx)

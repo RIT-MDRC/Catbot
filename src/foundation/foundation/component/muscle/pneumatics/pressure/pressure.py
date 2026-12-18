@@ -1,11 +1,16 @@
+from typing import Annotated
+
 from state_management import (
     AnalogInputDevice,
+    Identifier,
     analog_input_device_ctx,
     create_masked_context,
     device_action,
 )
 
 ctx = create_masked_context(analog_input_device_ctx, "pressure")
+
+Pressure = Annotated[AnalogInputDevice, Identifier(ctx)]
 
 
 @device_action(ctx)

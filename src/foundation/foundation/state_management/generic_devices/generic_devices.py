@@ -83,7 +83,7 @@ def parse_output_device(config):
         (DigitalOutputDevice) the new output device
     """
     if not isinstance(config, int):
-        raise ValueError("Must be a pin number. Got " + str(config))  # noqa: TRY004 - retain configuration ValueError contract
+        raise ValueError("Must be a pin number. Got " + str(config))
     if is_dev():
         logging.getLogger(__name__).info(
             "dev environment detected. Mocking digital output device for pin %s", config

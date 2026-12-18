@@ -73,9 +73,8 @@ class HeartbeatDiagnostics:
                 heartbeat = motors[axis.actuator_name].last_heartbeat_time
                 age = None if heartbeat is None else (now - heartbeat) * 1000
                 previous = self.loss_peaks.get(axis.actuator_name)
-                if (
-                    previous is None
-                    or age is not None
+                if previous is None or (
+                    age is not None
                     and (
                         previous["heartbeat_age_ms"] is None
                         or age > previous["heartbeat_age_ms"]

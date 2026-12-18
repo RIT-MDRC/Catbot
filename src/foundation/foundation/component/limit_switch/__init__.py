@@ -1,2 +1,4 @@
-from . import switch as limit_switch_actions  # noqa: F401 - public action module and parser registration
+from . import switch as limit_switch_actions
 from .io_expander import *
+
+__all__ = ["limit_switch_actions"]

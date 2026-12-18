@@ -7,7 +7,6 @@ from state_management import (
     create_context,
     device,
     device_parser,
-    identifier,
     register_device,
 )
 from state_management.generic_devices import analog_input_device_ctx
@@ -42,7 +41,7 @@ class ADC:
     input_devices: dict
     power_down: int
     _identifier: str
-    i2c: smbus_actions.SMBus = identifier(smbus_actions.ctx)  # noqa: RUF009 - framework parser identifier
+    i2c: smbus_actions.I2cBus
 
     def read_data(self, register: list) -> int:
         """

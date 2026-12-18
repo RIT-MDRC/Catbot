@@ -325,7 +325,7 @@ class BodyControlNode(Node):
             results = set_parameters(
                 [Parameter(name, value=value) for name, value in changed.items()]
             )
-        except Exception as error:  # noqa: BLE001 - sync must not break I/O
+        except Exception as error:
             self.get_logger().error(
                 f"Tuning parameter sync failed: {type(error).__name__}: {error}"
             )

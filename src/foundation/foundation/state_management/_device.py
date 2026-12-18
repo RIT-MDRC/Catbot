@@ -6,7 +6,16 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import reduce, wraps
-from typing import Concatenate, ParamSpec, TypeVar, cast
+from typing import (
+    Annotated,
+    Concatenate,
+    ParamSpec,
+    TypeVar,
+    cast,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 from .utils.logger import configure_logger
 
@@ -53,9 +62,9 @@ class Context:
         self, func: Callable[Concatenate[Device, Params], Return]
     ) -> Callable[Concatenate[Device | str, Params], Return]:
         if not hasattr(func, "_ctx"):
-            func._ctx = self  # pyright: ignore[reportFunctionMemberAccess]
+            func._ctx = self
         if not hasattr(func, "_func_path"):
-            func._func_path = f"{self.context_name}/{func.__name__}"  # pyright: ignore[reportFunctionMemberAccess]
+            func._func_path = f"{self.context_name}/{func.__name__}"
 
         @wraps(func)
         def wrapper(*args, **kwargs):
@@ -71,7 +80,7 @@ class Context:
             value = self.store.get(args[0]) if isinstance(args[0], str) else args[0]
             if value is None and isinstance(args[0], str):
                 raise ValueError(f"{args[0]} not found in {self}")
-            return func(value, *args[1:], **kwargs)  # pyright: ignore[reportArgumentType]
+            return func(value, *args[1:], **kwargs)
 
         return cast(Callable[Concatenate[Device | str, Params], Return], wrapper)
 
@@ -230,9 +239,9 @@ def device_action(
         func: Callable[Concatenate[Device, Params], Return],
     ) -> Callable[Concatenate[Device | str, Params], Return]:
         if not hasattr(func, "_ctx"):
-            func._ctx = ctx  # pyright: ignore[reportFunctionMemberAccess]
+            func._ctx = ctx
         if not hasattr(func, "_func_path"):
-            func._func_path = f"{ctx.context_name}/{func.__name__}"  # pyright: ignore[reportFunctionMemberAccess]
+            func._func_path = f"{ctx.context_name}/{func.__name__}"
 
         @wraps(func)
         def wrapper(*args, **kwargs):
@@ -248,7 +257,7 @@ def device_action(
             value = ctx.store.get(args[0]) if isinstance(args[0], str) else args[0]
             if value is None and isinstance(args[0], str):
                 raise ValueError(f"{args[0]} not found in {ctx}")
-            return func(value, *args[1:], **kwargs)  # pyright: ignore[reportArgumentType]
+            return func(value, *args[1:], **kwargs)
 
         return cast(Callable[Concatenate[Device | str, Params], Return], wrapper)
 
@@ -267,12 +276,31 @@ def identifier(ctx: Context):
     return Identifier(ctx)
 
 
+def _identifier_attrs(cls):
+    """Map identifier attribute names to their device contexts.
+
+    Markers come from ``Annotated[Type, Identifier(ctx)]`` field
+    metadata; legacy ``field = identifier(ctx)`` class attributes are
+    still recognized for compatibility.
+    """
+    attrs = {k: v.ctx for k, v in cls.__dict__.items() if isinstance(v, Identifier)}
+    try:
+        hints = get_type_hints(cls, include_extras=True)
+    except (NameError, TypeError):
+        hints = {}
+    for name, hint in hints.items():
+        if get_origin(hint) is not Annotated:
+            continue
+        for meta in get_args(hint)[1:]:
+            if isinstance(meta, Identifier):
+                attrs[name] = meta.ctx
+    return attrs
+
+
 def device(cls):
     original_init = cls.__init__
     needsIdentifier = "_identifier" in inspect.signature(original_init).parameters
-    identifier_attrs = {
-        k: v.ctx for k, v in cls.__dict__.items() if isinstance(v, Identifier)
-    }
+    identifier_attrs = _identifier_attrs(cls)
 
     def new_init(self, _identifier: str | None = None, **kwargs):
         def convert_value(key, value):
@@ -313,7 +341,7 @@ def device(cls):
 
 
 def open_json(file_name: str = "pinconfig.json"):
-    with open(file_name, "r") as file:
+    with open(file_name) as file:
         config = json.load(file, object_pairs_hook=OrderedDict)
     yield from config.items()
 
