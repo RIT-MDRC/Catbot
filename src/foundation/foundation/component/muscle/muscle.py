@@ -1,14 +1,12 @@
 import logging
 from dataclasses import dataclass
 
-from gpiozero import DigitalOutputDevice
 from state_management import (
     create_generic_context,
     device,
     device_action,
     device_parser,
 )
-from state_management.generic_devices.generic_devices import AnalogInputDevice
 
 from .pneumatics import pressure_actions, valve_actions
 
@@ -57,7 +55,8 @@ def contract(muscle: MuscleObj) -> bool:
 
     Args:
         muscle (Muscle): the muscle to contract
-        check (callable): the function to check the pressure (default: is_pressure_ok from pressure_actions)
+        check (callable): the function to check the pressure (default: is_pressure_ok
+        from pressure_actions)
 
     Returns:
         True if the muscle was contracted, False otherwise
@@ -79,7 +78,8 @@ def relax(muscle: MuscleObj) -> bool:
 
     Args:
         muscle (Muscle): the muscle to relax
-        check (callable): the function to check the state of the valve (default: get_valve_state from valve_actions)
+        check (callable): the function to check the state of the valve (default:
+        get_valve_state from valve_actions)
 
     Returns:
         True if the muscle was relaxed, False otherwise

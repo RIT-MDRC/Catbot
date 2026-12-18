@@ -237,10 +237,12 @@ def send_message_recurring(
 def add_listener(
     bus: CanBus, axisID: int, callback: typing.Callable[[object], None]
 ) -> None:
-    """Adds a listener to check for messages on a certain axis. There should be one listener per axis."""
+    """Adds a listener to check for messages on a certain axis. There should be one
+    listener per axis."""
     if axisID in bus.listeners:
         logger.warning(
-            "Attempting to register multiple listeners for the same CAN Axis when only one allowed. Overriding old listener."
+            "Attempting to register multiple listeners for the same CAN Axis when only "
+            "one allowed. Overriding old listener."
         )
     bus.listeners[axisID] = callback
 

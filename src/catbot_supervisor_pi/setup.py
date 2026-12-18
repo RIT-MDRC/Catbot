@@ -19,7 +19,8 @@ setup(
     maintainer="catbot",
     maintainer_email="hiroto125takeuchi@gmail.com",
     license="MIT",
-    description="RPi supervisor node: sole policy-to-Foundation gateway and robot sequencer",
+    description="RPi supervisor node: sole policy-to-Foundation gateway and robot "
+    "sequencer",
     entry_points={
         "console_scripts": [
             "rpi = catbot_supervisor_pi.node:main",

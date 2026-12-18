@@ -213,7 +213,8 @@ def test_failed_enable_closes_forwarding_and_preserves_specific_reason(
 
 
 @pytest.mark.skip(
-    reason="OrinSupervisor lives in catbot-orin; port this test there before removing it here"
+    reason="OrinSupervisor lives in catbot-orin; port this test there before removing "
+    "it here"
 )
 def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
     adapters, monkeypatch, tmp_path
@@ -283,7 +284,8 @@ def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
 
 
 @pytest.mark.skip(
-    reason="OrinSupervisor lives in catbot-orin; port this test there before removing it here"
+    reason="OrinSupervisor lives in catbot-orin; port this test there before removing "
+    "it here"
 )
 def test_orin_rejects_missing_stale_and_future_status_without_reusing_positions(
     adapters, monkeypatch
@@ -344,7 +346,8 @@ def test_start_service_transport_failure_leaves_a_clearable_closed_gate(
 
 
 @pytest.mark.skip(
-    reason="OrinSupervisor lives in catbot-orin; port this test there before removing it here"
+    reason="OrinSupervisor lives in catbot-orin; port this test there before removing "
+    "it here"
 )
 def test_orin_reports_waiting_not_stale_before_first_status(adapters, monkeypatch):
     _, module = adapters
@@ -833,18 +836,21 @@ def test_status_ages_out_orin_and_health_then_recovers(adapters, monkeypatch):
     node.get_clock = lambda: SimpleNamespace(
         now=lambda: SimpleNamespace(to_msg=lambda: SimpleNamespace())
     )
-    axis = lambda axis_id: SimpleNamespace(
-        axis_id=axis_id,
-        ready=True,
-        heartbeat_available=True,
-        heartbeat_monotonic_seconds=clock[0],
-        axis_state=8,
-        axis_error_flags=0,
-        motor_error_flags=0,
-        encoder_error_flags=0,
-        sensorless_error_flags=0,
-        controller_error_flags=0,
-    )
+
+    def axis(axis_id):
+        return SimpleNamespace(
+            axis_id=axis_id,
+            ready=True,
+            heartbeat_available=True,
+            heartbeat_monotonic_seconds=clock[0],
+            axis_state=8,
+            axis_error_flags=0,
+            motor_error_flags=0,
+            encoder_error_flags=0,
+            sensorless_error_flags=0,
+            controller_error_flags=0,
+        )
+
     node.body = {"left": axis(0), "right": axis(1)}
     node.positions = {
         name: SimpleNamespace(
