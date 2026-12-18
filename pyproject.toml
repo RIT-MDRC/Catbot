@@ -17,6 +17,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "black>=24.10,<27",
+    "defusedxml==0.7.1",
     "pytest>=8,<10",
     "pytest-cov>=6,<8",
     "ruff==0.17.4",
