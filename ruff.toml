@@ -11,6 +11,7 @@ extend-exclude = [
 
 [lint]
 select = ["I", "UP", "RUF", "B", "BLE", "S", "TRY", "DTZ", "LOG", "G"]
+ignore = ["TRY003"]
 
 [lint.per-file-ignores]
 "tests/**" = ["S101", "T20", "ANN", "D", "PLR", "SLF"]
