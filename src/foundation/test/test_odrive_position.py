@@ -1,9 +1,8 @@
 """Hardware-free tests for the ODrive position sample and controller helpers."""
 
 import asyncio
-import subprocess
+import importlib
 import sys
-import textwrap
 import time
 from argparse import Namespace
 from pathlib import Path
@@ -319,42 +318,19 @@ def test_stream_cannot_arm_if_idle_heartbeat_arrives_during_mode_write(motion_mo
     assert [c.args[1] for c in send.call_args_list] == ["Set_Controller_Mode"]
 
 
-def test_sample_import_registers_parsers_without_opening_can(tmp_path) -> None:
-    """Check registration in a fresh process, before configuration or commands."""
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            textwrap.dedent("""
-                import sys
-                from unittest.mock import patch
+@pytest.mark.isolated
+def test_sample_import_registers_parsers_without_opening_can() -> None:
+    """Check registration in an isolated process, before configuration or commands."""
+    with patch("can.Bus", side_effect=AssertionError("CAN opened during import")):
+        importlib.reload(motor_test_sample)
 
-                sys.path.insert(0, sys.argv[1])
-                sys.path.insert(0, sys.argv[2])
-                with patch("can.Bus", side_effect=AssertionError("CAN opened during import")):
-                    import odrive_position_test
+    from state_management import get_context
 
-                from state_management import get_context
-
-                for name in ("can_bus", "odrive_motor", "actuator_motion_profile", "actuator"):
-                    context = get_context(name)
-                    assert context is not None, name
-                    assert context.parse_device is not None, name
-                    assert not context.store, name
-                """),
-            str(SAMPLES_ROOT),
-            str(
-                Path(__file__).resolve().parents[3]
-                / "external/catbot-common/src/catbot_description"
-            ),
-        ],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+    for name in ("can_bus", "odrive_motor", "actuator_motion_profile", "actuator"):
+        context = get_context(name)
+        assert context is not None, name
+        assert context.parse_device is not None, name
+        assert not context.store, name
 
 
 def test_parse_speed_degrees_per_second() -> None:
