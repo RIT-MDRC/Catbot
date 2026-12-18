@@ -338,7 +338,10 @@ def test_sample_import_registers_parsers_without_opening_can() -> None:
 def test_parse_speed_degrees_per_second() -> None:
     assert parse_speed_degrees_per_second("5.625") == 5.625
     for invalid_value in ("", "not-a-speed", "0", "-1", "nan", "inf", "-inf"):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match=r"(?:could not convert|speed must be finite)",
+        ):
             parse_speed_degrees_per_second(invalid_value)
 
 
@@ -355,7 +358,10 @@ def test_parse_angle_degrees_rejects_empty_invalid_and_non_finite_values() -> No
         "inf",
         "-inf",
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match=r"(?:angle must be finite|could not convert)",
+        ):
             parse_angle_degrees(invalid_value)
 
 
@@ -1043,7 +1049,7 @@ def test_command_session_returns_idle_after_unconfirmed_arm(
 
 
 @pytest.mark.parametrize(
-    "ending, expected_code",
+    ("ending", "expected_code"),
     [("q", 0), (EOFError(), 0), (KeyboardInterrupt(), 0), (OSError("disconnected"), 7)],
 )
 def test_command_session_cleans_up_on_every_exit(
@@ -1061,7 +1067,7 @@ def test_command_session_cleans_up_on_every_exit(
 
 
 @pytest.mark.parametrize(
-    "command, state",
+    ("command", "state"),
     [
         ("c", MotorState.MOTOR_CALIBRATION),
         ("calibrate", MotorState.MOTOR_CALIBRATION),
@@ -1092,7 +1098,10 @@ def test_controller_gain_messages_preserve_cascade_and_reject_nonfinite():
             ),
         ]
         send.reset_mock()
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match="controller gains must be finite and nonnegative",
+        ):
             motor_actions.set_controller_gains(motor, float("nan"), 0.03, 0.04)
         send.assert_not_called()
 
@@ -1100,14 +1109,20 @@ def test_controller_gain_messages_preserve_cascade_and_reject_nonfinite():
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -1.0, 0.0])
 def test_live_motion_tuning_rejects_invalid_limits(value):
 
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=r"axis\.speed_motor_turns_s must be",
+    ):
         validate_tuning({"axis.speed_motor_turns_s": value})
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=r"axis\.accel_motor_turns_s2 must be",
+    ):
         validate_tuning({"axis.accel_motor_turns_s2": value})
 
 
 @pytest.mark.parametrize(
-    "heartbeat_age,encoder_age,expected",
+    ("heartbeat_age", "encoder_age", "expected"),
     [(0.7, 0.3, True), (1.01, 0.1, False), (0.1, 0.41, False)],
 )
 def test_configured_feedback_gates_control_motion(
@@ -1125,7 +1140,7 @@ def test_configured_feedback_gates_control_motion(
 @pytest.mark.parametrize("value", [0.0, -1.0, float("nan"), float("inf"), True])
 def test_invalid_motor_timeout_does_not_mutate_limits(motion_motor, value):
     motor, _, _ = motion_motor
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="encoder timeout must be positive and finite"):
         motor_actions.set_feedback_timeouts(motor, 1.0, value, 0.8)
     assert motor.heartbeat_timeout_seconds == 0.5
     assert motor.encoder_timeout_seconds == 0.25
@@ -1153,6 +1168,9 @@ def test_encoder_logging_is_bounded_but_every_feedback_sample_is_applied(
 @pytest.mark.parametrize("value", [0, -1, float("nan"), float("inf"), True])
 def test_invalid_encoder_log_period_rejected(motion_motor, value):
     motor, _, _ = motion_motor
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="encoder_log_period_seconds must be positive and finite",
+    ):
         motor_actions.set_encoder_log_period(motor, value)
     assert motor.encoder_log_period_seconds == 1.0

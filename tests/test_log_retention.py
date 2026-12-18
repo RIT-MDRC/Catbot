@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize(
-    "source,prefix",
+    ("source", "prefix"),
     [
         ("src/foundation/foundation/state_management/utils/logger.py", "foundation"),
     ],
