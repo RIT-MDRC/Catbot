@@ -10,6 +10,8 @@ import logging
 from gpiozero import PWMOutputDevice
 from state_management import create_masked_context, device_action, pwm_output_device_ctx
 
+logger = logging.getLogger(__name__)
+
 ctx = create_masked_context(pwm_output_device_ctx, "speed_pin")
 
 
@@ -34,7 +36,7 @@ def set_speed(speed_pin: PWMOutputDevice, speed: int) -> float:
         speed (int): the speed value to set. The code will take an absolute value of the
         speed
     """
-    logging.getLogger(__name__).info("Setting speed device to %s", speed)
+    logger.info("Setting speed device to %s", speed)
     speed_pin.value = abs(speed)
     return get(speed_pin)
 

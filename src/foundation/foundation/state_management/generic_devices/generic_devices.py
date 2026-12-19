@@ -12,6 +12,8 @@ from ..utils import (
     is_dev,
 )
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
     "AnalogInputDevice",
     "analog_input_device_ctx",
@@ -45,7 +47,7 @@ def parse_input_device(config):
     """
     if isinstance(config, int):
         if is_dev():
-            logging.getLogger(__name__).info(
+            logger.info(
                 "dev environment detected. Mocking digital input device for pin %s",
                 config,
             )
@@ -53,7 +55,7 @@ def parse_input_device(config):
         return DigitalInputDevice(config)
     config.pop("_identifier")
     if is_dev():
-        logging.getLogger(__name__).info(
+        logger.info(
             "dev environment detected. Mocking digital input device for pin %s", config
         )
         return FakeDigitalInputDevice(**config)
@@ -85,7 +87,7 @@ def parse_output_device(config):
     if not isinstance(config, int):
         raise TypeError("Must be a pin number. Got " + str(config))
     if is_dev():
-        logging.getLogger(__name__).info(
+        logger.info(
             "dev environment detected. Mocking digital output device for pin %s", config
         )
         return FakeDigitalOutputDevice(config)
@@ -111,7 +113,7 @@ def parse_pwm_output_device(config):
     kwargs = {"pin": config} if isinstance(config, int) else config
     kwargs = {k: v for k, v in kwargs.items() if k != "_identifier"}
     if is_dev():
-        logging.getLogger(__name__).info(
+        logger.info(
             "dev environment detected. Mocking PWM output device for pin %s", config
         )
         return FakePWMOutputDevice(**kwargs)

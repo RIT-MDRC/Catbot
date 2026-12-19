@@ -15,6 +15,8 @@ from state_management import (
 
 from . import interrupt_pin_action
 
+logger = logging.getLogger(__name__)
+
 # Plugin for IOExpander. Set this to True in the sample script file if you use a
 # component that uses the IOExpander
 USE = False
@@ -120,9 +122,9 @@ def parse_io_expander(config: dict) -> IOExpander:
         register_device(input_device_ctx, f"{expander.identifier}.{name}", device)
 
     def on_interrupt():
-        logging.getLogger(__name__).info("Interrupt triggered")
+        logger.info("Interrupt triggered")
         for pin_flag in expander.mcp.int_flag:
-            logging.getLogger(__name__).info("pin_flag: %s", pin_flag)
+            logger.info("pin_flag: %s", pin_flag)
             if (
                 (device := expander.input_devices[pin_flag])
                 and device.value

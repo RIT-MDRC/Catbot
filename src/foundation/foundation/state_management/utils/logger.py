@@ -6,6 +6,8 @@ from pathlib import Path
 
 import __main__
 
+logger = logging.getLogger(__name__)
+
 LOG_LEVEL = {
     "Debug": logging.DEBUG,
     "Info": logging.INFO,
@@ -47,7 +49,7 @@ def configure_logger(level: str = "Debug"):
     :param level: the level to log at
     """
     lvl = map_level(level)
-    logging.getLogger(__name__).info("Configuring logger %s...", level)
+    logger.info("Configuring logger %s...", level)
     start_time = d.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d.%H:%M:%S.%f")
     filename = "foundation." + __main__.__file__.split("/")[-1].split(".")[0]
     log_dir = Path(".log")

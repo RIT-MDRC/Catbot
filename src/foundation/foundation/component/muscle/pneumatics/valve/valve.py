@@ -9,6 +9,8 @@ from state_management import (
     output_device_ctx,
 )
 
+logger = logging.getLogger(__name__)
+
 ctx = create_masked_context(output_device_ctx, "valve")
 
 Valve = Annotated[DigitalOutputDevice, Identifier(ctx)]
@@ -22,7 +24,7 @@ def turn_valve_on(valve: DigitalOutputDevice) -> None:
     Args:
         valve (DigitalOutputDevice): the valve to turn on
     """
-    logging.getLogger(__name__).info("turning valve on %s", valve)
+    logger.info("turning valve on %s", valve)
     valve.on()
 
 
@@ -34,7 +36,7 @@ def turn_valve_off(valve: DigitalOutputDevice) -> None:
     Args:
         valve (DigitalOutputDevice): the valve to turn off
     """
-    logging.getLogger(__name__).info("turning valve on %s", valve)
+    logger.info("turning valve on %s", valve)
     valve.off()
 
 

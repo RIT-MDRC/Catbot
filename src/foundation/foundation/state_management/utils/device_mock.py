@@ -1,6 +1,8 @@
 import logging
 from functools import wraps
 
+logger = logging.getLogger(__name__)
+
 
 def value_change(func: callable) -> callable:
     """
@@ -20,11 +22,9 @@ def value_change(func: callable) -> callable:
         """
         Decorated function.
         """
-        logging.getLogger(__name__).debug(
-            "%s called: %s %s", func.__qualname__, args[0].pin, args[0].value
-        )
+        logger.debug("%s called: %s %s", func.__qualname__, args[0].pin, args[0].value)
         func(*args, **kwargs)
-        logging.getLogger(__name__).debug(
+        logger.debug(
             "%s finished: %s %s", func.__qualname__, args[0].pin, args[0].value
         )
 
@@ -80,21 +80,13 @@ class FakeDigitalInputDevice:
         self.value = 1 - self.value
         self.is_active = self.value == 1
         if self.value == 1 and self.when_activated is not None:
-            logging.getLogger(__name__).debug(
-                "FakeDigitalInputDevice.toggle: Calling when_deactivated"
-            )
+            logger.debug("FakeDigitalInputDevice.toggle: Calling when_deactivated")
             self.when_activated()
-            logging.getLogger(__name__).debug(
-                "FakeDigitalInputDevice.toggle: Called when_deactivated"
-            )
+            logger.debug("FakeDigitalInputDevice.toggle: Called when_deactivated")
         elif self.value == 0 and self.when_deactivated is not None:
-            logging.getLogger(__name__).debug(
-                "FakeDigitalInputDevice.toggle: Calling when_deactivated"
-            )
+            logger.debug("FakeDigitalInputDevice.toggle: Calling when_deactivated")
             self.when_deactivated()
-            logging.getLogger(__name__).debug(
-                "FakeDigitalInputDevice.toggle: Called when_deactivated"
-            )
+            logger.debug("FakeDigitalInputDevice.toggle: Called when_deactivated")
 
     def __repr__(self) -> str:
         return (
@@ -151,7 +143,7 @@ class FakePWMOutputDevice:
 
 class FakeSMBus:
     def __init__(self, bus: int):
-        logging.getLogger(__name__).info("Mocking smbus2 device for bus %s", bus)
+        logger.info("Mocking smbus2 device for bus %s", bus)
         self.bus = bus
 
     def write_quick(self, i2c_addr, force=None):
@@ -322,7 +314,7 @@ class FakeSMBus:
         :return: List of bytes
         :rtype: list
         """
-        logging.getLogger(__name__).debug(
+        logger.debug(
             "Reading %s bytes from %s at register %s", length, i2c_addr, register
         )
 
@@ -340,9 +332,7 @@ class FakeSMBus:
         :type force: Boolean
         :rtype: None
         """
-        logging.getLogger(__name__).debug(
-            "Writing %s to %s at register %s", data, i2c_addr, register
-        )
+        logger.debug("Writing %s to %s at register %s", data, i2c_addr, register)
 
     def i2c_rdwr(self, *i2c_msgs):
         """

@@ -11,6 +11,8 @@ from state_management import (
 )
 from state_management.generic_devices import analog_input_device_ctx
 
+logger = logging.getLogger(__name__)
+
 USE = False
 
 
@@ -109,7 +111,7 @@ def parse_adc(config: dict):
         register_device(
             analog_input_device_ctx, f"{adc.identifier}.{name}", analog_device
         )
-        logging.getLogger(__name__).info(
+        logger.info(
             "Created analog input device %s with address %s: %s",
             name,
             f"{register:08b}",

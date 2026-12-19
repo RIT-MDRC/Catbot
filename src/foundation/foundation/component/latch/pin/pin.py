@@ -9,6 +9,8 @@ from state_management import (
     output_device_ctx,
 )
 
+logger = logging.getLogger(__name__)
+
 enab_pin_ctx = create_masked_context(output_device_ctx, "enab_pin")
 data_pin_ctx = create_masked_context(output_device_ctx, "data_pin")
 addr_pin_ctx = create_masked_context(output_device_ctx, "addr_pin")
@@ -67,7 +69,7 @@ def set_data(dev: DigitalOutputDevice, state: int) -> None:
         dev (DigitalOutputDevice): the data pin
         state (int): 1 to turn the pin on, 0 to turn it off
     """
-    logging.getLogger(__name__).debug("Setting data pin to %s", state)
+    logger.debug("Setting data pin to %s", state)
     dev.on() if state > 0 else dev.off()
 
 
@@ -82,7 +84,7 @@ def get_data(dev: DigitalOutputDevice) -> int:
     Returns:
         int: 1 if the pin is on, 0 if the pin is off
     """
-    logging.getLogger(__name__).debug("Getting data pin value")
+    logger.debug("Getting data pin value")
     return dev.value
 
 
@@ -97,7 +99,7 @@ def toggle_data(dev: DigitalOutputDevice) -> int:
     Returns:
         int: 1 if the pin is on, 0 if the pin is off
     """
-    logging.getLogger(__name__).debug("Toggling data pin")
+    logger.debug("Toggling data pin")
     return dev.toggle()
 
 
