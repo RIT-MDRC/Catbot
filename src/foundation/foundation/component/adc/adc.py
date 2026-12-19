@@ -66,9 +66,11 @@ def parse_adc(config: dict):
 
     Config:
     {
-        address: str = i2c address of the adc (i.e. "0x48" or "48" will be converted to integers)
+        address: str = i2c address of the adc (i.e. "0x48" or "48" will be converted to
+        integers)
         i2c: SMBus = i2c object
-        power_down: str = power down selection (i.e. "0b00" or "10" will be converted to integers)
+        power_down: str = power down selection (i.e. "0b00" or "10" will be converted to
+        integers)
         input_devices: dict = {
             "name_of_device": int = channel of the device on the adc (0 ~ 7)
             ...
@@ -89,7 +91,7 @@ def parse_adc(config: dict):
 
     power_down = config["power_down"]
 
-    if not ADCAnalogInputDevice in analog_input_device_ctx.allowed_classes:
+    if ADCAnalogInputDevice not in analog_input_device_ctx.allowed_classes:
         analog_input_device_ctx.allowed_classes = (
             ADCAnalogInputDevice,
             *analog_input_device_ctx.allowed_classes,

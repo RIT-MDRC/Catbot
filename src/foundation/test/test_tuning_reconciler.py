@@ -27,7 +27,7 @@ def make_reconciler(speed=2.0, accel=3.0, axes=AXES):
     return TuningReconciler(
         axes,
         JOINT_GROUPS,
-        {axis: (speed, accel) for axis in axes},
+        dict.fromkeys(axes, (speed, accel)),
         ordered_names=list(axes),
     )
 
@@ -97,7 +97,7 @@ def test_operator_write_failure_keeps_tuning_and_reports_partial_writes():
 
 def test_sync_decision_reports_only_drift_and_recomputes_mixed_group():
     reconciler = make_reconciler()
-    retained = {axis: (2.0, 3.0) for axis in AXES}
+    retained = dict.fromkeys(AXES, (2.0, 3.0))
     assert reconciler.sync_decision(retained).parameter_sync == {}
     retained["flf"] = (5.0, 3.0)
     decision = reconciler.sync_decision(retained)

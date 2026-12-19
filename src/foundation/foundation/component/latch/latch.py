@@ -2,7 +2,6 @@ import logging
 from dataclasses import dataclass, field
 from time import sleep
 
-from gpiozero import DigitalOutputDevice
 from state_management import (
     create_generic_context,
     device,
@@ -22,7 +21,7 @@ ENABLE_DURATION = 0.1
 # used for converting address of the devices hooked on the latch to a bitfield
 # returns a list of 1s and 0s
 def bitfield(n, length=3):
-    res = [1 if digit == "1" else 0 for digit in bin(n)[2:]]
+    res = [1 if digit == "1" else 0 for digit in f"{n:b}"]
     return [0] * (length - len(res)) + res
 
 
@@ -54,7 +53,6 @@ class VirtualDigitalOutputDevice:
         if self._value == value:
             return
         self.latch.set(self.addr, value)
-        # this might need to change in the future as it might need to be check if the latch has actually switched state
         self._value = value
 
     @property
@@ -127,9 +125,10 @@ def parse_latch(data: dict) -> Latch:
 
     if output_device_ctx is None:
         raise ValueError(
-            "No output device parser found. Makesure to define output device before the latch"
+            "No output device parser found. Makesure to define output device "
+            "before the latch"
         )
-    if not VirtualDigitalOutputDevice in output_device_ctx.allowed_classes:
+    if VirtualDigitalOutputDevice not in output_device_ctx.allowed_classes:
         output_device_ctx.allowed_classes = (
             VirtualDigitalOutputDevice,
             *output_device_ctx.allowed_classes,

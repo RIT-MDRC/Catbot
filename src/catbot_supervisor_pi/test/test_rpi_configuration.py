@@ -1,4 +1,5 @@
-"""Operational overrides change real script deadlines and keep hardware data separate."""
+"""Operational overrides change real script deadlines and keep hardware data
+separate."""
 
 import json
 from dataclasses import replace

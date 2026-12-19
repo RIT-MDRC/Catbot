@@ -133,7 +133,7 @@ def test_parallel_cycle_requires_every_axis_heartbeat(missing):
         StateCycle(("flk", "frk"), 3).complete(body)
 
 
-def test_robot_calibration_batches_full_calibration_and_orders_homing_with_group_barriers():
+def test_calibration_batches_and_orders_homing_with_group_barriers():
     settings = OperationalSettings(
         front_flexion_clearance_degrees=12.0,
         position_move_timeout_seconds=9.0,
