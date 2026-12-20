@@ -16,7 +16,7 @@ select = [
     "B", "BLE", "S", "TRY", "DTZ", "LOG", "G",
     "E", "W", "F", "SIM", "RET", "PIE", "C4", "ISC", "ICN", "PERF", "FURB", "A",
     "N", "PLC", "PLW", "SLF", "ERA", "TD",
-    "FIX001", "FIX003", "FIX004",
+    "FIX",
     "T20", "PTH", "TC", "RSE",
     "PT",
     "PLR2004", "PLR1702",
@@ -24,8 +24,7 @@ select = [
     "PLR0915", "PLR0917",
     "D200", "D201", "D202", "D204", "D207",
     "D208", "D210", "D211", "D212",
-    "ANN001", "ANN002", "ANN003", "ANN201", "ANN202",
-    "ANN204", "ANN205", "ANN206", "ANN401",
+    "ANN",
 ]
 ignore = ["TRY003", "S404", "RUF201"]
 
