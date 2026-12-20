@@ -18,8 +18,7 @@ Valve = Annotated[DigitalOutputDevice, Identifier(ctx)]
 
 @device_action(ctx)
 def turn_valve_on(valve: DigitalOutputDevice) -> None:
-    """
-    Turn a valve on.
+    """Turn a valve on.
 
     Args:
         valve (DigitalOutputDevice): the valve to turn on
@@ -30,8 +29,7 @@ def turn_valve_on(valve: DigitalOutputDevice) -> None:
 
 @device_action(ctx)
 def turn_valve_off(valve: DigitalOutputDevice) -> None:
-    """
-    Turn a valve off.
+    """Turn a valve off.
 
     Args:
         valve (DigitalOutputDevice): the valve to turn off
@@ -42,8 +40,7 @@ def turn_valve_off(valve: DigitalOutputDevice) -> None:
 
 @device_action(ctx)
 def turn_valve(valve: DigitalOutputDevice, state: bool) -> None:
-    """
-    Turn a valve on or off.
+    """Turn a valve on or off.
 
     Args:
         valve (DigitalOutputDevice): the valve to turn on or off
@@ -54,8 +51,7 @@ def turn_valve(valve: DigitalOutputDevice, state: bool) -> None:
 
 @device_action(ctx)
 def toggle_valve(valve: DigitalOutputDevice) -> None:
-    """
-    Toggle a valve.
+    """Toggle a valve.
 
     Args:
         valve (DigitalOutputDevice): the valve to toggle
@@ -65,8 +61,7 @@ def toggle_valve(valve: DigitalOutputDevice) -> None:
 
 @device_action(ctx)
 def get_valve_state(valve: DigitalOutputDevice) -> bool:
-    """
-    Get the state of a valve.
+    """Get the state of a valve.
 
     Args:
         valve: the valve to get the state of

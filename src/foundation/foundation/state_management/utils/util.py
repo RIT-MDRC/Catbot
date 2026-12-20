@@ -17,8 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 def is_dev() -> bool:
-    """
-    Check if the environment is set to development.
+    """Check if the environment is set to development.
 
     :return: True if the environment is set to development, False otherwise
     """
@@ -30,8 +29,7 @@ def is_dev() -> bool:
 
 
 def create_input_device(pin: int, on_dev: Callable | None = None):
-    """
-    Create a new input device.
+    """Create a new input device.
 
     :param pin: the pin number of the device
     :return: the device object
@@ -46,8 +44,7 @@ def create_input_device(pin: int, on_dev: Callable | None = None):
 
 
 def create_output_device(pin: int, on_dev: Callable | None = None):
-    """
-    Create a new output device.
+    """Create a new output device.
 
     :param pin: the pin number of the device
     :return: the device class
@@ -71,8 +68,7 @@ def create_dataclass(dataclass: object, data: dict) -> object:
 
 
 def create_pwm_device(pin: int, on_dev: Callable | None = None):
-    """
-    Create a new output device.
+    """Create a new output device.
 
     :param pin: the pin number of the device
     :return: the device class
@@ -89,8 +85,7 @@ def create_pwm_device(pin: int, on_dev: Callable | None = None):
 
 
 def get_pinconfig(filepath: str = "src/raspi/pinconfig.json") -> dict:
-    """
-    Get the pin configuration from a JSON file.
+    """Get the pin configuration from a JSON file.
 
     :param filepath: the path to the JSON file
     :return: the pin configuration
