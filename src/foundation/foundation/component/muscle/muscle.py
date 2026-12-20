@@ -10,6 +10,8 @@ from state_management import (
 
 from .pneumatics import pressure_actions, valve_actions
 
+logger = logging.getLogger(__name__)
+
 
 @device
 @dataclass
@@ -61,9 +63,9 @@ def contract(muscle: MuscleObj) -> bool:
     Returns:
         True if the muscle was contracted, False otherwise
     """
-    logging.getLogger(__name__).info("Contracting muscle %s", muscle)
+    logger.info("Contracting muscle %s", muscle)
     if pressure_actions.lt(muscle.pressure, muscle.pressure_threshold):
-        logging.getLogger(__name__).warning(
+        logger.warning(
             "%s: Pressure check failed, cannot contract muscle", muscle.pressure
         )
         return False
@@ -84,9 +86,9 @@ def relax(muscle: MuscleObj) -> bool:
     Returns:
         True if the muscle was relaxed, False otherwise
     """
-    logging.getLogger(__name__).info("relaxing muscle %s", muscle)
+    logger.info("relaxing muscle %s", muscle)
     if not valve_actions.get_valve_state(muscle.valve):
-        logging.getLogger(__name__).warning(
+        logger.warning(
             "%s: Valve check failed, Muscle is already relaxed", muscle.valve
         )
         return False

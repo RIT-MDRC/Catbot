@@ -250,7 +250,8 @@ def test_wait_link_step_records_link_requirement():
 
 def test_operator_and_delay_step_contract():
     operator = OperatorStep("Check clearance", timeout=120.0)
-    assert operator.is_wait and operator.prompt_text == "Check clearance"
+    assert operator.is_wait
+    assert operator.prompt_text == "Check clearance"
     assert operator.timeout_policy == "operator_timeout_seconds"
     delay = DelayStep(timeout=15.0)
     assert delay.complete_at_deadline
@@ -283,9 +284,7 @@ def test_registry_returns_script_factories_and_plugins_bypass_budgets(monkeypatc
 
     monkeypatch.setattr(
         "catbot_supervisor_pi.scripts.entry_points",
-        lambda **kwargs: [
-            SimpleNamespace(name="custom", load=lambda: PluginScriptFactory())
-        ],
+        lambda **kwargs: [SimpleNamespace(name="custom", load=PluginScriptFactory)],
     )
     settings = OperationalSettings(health_wait_timeout_seconds=7.0)
     scripts = registry(settings)

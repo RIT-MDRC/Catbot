@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import importlib.util
+import json
 import sys
 from concurrent.futures import Future as ConcurrentFuture
 from pathlib import Path
@@ -10,6 +11,9 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from catbot_supervisor.manual import ManualControl
+from catbot_supervisor_pi.rpi_configuration import OperationalSettings
+from catbot_supervisor_pi.scripts import ScriptRunner
 
 
 @pytest.fixture
@@ -122,7 +126,8 @@ def test_enable_rechecks_recovered_hardware_on_explicit_retry(adapters):
         node = pi_for_enable(module)
         node.local_reason = lambda now=None: "axis_left not armed"
         result = await node.run(None, SimpleNamespace())
-        assert not result.success and result.message == "axis_left not armed"
+        assert not result.success
+        assert result.message == "axis_left not armed"
         node.jobs.call_async.assert_not_called()
         node.get_logger().error.assert_called_once_with(
             "Policy enable rejected: axis_left not armed"
@@ -159,12 +164,14 @@ def test_enable_restarts_even_an_existing_policy_and_waits_for_activation(adapte
         # all, so operator tuning stays in effect for the policy run.
         node.motor.call_async.assert_not_called()
         request = node.jobs.call_async.call_args.args[0]
-        assert request.name == "policy" and request.operation == "restart"
+        assert request.name == "policy"
+        assert request.operation == "restart"
         assert node.gate.mode == module.Mode.BOOT
         assert not task.done()
         job.set_result(SimpleNamespace(success=True))
         node.update_policy_enable(module.time.monotonic())
-        assert node.policy_enable["accepted"] and not task.done()
+        assert node.policy_enable["accepted"]
+        assert not task.done()
         node.finish_policy_enable(True, "running from measured hardware pose")
         result = await task
         assert result.success
@@ -219,7 +226,6 @@ def test_failed_enable_closes_forwarding_and_preserves_specific_reason(
 def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
     adapters, monkeypatch, tmp_path
 ):
-    import json
 
     # catbot_policy lives in catbot-orin; stub its startup/artifacts
     # modules so this supervisor test stays runnable in the Catbot tree.
@@ -256,7 +262,8 @@ def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
     rejected = node.job(
         SimpleNamespace(name="policy", operation="start"), SimpleNamespace()
     )
-    assert not rejected.success and rejected.message == "knee not armed"
+    assert not rejected.success
+    assert rejected.message == "knee not armed"
     assert node.last_start_failure["message"] == "knee not armed"
     assert node.last_start_failure["time_unix_seconds"] > 0
     assert node.pi_hardware_reason == "knee not armed"
@@ -312,11 +319,13 @@ def test_orin_rejects_missing_stale_and_future_status_without_reusing_positions(
             ],
         )
     )
-    assert node.pi_mode == "holding" and node.pi_positions == {"knee": 12.0}
+    assert node.pi_mode == "holding"
+    assert node.pi_positions == {"knee": 12.0}
     for instant in (100.6, 99.0):
         now[0] = instant
         assert node.policy_start_reason() == "Pi hardware readiness stale"
-        assert node.pi_mode == "unknown" and node.pi_positions == {}
+        assert node.pi_mode == "unknown"
+        assert node.pi_positions == {}
 
 
 @pytest.mark.parametrize(
@@ -589,9 +598,6 @@ def test_enable_stage_timeout_names_the_stage(adapters, stage):
 @pytest.fixture
 def enable_ports(adapters, monkeypatch):
     """Drive public adapter callbacks with real decisions and fake ROS I/O."""
-    from catbot_supervisor.manual import ManualControl
-    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
-    from catbot_supervisor_pi.scripts import ScriptRunner
 
     module, _ = adapters
     clock = [100.0]
@@ -650,7 +656,7 @@ def enable_ports(adapters, monkeypatch):
     node.body_at = node.positions_at = float("-inf")
     node.motor = Service(immediate=True)
     node.jobs = Service(immediate=False)
-    node.get_logger = lambda: Mock()
+    node.get_logger = Mock
     node.get_clock = lambda: SimpleNamespace(
         now=lambda: SimpleNamespace(nanoseconds=int(clock[0] * 1e9))
     )
@@ -819,7 +825,6 @@ def test_run_waits_for_service_discovery_before_configuring_actuators(
 
 def test_status_ages_out_orin_and_health_then_recovers(adapters, monkeypatch):
     """Stale Orin/health state must not republish as current; fresh restores."""
-    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 
     module, _ = adapters
     clock = [100.0]
@@ -832,9 +837,9 @@ def test_status_ages_out_orin_and_health_then_recovers(adapters, monkeypatch):
     node.gate.mode = module.Mode.IDLE
     node.manual = SimpleNamespace(drag_timeout=0.5, tick=lambda now, feedback: [])
     node.get_parameter = lambda name: SimpleNamespace(value=0.5)
-    node.get_logger = lambda: Mock()
+    node.get_logger = Mock
     node.get_clock = lambda: SimpleNamespace(
-        now=lambda: SimpleNamespace(to_msg=lambda: SimpleNamespace())
+        now=lambda: SimpleNamespace(to_msg=SimpleNamespace)
     )
 
     def axis(axis_id):

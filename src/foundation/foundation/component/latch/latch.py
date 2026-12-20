@@ -13,6 +13,8 @@ from state_management.utils.device_mock import value_change
 
 from .pin import latch_pin_actions
 
+logger = logging.getLogger(__name__)
+
 USE = False
 ENABLE_DURATION = 0.1
 
@@ -49,7 +51,7 @@ class VirtualDigitalOutputDevice:
         self.value = new_val
 
     def set_value(self, value):
-        logging.getLogger(__name__).info("setting VirtualDigitalOutputDevice value")
+        logger.info("setting VirtualDigitalOutputDevice value")
         if self._value == value:
             return
         self.latch.set(self.addr, value)
@@ -82,26 +84,30 @@ class Latch:
     lock: bool = False
     _identifier: str = field(default="latch")
 
+    @property
+    def identifier(self) -> str:
+        return self._identifier
+
     def set(self, addr: str, state: int) -> None:
         self.queue.append((addr, state))
         if not self.lock:
             self.process_queue()
 
     def process_queue(self):
-        logging.getLogger(__name__).info("Processing Queue on the latch")
+        logger.info("Processing Queue on the latch")
         self.lock = True
         while len(self.queue) > 0:
-            addr, newState = self.queue.pop(0)
-            self._set_one_device(addr, newState)
+            addr, new_state = self.queue.pop(0)
+            self._set_one_device(addr, new_state)
             # not using asyncio.sleep because real output devices are not async
         self.lock = False
 
-    def _set_one_device(self, addr, newState):
+    def _set_one_device(self, addr, new_state):
         b0, b1, b2 = bitfield(addr)
         latch_pin_actions.set_addr(self.addr_1, b0)
         latch_pin_actions.set_addr(self.addr_2, b1)
         latch_pin_actions.set_addr(self.addr_3, b2)
-        latch_pin_actions.set_data(self.data, newState)
+        latch_pin_actions.set_data(self.data, new_state)
         latch_pin_actions.set_enab(self.enab, 0)
         sleep(ENABLE_DURATION)
         latch_pin_actions.set_enab(self.enab, 1)
@@ -134,8 +140,8 @@ def parse_latch(data: dict) -> Latch:
             *output_device_ctx.allowed_classes,
         )
     for pin_identifier, addr in latch.pins.items():
-        dev_identifier = f"{latch._identifier}.{pin_identifier}"
-        virtualDevice = VirtualDigitalOutputDevice(latch, addr)
-        register_device(output_device_ctx, dev_identifier, virtualDevice)
+        dev_identifier = f"{latch.identifier}.{pin_identifier}"
+        virtual_device = VirtualDigitalOutputDevice(latch, addr)
+        register_device(output_device_ctx, dev_identifier, virtual_device)
 
     return latch

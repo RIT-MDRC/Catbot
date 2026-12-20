@@ -23,6 +23,8 @@ from state_management import (
 
 from .pin import step_pin_action
 
+logger = logging.getLogger(__name__)
+
 
 @device
 @dataclass
@@ -57,10 +59,10 @@ def step_1(motor: RawMotor) -> None:
 @device_action(ctx)
 def step_n(motor: RawMotor, n: int) -> None:
     """Step the motor n times."""
-    logging.getLogger(__name__).info("Stepping motor %d times", n)
+    logger.info("Stepping motor %d times", n)
     direction = n > 0
     set_dir(motor, int(direction))
-    logging.getLogger(__name__).info("successfully switched direction")
+    logger.info("successfully switched direction")
     for i in range(abs(n)):
         step_1(motor)
         if i != n - 1:
@@ -70,5 +72,5 @@ def step_n(motor: RawMotor, n: int) -> None:
 @device_action(ctx)
 def set_dir(motor: RawMotor, direction: int) -> None:
     """Switch the motor direction."""
-    logging.getLogger(__name__).debug("Switching motor direction")
+    logger.debug("Switching motor direction")
     step_pin_action.set_direction(motor.direction_pin, direction)

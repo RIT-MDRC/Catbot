@@ -38,7 +38,7 @@ def nodes(context):
         if profile is not None
         else json.loads(hardware_path.read_text())
     )
-    axis_ids = [hardware["odrive_motor"][name]["axisID"] for name in names]
+    axis_ids = [hardware["odrive_motor"][name]["axis_id"] for name in names]
     board_axes = [
         hardware["odrive_motor"][name].get("controller_reboot_axis", axis & ~1)
         for name, axis in zip(names, axis_ids, strict=True)

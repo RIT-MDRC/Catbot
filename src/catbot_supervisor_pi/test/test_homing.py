@@ -89,7 +89,7 @@ def test_undecoded_and_unknown_fault_bits_are_preserved_in_readiness_error():
 
 
 @pytest.mark.parametrize(
-    "state,active", [(3, 4), (3, 6), (3, 7), (3, 12), (3, 13), (11, 11)]
+    ("state", "active"), [(3, 4), (3, 6), (3, 7), (3, 12), (3, 13), (11, 11)]
 )
 def test_parallel_cycle_tracks_each_axis_even_when_active_windows_do_not_overlap(
     state, active
@@ -140,8 +140,10 @@ def test_calibration_batches_and_orders_homing_with_group_barriers():
     )
     steps = registry(settings)["calibrate"].build(NAMES)
     assert registry(settings)["full_calibrate"].build(NAMES) == steps
-    assert steps[0].kind == "motor" and steps[0].operation == "trajectory_cap"
-    assert steps[0].names == NAMES and steps[0].value > 0
+    assert steps[0].kind == "motor"
+    assert steps[0].operation == "trajectory_cap"
+    assert steps[0].names == NAMES
+    assert steps[0].value > 0
     assert [s for s in steps if getattr(s, "operation", "") == "trajectory_cap"] == [
         steps[0]
     ]
@@ -182,7 +184,8 @@ def test_calibration_batches_and_orders_homing_with_group_barriers():
             and getattr(s, "state", None) == 11
             and getattr(s, "names", ()) == group
         )
-        assert steps[start + 1].kind == "wait_cycle" and steps[start + 1].names == group
+        assert steps[start + 1].kind == "wait_cycle"
+        assert steps[start + 1].names == group
         for name in group:
             arm = next(
                 i
@@ -194,7 +197,8 @@ def test_calibration_batches_and_orders_homing_with_group_barriers():
             )
             assert arm > start + 1
     move = next(i for i, s in enumerate(steps) if s.kind == "position")
-    assert steps[move].names == ("flf", "frf") and steps[move].positions == (12.0, 12.0)
+    assert steps[move].names == ("flf", "frf")
+    assert steps[move].positions == (12.0, 12.0)
     assert [s.kind for s in steps[move : move + 3]] == [
         "position",
         "wait_position",
@@ -217,7 +221,10 @@ def test_calibration_batches_and_orders_homing_with_group_barriers():
     )
     assert not any(s.kind.startswith("job_") for s in steps)
     for names in (NAMES[:-1], (*NAMES, "extra"), (*NAMES, NAMES[0])):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match="complete standard 12-actuator roster",
+        ):
             calibrate_robot(names)
 
 
@@ -291,12 +298,15 @@ def test_homing_stages_arm_each_axis_and_gate_abduction_on_operator():
             if s.kind == "wait_ready" and getattr(s, "names", ()) == (name,)
         )
         assert steps[ready + 1].kind == "delay"
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="complete standard 12-actuator roster",
+    ):
         home_robot(NAMES[:-1], front_flexion_degrees=12.0)
 
 
 @pytest.mark.parametrize(
-    "position,velocity,valid,expected",
+    ("position", "velocity", "valid", "expected"),
     [
         (30.0, 0.0, True, True),
         (27.0, 0.0, True, False),

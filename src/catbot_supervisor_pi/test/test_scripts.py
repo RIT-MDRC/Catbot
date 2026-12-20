@@ -2,6 +2,7 @@ from concurrent.futures import Future
 from types import SimpleNamespace
 
 import pytest
+from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import (
     ScriptFactory,
     ScriptRunner,
@@ -177,20 +178,22 @@ def test_builtin_arming_never_reconfigures_or_overwrites_motor_targets(name):
 
 
 def test_calibration_speed_cap_comes_from_operational_settings():
-    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 
     names = tuple(
         f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
     )
     settings = OperationalSettings(calibration_speed_cap_motor_turns_s=7.5)
     steps = registry(settings)["calibrate"].build(names)
-    assert steps[0].operation == "trajectory_cap" and steps[0].value == 7.5
-    with pytest.raises(ValueError):
+    assert steps[0].operation == "trajectory_cap"
+    assert steps[0].value == 7.5
+    with pytest.raises(
+        ValueError,
+        match="calibration_speed_cap_motor_turns_s",
+    ):
         registry(OperationalSettings(calibration_speed_cap_motor_turns_s=0))
 
 
 def test_calibration_accel_cap_comes_from_operational_settings():
-    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 
     names = tuple(
         f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
@@ -204,7 +207,10 @@ def test_calibration_accel_cap_comes_from_operational_settings():
         assert steps[0].operation == "trajectory_cap"
         assert steps[0].value == 7.5
         assert steps[0].accel_value == 12.5
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="calibration_accel_cap_motor_turns_s2",
+    ):
         registry(OperationalSettings(calibration_accel_cap_motor_turns_s2=0))
 
 
@@ -318,9 +324,7 @@ def test_script_registry_and_axis_order_are_extensible(monkeypatch):
 
     monkeypatch.setattr(
         "catbot_supervisor_pi.scripts.entry_points",
-        lambda **kwargs: [
-            SimpleNamespace(name="custom", load=lambda: CustomScriptFactory())
-        ],
+        lambda **kwargs: [SimpleNamespace(name="custom", load=CustomScriptFactory)],
     )
     scripts = registry()
     assert isinstance(scripts["custom"], ScriptFactory)
@@ -348,7 +352,7 @@ def test_plugins_cannot_replace_emergency(monkeypatch):
         "catbot_supervisor_pi.scripts.entry_points",
         lambda **kwargs: [SimpleNamespace(name="emergency")],
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Script already registered: emergency"):
         registry()
 
 
@@ -356,16 +360,16 @@ def test_operator_confirmation_is_specific_and_consumed_once():
     context = FakeStepContext()
     runner = ScriptRunner(context)
     runner.start([OperatorStep("Check clearance"), MotorStep("hold")])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="No matching operator prompt"):
         runner.respond("early", 0)
     runner.tick(0)
     token = runner.prompt["id"]
     runner.tick(0.1)
     assert context.dispatched == []
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="No matching operator prompt"):
         runner.respond("stale", 0.2)
     runner.respond(token, 0.2)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="No matching operator prompt"):
         runner.respond(token, 0.3)
     runner.tick(0.3)
     assert context.dispatched == [MotorStep("hold")]
@@ -387,12 +391,14 @@ def test_prompt_timeout_and_preemption_reject_old_confirmation():
     runner.tick(2)
     assert runner.prompt["id"] != token
     runner.start(registry()["emergency"].build(()))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="No matching operator prompt"):
         runner.respond(token, 2.1)
     assert runner.prompt is None
 
 
-@pytest.mark.parametrize("script,state", [("sample_home", 11), ("sample_calibrate", 4)])
+@pytest.mark.parametrize(
+    ("script", "state"), [("sample_home", 11), ("sample_calibrate", 4)]
+)
 def test_sample_requires_confirmation_before_each_axis_operation(script, state):
     steps = registry()[script].build(("a", "b"))
     operations = [
@@ -440,7 +446,6 @@ def test_enable_policy_steps_never_restart_a_present_policy():
 
 
 def _enable_runner(policy_present, ready, dispatched):
-    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 
     context = FakeStepContext()
     context.ready = ready
@@ -467,10 +472,12 @@ def test_enable_sequence_waits_for_readiness_then_completes():
     ]
     runner.tick(0.02)
     runner.tick(5.0)
-    assert runner.active and not runner.error
+    assert runner.active
+    assert not runner.error
     ready["value"] = True
     runner.tick(5.02)
-    assert not runner.active and not runner.error
+    assert not runner.active
+    assert not runner.error
 
 
 def test_enable_sequence_for_present_policy_dispatches_no_start():
@@ -479,10 +486,12 @@ def test_enable_sequence_for_present_policy_dispatches_no_start():
     runner.tick(0.0)
     runner.tick(1.0)
     assert dispatched == []
-    assert runner.active and not runner.error
+    assert runner.active
+    assert not runner.error
     ready["value"] = True
     runner.tick(1.02)
-    assert not runner.active and not runner.error
+    assert not runner.active
+    assert not runner.error
 
 
 def test_enable_sequence_readiness_timeout_is_an_error_not_a_completion():
@@ -512,7 +521,6 @@ def test_zero_scripts_target_selected_motor_and_wait_for_settled_feedback():
     names = tuple(
         f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
     )
-    from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 
     settings = OperationalSettings(
         zero_ready_timeout_seconds=6.0, position_move_timeout_seconds=9.0
@@ -535,14 +543,20 @@ def test_zero_scripts_target_selected_motor_and_wait_for_settled_feedback():
         WaitPositionStep(names=names, positions=(0.0,) * len(names), timeout=9.0),
     ]
     assert scripts["zero_bra"].build(names)[1].names == ("bra",)
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="distinct configured actuator names",
+    ):
         scripts["zero_flk"].build(("fra",))
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="distinct configured actuator names",
+    ):
         zero_position(("flk",), ("flk", "flk"))
 
 
 @pytest.mark.parametrize(
-    "name,job", [("startup", "job_start"), ("restart_policy", "job_restart")]
+    ("name", "job"), [("startup", "job_start"), ("restart_policy", "job_restart")]
 )
 def test_policy_process_starts_only_after_every_axis_is_armed(name, job):
     names = ("axis1", "axis2", "axis3")
@@ -638,7 +652,8 @@ def test_cleanup_runs_after_timeout_and_on_success():
         "state",
         "trajectory_default",
     ]
-    assert not runner.active and not runner.error
+    assert not runner.active
+    assert not runner.error
 
 
 @pytest.mark.parametrize("preempt", ["emergency", "shutdown"])
@@ -660,7 +675,8 @@ def test_cleanup_is_carried_after_preempting_script(preempt):
     operations = [step.operation for step in dispatched]
     assert operations[0] == "trajectory_cap"
     assert operations[-1] == "trajectory_default"
-    assert not runner.active and not runner.error
+    assert not runner.active
+    assert not runner.error
 
 
 def test_cleanup_failure_surfaces_without_masking_original_error():

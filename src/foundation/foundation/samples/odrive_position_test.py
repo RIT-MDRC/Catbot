@@ -190,7 +190,7 @@ def describe_motors(motors) -> str:
     """List configured motor names and their CAN axis IDs."""
     return (
         ", ".join(
-            f"{name} (axis {motor.axisID})" for name, motor in sorted(motors.items())
+            f"{name} (axis {motor.axis_id})" for name, motor in sorted(motors.items())
         )
         or "none"
     )
@@ -216,7 +216,7 @@ def find_motors(motors, selector: str | None):
                 selected_names.add(name)
         return matches
     if selector == "*":
-        return sorted(motors.items(), key=lambda item: (item[1].axisID, item[0]))
+        return sorted(motors.items(), key=lambda item: (item[1].axis_id, item[0]))
     if selector in motors:
         return [(selector, motors[selector])]
     try:
@@ -226,7 +226,7 @@ def find_motors(motors, selector: str | None):
     return [
         (name, motor)
         for name, motor in sorted(motors.items())
-        if motor.axisID == axis_id
+        if motor.axis_id == axis_id
     ]
 
 
@@ -250,7 +250,7 @@ def is_multi_motor_selector(selector: str | None) -> bool:
 def report_bus_errors(motors, emit=print) -> bool:
     """Print every currently reported ODrive error on the configured CAN bus."""
     errors = [
-        f"{name} (axis {motor.axisID}): 0x{motor.axis_error:x} "
+        f"{name} (axis {motor.axis_id}): 0x{motor.axis_error:x} "
         f"({describe_axis_error(motor.axis_error)})"
         for name, motor in sorted(motors.items())
         if motor.axis_error
@@ -963,7 +963,7 @@ class MotorTestApp(App[int]):
                 motor_actions.request_error_details(name)
                 self.last_error_detail_requests[name] = now
         faults = tuple(
-            (name, motor.axisID, motor_fault_values(motor))
+            (name, motor.axis_id, motor_fault_values(motor))
             for name, motor in sorted(self.motors.items())
             if any(motor_fault_values(motor))
         )

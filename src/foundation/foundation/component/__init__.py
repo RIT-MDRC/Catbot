@@ -11,6 +11,8 @@ import logging
 
 from . import actuator, latch
 
+logger = logging.getLogger(__name__)
+
 __all__ = ["actuator", "latch"]
 
-logging.getLogger(__name__).info("Importing latch by default from component package.")
+logger.info("Importing latch by default from component package.")

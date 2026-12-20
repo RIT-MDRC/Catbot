@@ -46,12 +46,14 @@ from odrive_position_test import (
     position_target_degrees,
     report_bus_errors,
 )
+from state_management import get_context
+from tuning import validate_tuning
 
 
 def make_motor() -> ODriveMotor:
     """Create an ODrive instance without opening a CAN interface."""
     motor = object.__new__(ODriveMotor)
-    motor.axisID = 0
+    motor.axis_id = 0
     motor.control_mode = ControlMode.VELOCITY_CONTROL
     motor.input_mode = InputMode.PASSTHROUGH
     motor.position_min = -35.0
@@ -325,8 +327,6 @@ def test_sample_import_registers_parsers_without_opening_can() -> None:
     with patch("can.Bus", side_effect=AssertionError("CAN opened during import")):
         importlib.reload(motor_test_sample)
 
-    from state_management import get_context
-
     for name in ("can_bus", "odrive_motor", "actuator_motion_profile", "actuator"):
         context = get_context(name)
         assert context is not None, name
@@ -337,7 +337,10 @@ def test_sample_import_registers_parsers_without_opening_can() -> None:
 def test_parse_speed_degrees_per_second() -> None:
     assert parse_speed_degrees_per_second("5.625") == 5.625
     for invalid_value in ("", "not-a-speed", "0", "-1", "nan", "inf", "-inf"):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match=r"(?:could not convert|speed must be finite)",
+        ):
             parse_speed_degrees_per_second(invalid_value)
 
 
@@ -354,7 +357,10 @@ def test_parse_angle_degrees_rejects_empty_invalid_and_non_finite_values() -> No
         "inf",
         "-inf",
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match=r"(?:angle must be finite|could not convert)",
+        ):
             parse_angle_degrees(invalid_value)
 
 
@@ -420,11 +426,11 @@ def test_motor_test_tui_submits_commands_and_retains_history() -> None:
 
 
 def test_motor_test_tui_reports_can_error_changes() -> None:
-    motor = SimpleNamespace(axisID=3, axis_error=0)
+    motor = SimpleNamespace(axis_id=3, axis_error=0)
     motors = {
         "front": motor,
-        "flf": SimpleNamespace(axisID=8, axis_error=0),
-        "frf": SimpleNamespace(axisID=9, axis_error=0),
+        "flf": SimpleNamespace(axis_id=8, axis_error=0),
+        "frf": SimpleNamespace(axis_id=9, axis_error=0),
     }
 
     def fake_run_motor_test(
@@ -531,7 +537,7 @@ def test_motor_fault_values_include_detail_errors_and_heartbeat_flags() -> None:
 def test_describe_motors_includes_names_and_axis_ids() -> None:
     first = make_motor()
     second = make_motor()
-    second.axisID = 7
+    second.axis_id = 7
 
     assert describe_motors({"odrive_7": second, "odrive_1": first}) == (
         "odrive_1 (axis 0), odrive_7 (axis 7)"
@@ -541,7 +547,7 @@ def test_describe_motors_includes_names_and_axis_ids() -> None:
 def test_find_motors_accepts_name_or_axis_id() -> None:
     first = make_motor()
     second = make_motor()
-    second.axisID = 7
+    second.axis_id = 7
     motors = {"front": first, "rear": second}
 
     assert find_motors(motors, "front") == [("front", first)]
@@ -551,9 +557,9 @@ def test_find_motors_accepts_name_or_axis_id() -> None:
 
 def test_find_motors_wildcard_returns_every_motor_by_axis_id() -> None:
     first = make_motor()
-    first.axisID = 7
+    first.axis_id = 7
     second = make_motor()
-    second.axisID = 2
+    second.axis_id = 2
 
     assert find_motors({"later": first, "earlier": second}, "*") == [
         ("earlier", second),
@@ -564,9 +570,9 @@ def test_find_motors_wildcard_returns_every_motor_by_axis_id() -> None:
 def test_find_motors_accepts_comma_separated_names_and_axis_ids() -> None:
     first = make_motor()
     second = make_motor()
-    second.axisID = 2
+    second.axis_id = 2
     third = make_motor()
-    third.axisID = 3
+    third.axis_id = 3
     motors = {"front": first, "middle": second, "rear": third}
 
     assert find_motors(motors, "front, 2,rear") == [
@@ -579,7 +585,7 @@ def test_find_motors_accepts_comma_separated_names_and_axis_ids() -> None:
 def test_find_motors_comma_selection_is_atomic_and_deduplicated() -> None:
     first = make_motor()
     second = make_motor()
-    second.axisID = 2
+    second.axis_id = 2
     motors = {"front": first, "rear": second}
 
     assert find_motors(motors, "front,front,2") == [
@@ -604,7 +610,7 @@ def test_report_bus_errors_lists_faulted_motors(capsys) -> None:
     healthy = make_motor()
     healthy.axis_error = 0
     faulted = make_motor()
-    faulted.axisID = 4
+    faulted.axis_id = 4
     faulted.axis_error = 0x300
 
     assert report_bus_errors({"healthy": healthy, "faulted": faulted}) is True
@@ -741,7 +747,7 @@ def command_runtime(monkeypatch):
     """Exercise real command dispatch with simulated CAN and actuator actions."""
     front = make_motor()
     rear = make_motor()
-    rear.axisID = 1
+    rear.axis_id = 1
     for motor in (front, rear):
         motor.current_state = MotorState.IDLE
         motor.current_position = 0.0
@@ -1042,7 +1048,7 @@ def test_command_session_returns_idle_after_unconfirmed_arm(
 
 
 @pytest.mark.parametrize(
-    "ending, expected_code",
+    ("ending", "expected_code"),
     [("q", 0), (EOFError(), 0), (KeyboardInterrupt(), 0), (OSError("disconnected"), 7)],
 )
 def test_command_session_cleans_up_on_every_exit(
@@ -1060,7 +1066,7 @@ def test_command_session_cleans_up_on_every_exit(
 
 
 @pytest.mark.parametrize(
-    "command, state",
+    ("command", "state"),
     [
         ("c", MotorState.MOTOR_CALIBRATION),
         ("calibrate", MotorState.MOTOR_CALIBRATION),
@@ -1091,23 +1097,31 @@ def test_controller_gain_messages_preserve_cascade_and_reject_nonfinite():
             ),
         ]
         send.reset_mock()
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match="controller gains must be finite and nonnegative",
+        ):
             motor_actions.set_controller_gains(motor, float("nan"), 0.03, 0.04)
         send.assert_not_called()
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -1.0, 0.0])
 def test_live_motion_tuning_rejects_invalid_limits(value):
-    from tuning import validate_tuning
 
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=r"axis\.speed_motor_turns_s must be",
+    ):
         validate_tuning({"axis.speed_motor_turns_s": value})
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=r"axis\.accel_motor_turns_s2 must be",
+    ):
         validate_tuning({"axis.accel_motor_turns_s2": value})
 
 
 @pytest.mark.parametrize(
-    "heartbeat_age,encoder_age,expected",
+    ("heartbeat_age", "encoder_age", "expected"),
     [(0.7, 0.3, True), (1.01, 0.1, False), (0.1, 0.41, False)],
 )
 def test_configured_feedback_gates_control_motion(
@@ -1125,7 +1139,7 @@ def test_configured_feedback_gates_control_motion(
 @pytest.mark.parametrize("value", [0.0, -1.0, float("nan"), float("inf"), True])
 def test_invalid_motor_timeout_does_not_mutate_limits(motion_motor, value):
     motor, _, _ = motion_motor
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="encoder timeout must be positive and finite"):
         motor_actions.set_feedback_timeouts(motor, 1.0, value, 0.8)
     assert motor.heartbeat_timeout_seconds == 0.5
     assert motor.encoder_timeout_seconds == 0.25
@@ -1153,6 +1167,9 @@ def test_encoder_logging_is_bounded_but_every_feedback_sample_is_applied(
 @pytest.mark.parametrize("value", [0, -1, float("nan"), float("inf"), True])
 def test_invalid_encoder_log_period_rejected(motion_motor, value):
     motor, _, _ = motion_motor
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="encoder_log_period_seconds must be positive and finite",
+    ):
         motor_actions.set_encoder_log_period(motor, value)
     assert motor.encoder_log_period_seconds == 1.0

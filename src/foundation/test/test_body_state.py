@@ -120,12 +120,15 @@ def test_unreachable_knee_feedback_is_invalid_and_recovers_on_reachable_sample()
     )
     motion_profile_actions.ctx.store["state_profile"] = profile
     valid, position, velocity = kinematic_values(actuator, 10.0, 0.25)
-    assert not valid and math.isnan(position) and math.isnan(velocity)
+    assert not valid
+    assert math.isnan(position)
+    assert math.isnan(velocity)
     motor_actions.ctx.store[
         "state_motor"
     ].current_position = actuator_actions.position_to_motor_turns(actuator, 0)
     valid, position, velocity = kinematic_values(actuator, 10.0, 0.25)
-    assert valid and position == pytest.approx(0, abs=1e-8)
+    assert valid
+    assert position == pytest.approx(0, abs=1e-8)
     assert velocity == pytest.approx(0)
 
 
@@ -137,11 +140,15 @@ def test_conversion_errors_and_nonfinite_results_are_invalid(monkeypatch, action
     convert = Mock(side_effect=ValueError("conversion failed"))
     monkeypatch.setattr(actuator_actions, action, convert)
     valid, position, velocity = kinematic_values(actuator, 10.0, 0.25)
-    assert not valid and math.isnan(position) and math.isnan(velocity)
+    assert not valid
+    assert math.isnan(position)
+    assert math.isnan(velocity)
     convert.side_effect = None
     convert.return_value = math.inf
     valid, position, velocity = kinematic_values(actuator, 10.0, 0.25)
-    assert not valid and math.isnan(position) and math.isnan(velocity)
+    assert not valid
+    assert math.isnan(position)
+    assert math.isnan(velocity)
 
 
 def test_heartbeat_freshness() -> None:

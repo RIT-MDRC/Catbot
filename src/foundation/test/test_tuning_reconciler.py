@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 
 import pytest
+from component.actuator import actuator_actions
+from foundation.configuration import FOUNDATION_DEFAULTS
 
 FOUNDATION_ROOT = Path(__file__).resolve().parents[1] / "foundation"
 sys.path.insert(0, str(FOUNDATION_ROOT))
@@ -161,7 +163,6 @@ def test_calibration_restore_clears_successes_and_retries_failures():
 
 
 def test_gain_tuning_surface_is_absent_but_low_level_api_remains():
-    from foundation.configuration import FOUNDATION_DEFAULTS
 
     assert "gain_update_period_seconds" not in FOUNDATION_DEFAULTS
     assert "gain_scale_step" not in FOUNDATION_DEFAULTS
@@ -176,6 +177,5 @@ def test_gain_tuning_surface_is_absent_but_low_level_api_remains():
     ):
         assert removed not in main_source
     # The low-level drive API stays for direct callers.
-    from component.actuator import actuator_actions
 
     assert callable(actuator_actions.set_controller_gains)
