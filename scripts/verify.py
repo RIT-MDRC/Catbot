@@ -21,7 +21,12 @@ import importlib
 import json
 import logging
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict, cast
+
+if TYPE_CHECKING:
+    import nox
 
 ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)
@@ -34,8 +39,24 @@ class ManifestError(ValueError):
     """verification-manifest.json is malformed."""
 
 
-def _validate_coverage(step, name):
-    coverage = step.get("coverage")
+class StepCoverage(TypedDict, total=False):
+    report: str
+    floor_percent: float | None
+
+
+class Step(TypedDict, total=False):
+    name: str
+    scope: str
+    commands: list[list[str]]
+    coverage: StepCoverage
+
+
+class Manifest(TypedDict, total=False):
+    schema_version: int
+    steps: list[Step]
+
+
+def _validate_coverage(coverage: object, name: str) -> None:
     if coverage is not None:
         if not isinstance(coverage, dict) or not coverage.get("report"):
             raise ManifestError(f"step {name}: coverage needs a report path")
@@ -50,7 +71,7 @@ def _validate_coverage(step, name):
             )
 
 
-def _validate_step(step, seen):
+def _validate_step(step: object, seen: set[str]) -> None:
     if not isinstance(step, dict):
         raise ManifestError("each step must be an object")
     name = step.get("name")
@@ -76,10 +97,10 @@ def _validate_step(step, seen):
                 f"step {name}: each command must be a non-empty "
                 "list of non-empty strings"
             )
-    _validate_coverage(step, name)
+    _validate_coverage(step.get("coverage"), name)
 
 
-def validate_manifest(manifest):
+def validate_manifest(manifest: object) -> list[Step]:
     if not isinstance(manifest, dict):
         raise ManifestError("manifest must be a JSON object")
     if manifest.get("schema_version") != 1:
@@ -87,22 +108,26 @@ def validate_manifest(manifest):
     steps = manifest.get("steps")
     if not isinstance(steps, list) or not steps:
         raise ManifestError("manifest steps must be a non-empty list")
-    seen = set()
+    seen: set[str] = set()
     for step in steps:
         _validate_step(step, seen)
-    return steps
+    return cast("list[Step]", steps)
 
 
-def load_manifest(path=DEFAULT_MANIFEST):
+def load_manifest(path: str | Path = DEFAULT_MANIFEST) -> Manifest:
     try:
         manifest = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise ManifestError(f"cannot read manifest {path}: {error}") from error
     validate_manifest(manifest)
-    return manifest
+    return cast("Manifest", manifest)
 
 
-def select_steps(steps, names=(), include_ci_only=False):
+def select_steps(
+    steps: list[Step],
+    names: Sequence[str] = (),
+    include_ci_only: bool = False,
+) -> list[Step]:
     if names:
         by_name = {step["name"]: step for step in steps}
         unknown = [name for name in names if name not in by_name]
@@ -112,10 +137,13 @@ def select_steps(steps, names=(), include_ci_only=False):
     return [step for step in steps if include_ci_only or step["scope"] != "ci-only"]
 
 
-def check_coverage_floor(step, root=ROOT):
+def check_coverage_floor(step: Step, root: Path = ROOT) -> str | None:
     """Return an error message when the declared floor is not met."""
     coverage = step.get("coverage")
-    if not coverage or coverage.get("floor_percent") is None:
+    if not coverage:
+        return None
+    floor = coverage.get("floor_percent")
+    if floor is None:
         return None
     report_path = Path(root) / coverage["report"]
     try:
@@ -125,7 +153,6 @@ def check_coverage_floor(step, root=ROOT):
         return (
             f"step {step['name']}: cannot read coverage report {report_path}: {error}"
         )
-    floor = coverage["floor_percent"]
     if percent < floor:
         return (
             f"step {step['name']}: coverage {percent:.2f}% is below "
@@ -135,7 +162,7 @@ def check_coverage_floor(step, root=ROOT):
     return None
 
 
-def run_step(step, session, root=ROOT):
+def run_step(step: Step, session: "nox.Session", root: Path = ROOT) -> int:
     logger.info("== verification step: %s (%s)", step["name"], step["scope"])
     session.chdir(root)
     for command in step["commands"]:
@@ -147,7 +174,13 @@ def run_step(step, session, root=ROOT):
     return 0
 
 
-def run_manifest(manifest, session, names=(), include_ci_only=False, root=ROOT):
+def run_manifest(
+    manifest: Manifest,
+    session: "nox.Session",
+    names: Sequence[str] = (),
+    include_ci_only: bool = False,
+    root: Path = ROOT,
+) -> int:
     steps = select_steps(manifest["steps"], names, include_ci_only)
     for step in steps:
         code = run_step(step, session, root=root)
@@ -158,7 +191,9 @@ def run_manifest(manifest, session, names=(), include_ci_only=False, root=ROOT):
     return 0
 
 
-def main(argv=None, session=None):
+def main(
+    argv: list[str] | None = None, session: "nox.Session | None" = None
+) -> int | str | None:
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
@@ -184,7 +219,9 @@ def main(argv=None, session=None):
         return manifest_error_exit(error)
 
 
-def _run(args, argv, session):
+def _run(
+    args: argparse.Namespace, argv: list[str] | None, session: "nox.Session | None"
+) -> int | str | None:
     manifest = load_manifest(args.manifest)
     if args.list:
         for step in manifest["steps"]:
@@ -202,7 +239,7 @@ def _run(args, argv, session):
     )
 
 
-def _run_nox(argv):
+def _run_nox(argv: list[str] | None) -> int | str | None:
     nox = importlib.import_module("nox")
     original_argv = sys.argv
     sys.argv = [
@@ -223,7 +260,7 @@ def _run_nox(argv):
     return 0
 
 
-def manifest_error_exit(error):
+def manifest_error_exit(error: ManifestError) -> int:
     logger.error("verification manifest error: %s", error)
     return 2
 
