@@ -26,6 +26,11 @@ select = [
     "blank-line-after-function", "incorrect-blank-line-after-class",
     "under-indentation", "over-indentation", "surrounding-whitespace",
     "blank-line-before-class", "multi-line-summary-first-line",
+    "missing-type-function-argument", "missing-type-args",
+    "missing-type-kwargs", "missing-return-type-undocumented-public-function",
+    "missing-return-type-private-function",
+    "missing-return-type-special-method", "missing-return-type-static-method",
+    "missing-return-type-class-method", "any-type",
 ]
 ignore = ["raise-vanilla-args", "suspicious-subprocess-import"]
 
@@ -33,9 +38,10 @@ ignore = ["raise-vanilla-args", "suspicious-subprocess-import"]
 max-nested-blocks = 4
 
 [lint.per-file-ignores]
-"tests/**" = ["assert", "module-import-not-at-top-of-file", "PLR"]
-"**/test_*.py" = ["assert", "module-import-not-at-top-of-file", "PLR"]
-"**/test/**" = ["assert", "module-import-not-at-top-of-file", "PLR"]
+"tests/**" = ["assert", "module-import-not-at-top-of-file", "PLR", "ANN"]
+"**/test_*.py" = ["assert", "module-import-not-at-top-of-file", "PLR", "ANN"]
+"**/test/**" = ["assert", "module-import-not-at-top-of-file", "PLR", "ANN"]
+"typings/**" = ["ANN"]
 "src/foundation/foundation/main.py" = ["blind-except"]
 "src/catbot_supervisor_pi/catbot_supervisor_pi/node.py" = ["blind-except"]
 

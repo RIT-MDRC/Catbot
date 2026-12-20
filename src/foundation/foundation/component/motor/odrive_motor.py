@@ -1,14 +1,18 @@
 import logging
 import math
 import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, cast
+from typing import TYPE_CHECKING, Annotated, TypedDict, TypeVar, cast
 
 import cantools
 
 if TYPE_CHECKING:
+    import can
     from cantools.database.can import Database
+
+from cantools.database.namedsignalvalue import NamedSignalValue
 from catbot_description.protocol import (
     COMMAND_BITS,
     COMMAND_MASK,
@@ -58,7 +62,9 @@ class ODriveMotor:
     last_heartbeat_time: float | None = None
     last_encoder_estimate_time: float | None = None
     last_motion_arm_request_time: float | None = None
-    pending_motion: tuple[str, dict, tuple[ControlMode, InputMode]] | None = None
+    pending_motion: (
+        tuple[str, dict[str, float], tuple[ControlMode, InputMode]] | None
+    ) = None
     controller_mode_configured: bool = False
     # Last trap-traj limits whose CAN send succeeded. CANSimple has no
     # readback for these, so this is send verification, not drive readback.
@@ -84,7 +90,7 @@ class ODriveMotor:
 
     strict_bounds: bool = True
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if type(self.axis_id) is not int or not 0 <= self.axis_id < (
             1 << (11 - COMMAND_BITS)
         ):
@@ -119,7 +125,44 @@ class ODriveMotorState:
 
 # region Message Handling
 
-EVENT_HANDLE = {}
+# cantools decodes a message to signal name -> value; named-choice
+# signals decode to NamedSignalValue, the rest to int/float/str.
+SignalValue = int | float | str | NamedSignalValue
+SignalDict = dict[str, SignalValue]
+
+
+class _HeartbeatData(TypedDict):
+    Axis_State: NamedSignalValue
+    Axis_Error: int | NamedSignalValue
+    Motor_Error_Flag: int
+    Encoder_Error_Flag: int
+    Controller_Error_Flag: int
+
+
+class _EstimatesData(TypedDict):
+    Pos_Estimate: float
+    Vel_Estimate: float
+
+
+class _MotorErrorData(TypedDict):
+    Motor_Error: int | NamedSignalValue
+
+
+class _EncoderErrorData(TypedDict):
+    Encoder_Error: int | NamedSignalValue
+
+
+class _SensorlessErrorData(TypedDict):
+    Sensorless_Error: int | NamedSignalValue
+
+
+class _ControllerErrorData(TypedDict):
+    Controller_Error: int | NamedSignalValue
+
+
+DataT = TypeVar("DataT")
+
+EVENT_HANDLE: dict[str, Callable[[ODriveMotor, SignalDict], None]] = {}
 EVENT_IGNORE = [
     "Get_Encoder_Count",
     "Get_IQ",
@@ -129,28 +172,36 @@ EVENT_IGNORE = [
 ]
 
 
-def read_message(motor: ODriveMotor, msg):
+def read_message(motor: ODriveMotor, msg: "can.Message") -> None:
     msg_id = msg.arbitration_id & COMMAND_MASK
     msg_db = ODRIVE_CAN_DB.get_message_by_frame_id(msg_id)
     if msg_db.name in EVENT_HANDLE:
-        EVENT_HANDLE[msg_db.name](motor, msg_db.decode(msg.data))
+        EVENT_HANDLE[msg_db.name](
+            motor, cast("SignalDict", msg_db.decode(cast("bytes", msg.data)))
+        )
     elif msg_db.name not in EVENT_IGNORE:
         logger.warning(
             'Unrecognized message "%s" recieved (id %#x)', msg_db.name, msg_id
         )
 
 
-def event_decorator(name):
-    def wrapper(func):
-        EVENT_HANDLE[name] = func
+def event_decorator(
+    name: str,
+) -> Callable[
+    [Callable[[ODriveMotor, DataT], None]], Callable[[ODriveMotor, DataT], None]
+]:
+    def wrapper(
+        func: Callable[[ODriveMotor, DataT], None],
+    ) -> Callable[[ODriveMotor, DataT], None]:
+        EVENT_HANDLE[name] = cast("Callable[[ODriveMotor, SignalDict], None]", func)
         return func
 
     return wrapper
 
 
 @event_decorator("Heartbeat")
-def read_heartbeat(motor: ODriveMotor, data):
-    state = data["Axis_State"].value
+def read_heartbeat(motor: ODriveMotor, data: _HeartbeatData) -> None:
+    state = cast("MotorState", data["Axis_State"].value)
     axis_error = data["Axis_Error"]
     motor.last_heartbeat_time = time.monotonic()
     motor.axis_error = get_error_num(axis_error)
@@ -191,7 +242,7 @@ def read_heartbeat(motor: ODriveMotor, data):
 
 
 @event_decorator("Get_Encoder_Estimates")
-def update_estimates(motor: ODriveMotor, data):
+def update_estimates(motor: ODriveMotor, data: _EstimatesData) -> None:
     pos_estimate = data["Pos_Estimate"]
     vel_estimate = data["Vel_Estimate"]
     now = time.monotonic()
@@ -224,7 +275,7 @@ def update_estimates(motor: ODriveMotor, data):
 
 
 @event_decorator("Get_Motor_Error")
-def report_motor_error(motor: ODriveMotor, data):
+def report_motor_error(motor: ODriveMotor, data: _MotorErrorData) -> None:
     motor.motor_error = get_error_num(data["Motor_Error"])
     if motor.motor_error:
         logger.error(
@@ -233,7 +284,7 @@ def report_motor_error(motor: ODriveMotor, data):
 
 
 @event_decorator("Get_Encoder_Error")
-def report_encoder_error(motor: ODriveMotor, data):
+def report_encoder_error(motor: ODriveMotor, data: _EncoderErrorData) -> None:
     motor.encoder_error = get_error_num(data["Encoder_Error"])
     if motor.encoder_error:
         logger.error(
@@ -242,7 +293,7 @@ def report_encoder_error(motor: ODriveMotor, data):
 
 
 @event_decorator("Get_Sensorless_Error")
-def report_sensorless_error(motor: ODriveMotor, data):
+def report_sensorless_error(motor: ODriveMotor, data: _SensorlessErrorData) -> None:
     motor.sensorless_error = get_error_num(data["Sensorless_Error"])
     if motor.sensorless_error:
         logger.error(
@@ -251,7 +302,7 @@ def report_sensorless_error(motor: ODriveMotor, data):
 
 
 @event_decorator("Get_Controller_Error")
-def report_controller_error(motor: ODriveMotor, data):
+def report_controller_error(motor: ODriveMotor, data: _ControllerErrorData) -> None:
     motor.controller_error = get_error_num(data["Controller_Error"])
     if motor.controller_error:
         logger.error(
@@ -259,7 +310,7 @@ def report_controller_error(motor: ODriveMotor, data):
         )
 
 
-def get_error_num(error):
+def get_error_num(error: int | NamedSignalValue) -> int:
     # errors are flags, which cantools does not properly handle
     # if only 1 flag is present, it returns a "NamedSignalValue"
     # if multiple flags are present, it returns an int
@@ -279,8 +330,24 @@ ctx = create_generic_context("odrive_motor", [ODriveMotor])
 ODriveMotorDevice = Annotated[ODriveMotor, Identifier(ctx)]
 
 
+class _ODriveConfig(TypedDict, total=False):
+    axis_id: int
+    # Enum values and the bus identifier arrive as int/str in config.
+    control_mode: int
+    input_mode: int
+    bus: str
+    position_min: float | None
+    position_max: float | None
+    controller_reboot_axis: int | None
+    encoder_log_period_seconds: float
+    heartbeat_timeout_seconds: float
+    encoder_timeout_seconds: float
+    motor_arm_timeout_seconds: float
+    strict_bounds: bool
+
+
 @device_parser(ctx)
-def parse_odrive(data: dict) -> ODriveMotor:
+def parse_odrive(data: _ODriveConfig) -> ODriveMotor:
     return ODriveMotor(**data)
 
 
@@ -289,7 +356,7 @@ def get_names() -> tuple[str, ...]:
     return tuple(ctx.store)
 
 
-def validate_feedback_timeouts(heartbeat, encoder, arm):
+def validate_feedback_timeouts(heartbeat: float, encoder: float, arm: float) -> None:
     for name, value in (
         ("heartbeat", heartbeat),
         ("encoder", encoder),
@@ -305,7 +372,9 @@ def validate_feedback_timeouts(heartbeat, encoder, arm):
 
 
 @device_action(ctx)
-def set_feedback_timeouts(motor: ODriveMotor, heartbeat, encoder, arm):
+def set_feedback_timeouts(
+    motor: ODriveMotor, heartbeat: float, encoder: float, arm: float
+) -> None:
     """Configure feedback gates without changing controller state or targets."""
     validate_feedback_timeouts(heartbeat, encoder, arm)
     motor.heartbeat_timeout_seconds = heartbeat
@@ -314,7 +383,7 @@ def set_feedback_timeouts(motor: ODriveMotor, heartbeat, encoder, arm):
 
 
 @device_action(ctx)
-def set_encoder_log_period(motor: ODriveMotor, period_seconds: float):
+def set_encoder_log_period(motor: ODriveMotor, period_seconds: float) -> None:
     """Bound routine receive-thread logging without suppressing controller faults."""
     if (
         isinstance(period_seconds, bool)
@@ -405,7 +474,7 @@ def set_target_position(
     )
 
 
-def has_fault(motor) -> bool:
+def has_fault(motor: ODriveMotor | ODriveMotorState) -> bool:
     """Check axis and detailed fault state without sending a request."""
     return any(
         getattr(motor, key, 0)
@@ -423,7 +492,14 @@ def has_fault(motor) -> bool:
     )
 
 
-def _send_motion(motor, command, values, modes, *, auto_arm):
+def _send_motion(
+    motor: ODriveMotor,
+    command: str,
+    values: dict[str, float],
+    modes: tuple[ControlMode, InputMode],
+    *,
+    auto_arm: bool,
+) -> bool:
     """Select mode and enable motion, sending idle-axis targets after state 8."""
     control_mode, input_mode = modes
     now = time.monotonic()
@@ -595,7 +671,7 @@ def set_target_velocity(
 
 
 @device_action(ctx)
-def stop(motor: ODriveMotor):
+def stop(motor: ODriveMotor) -> None:
     logger.info("Stopping motor(Axis: %s)", motor.axis_id)
     if motor.current_state != MotorState.CLOSED_LOOP_CONTROL:
         return
@@ -682,7 +758,7 @@ def set_controller_mode(
 
 
 @device_action(ctx)
-def clear_error_message(motor: ODriveMotor):
+def clear_error_message(motor: ODriveMotor) -> bool:
     result = send_message(motor, "Clear_Errors", {})
     if result:
         motor.motor_error = 0
@@ -721,7 +797,9 @@ def get_input_mode(motor: ODriveMotor) -> InputMode:
 
 
 @device_action(ctx)
-def send_message(motor: ODriveMotor, msg_name: str, data: dict) -> bool:
+def send_message(
+    motor: ODriveMotor, msg_name: str, data: Mapping[str, SignalValue]
+) -> bool:
     msg = ODRIVE_CAN_DB.get_message_by_name(msg_name)
     msg_id = msg.frame_id | motor.axis_id << COMMAND_BITS
     encoded_data = msg.encode(data)
@@ -748,7 +826,11 @@ def hold_after_fault(motor: ODriveMotor) -> bool:
     return _send_motion(
         motor,
         "Set_Input_Pos",
-        {"Input_Pos": motor.current_position, "Vel_FF": 0.0, "Torque_FF": 0.0},
+        {
+            "Input_Pos": cast("float", motor.current_position),
+            "Vel_FF": 0.0,
+            "Torque_FF": 0.0,
+        },
         (ControlMode.POSITION_CONTROL, InputMode.TRAP_TRAJ),
         auto_arm=False,
     )

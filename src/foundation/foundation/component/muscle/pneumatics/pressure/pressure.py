@@ -41,7 +41,7 @@ def gt(device: AnalogInputDevice, value: int = 0.5) -> bool:
 
 
 @device_action(ctx)
-def lt(device: AnalogInputDevice, value: int = 0.5) -> bool:
+def lt(device: AnalogInputDevice, value: float = 0.5) -> bool:
     """Check if the pressure is less than a value.
 
     Args:

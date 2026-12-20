@@ -1,6 +1,7 @@
 import logging
 from dataclasses import dataclass, field
 from time import sleep
+from typing import TypedDict
 
 from state_management import (
     create_generic_context,
@@ -22,7 +23,7 @@ ENABLE_DURATION = 0.1
 # helper method to convert an integer to a bitfield
 # used for converting address of the devices hooked on the latch to a bitfield
 # returns a list of 1s and 0s
-def bitfield(n, length=3):
+def bitfield(n: int, length: int = 3) -> list[int]:
     res = [1 if digit == "1" else 0 for digit in f"{n:b}"]
     return [0] * (length - len(res)) + res
 
@@ -30,27 +31,29 @@ def bitfield(n, length=3):
 class VirtualDigitalOutputDevice:
     _value: int
     latch: "Latch"
+    addr: int
+    pin: int
 
-    def __init__(self, latch: "Latch", addr):
+    def __init__(self, latch: "Latch", addr: int) -> None:
         self.latch = latch
         self.addr = addr
         self._value = 0
         self.pin = addr  # debugging purposes
 
     @value_change
-    def on(self):
+    def on(self) -> None:
         self.value = 1
 
     @value_change
-    def off(self):
+    def off(self) -> None:
         self.value = 0
 
     @value_change
-    def toggle(self):
+    def toggle(self) -> None:
         new_val = 1 - self._value
         self.value = new_val
 
-    def set_value(self, value):
+    def set_value(self, value: int) -> None:
         logger.info("setting VirtualDigitalOutputDevice value")
         if self._value == value:
             return
@@ -58,11 +61,11 @@ class VirtualDigitalOutputDevice:
         self._value = value
 
     @property
-    def value(self):
+    def value(self) -> int:
         return self._value
 
     @value.setter
-    def value(self, value: int):
+    def value(self, value: int) -> None:
         if value not in [0, 1]:
             raise ValueError("Value must be 0 or 1")
         self.set_value(value)
@@ -80,7 +83,7 @@ class Latch:
     addr_1: latch_pin_actions.AddrPin
     addr_2: latch_pin_actions.AddrPin
     addr_3: latch_pin_actions.AddrPin
-    queue: list[tuple[str, int]] = field(default_factory=list)
+    queue: list[tuple[int, int]] = field(default_factory=list)
     lock: bool = False
     _identifier: str = field(default="latch")
 
@@ -88,12 +91,12 @@ class Latch:
     def identifier(self) -> str:
         return self._identifier
 
-    def set(self, addr: str, state: int) -> None:
+    def set(self, addr: int, state: int) -> None:
         self.queue.append((addr, state))
         if not self.lock:
             self.process_queue()
 
-    def process_queue(self):
+    def process_queue(self) -> None:
         logger.info("Processing Queue on the latch")
         self.lock = True
         while len(self.queue) > 0:
@@ -102,7 +105,7 @@ class Latch:
             # not using asyncio.sleep because real output devices are not async
         self.lock = False
 
-    def _set_one_device(self, addr, new_state):
+    def _set_one_device(self, addr: int, new_state: int) -> None:
         b0, b1, b2 = bitfield(addr)
         latch_pin_actions.set_addr(self.addr_1, b0)
         latch_pin_actions.set_addr(self.addr_2, b1)
@@ -116,8 +119,22 @@ class Latch:
 ctx = create_generic_context("latch", [Latch])
 
 
+class _LatchConfig(TypedDict, total=False):
+    pins: dict[str, int]
+    # Identifier strings, or raw pin numbers the device decorator
+    # resolves to identifiers (see test_device_identifier).
+    data: int | str
+    enab: int | str
+    addr_1: int | str
+    addr_2: int | str
+    addr_3: int | str
+    queue: list[tuple[int, int]]
+    lock: bool
+    _identifier: str
+
+
 @device_parser(ctx)
-def parse_latch(data: dict) -> Latch:
+def parse_latch(data: _LatchConfig) -> Latch:
     """Parse a latch from a dictionary.
 
     Args:
@@ -134,10 +151,10 @@ def parse_latch(data: dict) -> Latch:
             "before the latch"
         )
     if VirtualDigitalOutputDevice not in output_device_ctx.allowed_classes:
-        output_device_ctx.allowed_classes = (
+        output_device_ctx.allowed_classes = [
             VirtualDigitalOutputDevice,
             *output_device_ctx.allowed_classes,
-        )
+        ]
     for pin_identifier, addr in latch.pins.items():
         dev_identifier = f"{latch.identifier}.{pin_identifier}"
         virtual_device = VirtualDigitalOutputDevice(latch, addr)

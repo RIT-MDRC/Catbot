@@ -22,7 +22,7 @@ class MotionQuantity:
     value: float
     unit: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not isinstance(self.value, (int, float)) or not math.isfinite(self.value):
             raise ValueError("motion quantity value must be finite")
 
@@ -40,7 +40,7 @@ class BallscrewLinkage:
         default_factory=lambda: MotionQuantity(0.0, "centimeters")
     )
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         dimensions = (self.L1, self.L2, self.A, self.B)
         if any(
             isinstance(value, bool)
@@ -70,7 +70,7 @@ class ActuatorMotionProfile:
     inverted: bool = False
     ballscrew_linkage: BallscrewLinkage | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if type(self.inverted) is not bool:
             raise ValueError("inverted must be a boolean")
         ratio = self.motor_turns_per_actuator_turn
@@ -112,7 +112,7 @@ def get_profile(profile: ActuatorMotionProfile) -> ActuatorMotionProfile:
     return profile
 
 
-def _quantity(value, field: str) -> MotionQuantity:
+def _quantity(value: float, field: str) -> MotionQuantity:
     if not isinstance(value, dict) or set(value) != {"value", "unit"}:
         raise ValueError(f'{field} must contain exactly "value" and "unit"')
     return MotionQuantity(**value)

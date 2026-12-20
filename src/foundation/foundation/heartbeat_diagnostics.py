@@ -6,18 +6,73 @@ import os
 import queue
 import threading
 import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict
+
+if TYPE_CHECKING:
+    from component.motor.odrive_motor import ODriveMotorState
+
+    from catbot_interfaces.msg import BodyErrorState
 
 
-def _read_counter(name):
+class _LossPeak(TypedDict):
+    monotonic: float
+    heartbeat_age_ms: float | None
+    state: int
+    axis_error_flags: int
+
+
+class _AxisFault(TypedDict):
+    flags: int
+    messages: list[str]
+
+
+class _AxisRecord(TypedDict):
+    name: str
+    axis_id: int
+    state: int
+    heartbeat: bool
+    ready: bool
+    heartbeat_age_ms: float | None
+    encoder_age_ms: float | None
+    faults: dict[str, _AxisFault]
+
+
+class _WriterFields(TypedDict, total=False):
+    written_wall_time: float
+    writer_delay_ms: float
+    host: Mapping[str, object]
+    receive: Mapping[str, object]
+
+
+class _HeartbeatRecord(_WriterFields):
+    """One bounded diagnostic JSON record; writer fields are added on write."""
+
+    version: int
+    event: str
+    wall_time: float
+    monotonic: float
+    changes: dict[str, int]
+    axes: list[_AxisRecord]
+    worst_missing_heartbeat: dict[str, _LossPeak]
+    queue_dropped: int
+
+
+def _read_counter(name: str) -> int | None:
     with contextlib.suppress(OSError):
         return int((Path("/sys/class/net/can0/statistics") / name).read_text())
     return None
 
 
-def host_health():
-    result = {"process_cpu_seconds": time.process_time(), "pid": os.getpid()}
-    counters = {}
+def host_health() -> dict[
+    str, float | int | dict[str, int | None] | list[float] | None
+]:
+    result: dict[str, float | int | dict[str, int | None] | list[float] | None] = {
+        "process_cpu_seconds": time.process_time(),
+        "pid": os.getpid(),
+    }
+    counters: dict[str, int | None] = {}
     for name in (
         "rx_packets",
         "rx_dropped",
@@ -37,29 +92,34 @@ def host_health():
 class HeartbeatDiagnostics:
     def __init__(
         self,
-        path,
-        receive_health,
+        path: str | Path,
+        receive_health: Callable[[], Mapping[str, object]],
         *,
-        host=host_health,
-        max_bytes=5 * 1024 * 1024,
-        queue_size=32,
-    ):
+        host: Callable[[], Mapping[str, object]] = host_health,
+        max_bytes: int = 5 * 1024 * 1024,
+        queue_size: int = 32,
+    ) -> None:
         self.path = Path(path).expanduser()
         self.receive_health, self.host, self.max_bytes = receive_health, host, max_bytes
-        self.queue = queue.Queue(maxsize=queue_size)
+        self.queue: queue.Queue[_HeartbeatRecord] = queue.Queue(maxsize=queue_size)
         self.stop = threading.Event()
         self.error = ""
         self.dropped = 0
-        self.pattern = None
-        self.changes = {}
-        self.loss_peaks = {}
+        self.pattern: tuple[bool, ...] | None = None
+        self.changes: dict[str, int] = {}
+        self.loss_peaks: dict[str, _LossPeak] = {}
         self.last_record = float("-inf")
         self.thread = threading.Thread(
             target=self._write, name="heartbeat-diagnostics", daemon=True
         )
         self.thread.start()
 
-    def observe(self, message, motors, now=None):
+    def observe(
+        self,
+        message: "BodyErrorState",
+        motors: Mapping[str, "ODriveMotorState"],
+        now: float | None = None,
+    ) -> None:
         now = time.monotonic() if now is None else now
         pattern = tuple(a.heartbeat_available for a in message.actuators)
         initial = self.pattern is None
@@ -90,7 +150,7 @@ class HeartbeatDiagnostics:
                     }
         if now - self.last_record < (1.0 if self.changes else 5.0):
             return
-        axes = []
+        axes: list[_AxisRecord] = []
         for a in message.actuators:
             motor = motors[a.actuator_name]
             hb = motor.last_heartbeat_time
@@ -117,7 +177,7 @@ class HeartbeatDiagnostics:
                     )
                 },
             })
-        record = {
+        record: _HeartbeatRecord = {
             "version": 1,
             "event": "startup"
             if initial
@@ -140,7 +200,7 @@ class HeartbeatDiagnostics:
             self.changes.clear()
             self.loss_peaks.clear()
 
-    def _write(self):
+    def _write(self) -> None:
         while not self.stop.is_set() or not self.queue.empty():
             try:
                 record = self.queue.get(timeout=0.2)
@@ -160,7 +220,7 @@ class HeartbeatDiagnostics:
             finally:
                 self.queue.task_done()
 
-    def _write_record(self, record):
+    def _write_record(self, record: _HeartbeatRecord) -> None:
         record["written_wall_time"] = time.time()
         record["writer_delay_ms"] = (time.monotonic() - record["monotonic"]) * 1000
         record["host"] = self.host()
@@ -178,6 +238,6 @@ class HeartbeatDiagnostics:
         with self.path.open("a", encoding="utf-8") as stream:
             stream.write(text + "\n")
 
-    def close(self):
+    def close(self) -> None:
         self.stop.set()
         self.thread.join(timeout=1.0)
