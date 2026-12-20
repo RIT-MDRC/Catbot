@@ -13,6 +13,8 @@ from .device_mock import (
     FakePWMOutputDevice,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def is_dev() -> bool:
     """
@@ -35,8 +37,8 @@ def create_input_device(pin: int, on_dev: Callable | None = None):
     :return: the device object
     """
     if is_dev():
-        logging.getLogger(__name__).info("dev environment detected")
-        logging.getLogger(__name__).info("mocking input device for pin %s", pin)
+        logger.info("dev environment detected")
+        logger.info("mocking input device for pin %s", pin)
         obj = FakeDigitalInputDevice(pin)
     else:
         obj = DigitalInputDevice(pin)
@@ -51,8 +53,8 @@ def create_output_device(pin: int, on_dev: Callable | None = None):
     :return: the device class
     """
     if is_dev():
-        logging.getLogger(__name__).info("dev environment detected")
-        logging.getLogger(__name__).info("mocking output device for pin %s", pin)
+        logger.info("dev environment detected")
+        logger.info("mocking output device for pin %s", pin)
         obj = FakeDigitalOutputDevice(pin)
         if on_dev is not None:
             on_dev(obj)
@@ -76,8 +78,8 @@ def create_pwm_device(pin: int, on_dev: Callable | None = None):
     :return: the device class
     """
     if is_dev():
-        logging.getLogger(__name__).info("dev environment detected")
-        logging.getLogger(__name__).info("mocking output device for pin %s", pin)
+        logger.info("dev environment detected")
+        logger.info("mocking output device for pin %s", pin)
         obj = FakePWMOutputDevice(pin)
         if on_dev is not None:
             on_dev(obj)

@@ -13,6 +13,8 @@ from state_management.utils import is_dev
 if not is_dev():
     from smbus2 import SMBus
 
+logger = logging.getLogger(__name__)
+
 ctx = create_generic_context("smbus2", (SMBus,))
 
 I2cBus = Annotated[SMBus, Identifier(ctx)]
@@ -81,12 +83,12 @@ def i2c_wrrd(smbus2: SMBus, address, write_data, read_length) -> list:
     try:
         smbus2.write_byte_data(address, 0, write_data)
     except OSError:
-        logging.getLogger(__name__).exception("smbus write failed")
+        logger.exception("smbus write failed")
 
     try:
         return smbus2.read_byte_data(address, read_length)
     except OSError:
-        logging.getLogger(__name__).exception("smbus read failed")
+        logger.exception("smbus read failed")
 
 
 @device_action(ctx)

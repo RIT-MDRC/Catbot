@@ -10,6 +10,8 @@ from state_management import (
 
 from .pin import analog_pin_actions
 
+logger = logging.getLogger(__name__)
+
 
 @device
 @dataclass
@@ -43,7 +45,7 @@ def parse_potentiometer(config: dict):
     """
     if isinstance(config, str):
         config = {"input_device": config}
-    logging.getLogger(__name__).debug("potentiometer config: %s", config)
+    logger.debug("potentiometer config: %s", config)
     pot = Potentiometer(**config)
     pot.cached_data = (
         pot.cached_data if pot.cached_data is not None else create_cached_data(pot)

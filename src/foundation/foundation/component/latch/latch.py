@@ -13,6 +13,8 @@ from state_management.utils.device_mock import value_change
 
 from .pin import latch_pin_actions
 
+logger = logging.getLogger(__name__)
+
 USE = False
 ENABLE_DURATION = 0.1
 
@@ -49,7 +51,7 @@ class VirtualDigitalOutputDevice:
         self.value = new_val
 
     def set_value(self, value):
-        logging.getLogger(__name__).info("setting VirtualDigitalOutputDevice value")
+        logger.info("setting VirtualDigitalOutputDevice value")
         if self._value == value:
             return
         self.latch.set(self.addr, value)
@@ -92,7 +94,7 @@ class Latch:
             self.process_queue()
 
     def process_queue(self):
-        logging.getLogger(__name__).info("Processing Queue on the latch")
+        logger.info("Processing Queue on the latch")
         self.lock = True
         while len(self.queue) > 0:
             addr, new_state = self.queue.pop(0)
