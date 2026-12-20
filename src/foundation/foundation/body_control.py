@@ -9,7 +9,7 @@ from component.motor import motor_actions
 from component.motor.odrive_enums import MotorState
 
 
-def validate_trajectory_caps(operation: str, value: float, accel_value: float) -> None:
+def validate_trajectory_caps(operation, value, accel_value):
     """Validate trajectory_cap speed/acceleration caps for an operation."""
     if operation == "trajectory_cap":
         if not math.isfinite(value) or value <= 0:
@@ -24,9 +24,7 @@ def validate_trajectory_caps(operation: str, value: float, accel_value: float) -
         raise ValueError("Motor command accel_value is only used by trajectory_cap")
 
 
-def validate_motor_command(
-    names: list[str], configured: Collection[str], operation: str, state: int
-) -> None:
+def validate_motor_command(names, configured, operation, state):
     """Validate an immediate command batch before touching hardware."""
     if (
         not names

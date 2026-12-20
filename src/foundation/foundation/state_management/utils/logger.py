@@ -1,6 +1,5 @@
 import logging
 import re
-from collections.abc import Callable
 from datetime import datetime as d
 from datetime import timezone
 from pathlib import Path
@@ -27,7 +26,7 @@ def map_level(level: str) -> int:
     return LOG_LEVEL.get(level, logging.DEBUG)
 
 
-def set_log_event_function(callback: Callable[[logging.LogRecord], bool]) -> None:
+def set_log_event_function(callback: callable):
     """Set a callback function to be called when a log is done. The callback function
     must accept logRecord as the first argument and return True to be recorded or
     False to be ignored.
@@ -40,7 +39,7 @@ def set_log_event_function(callback: Callable[[logging.LogRecord], bool]) -> Non
     logging.root.addFilter(callback)
 
 
-def configure_logger(level: str = "Debug") -> None:
+def configure_logger(level: str = "Debug"):
     """Configure the logger.
 
     Keep the latest five runs for this program, including the current run.

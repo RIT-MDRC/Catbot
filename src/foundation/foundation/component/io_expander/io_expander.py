@@ -32,7 +32,7 @@ class IOExpanderInputDevice:
     when_deactivated: callable = None
 
     @property
-    def value(self) -> bool:
+    def value(self):
         """Get the value of the pin
         ```py
         pin = IOExpanderInputDevice()
@@ -43,7 +43,7 @@ class IOExpanderInputDevice:
         return self.pin.value
 
     @property
-    def is_active(self) -> bool:
+    def is_active(self):
         """Check if the pin is active"""
         return self.pin.value
 
@@ -120,7 +120,7 @@ def parse_io_expander(config: dict) -> IOExpander:
         expander.input_devices[num] = device
         register_device(input_device_ctx, f"{expander.identifier}.{name}", device)
 
-    def on_interrupt() -> None:
+    def on_interrupt():
         logger.info("Interrupt triggered")
         for pin_flag in expander.mcp.int_flag:
             logger.info("pin_flag: %s", pin_flag)

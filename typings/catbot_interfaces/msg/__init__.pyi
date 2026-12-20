@@ -88,7 +88,6 @@ class PolicyAction:
     session: str
     sequence: int
     command: ActuatorPositionCommand
-    startup_hold: bool
     def __init__(self, **kwargs: object) -> None: ...
 
 class PolicyActionAck:
@@ -110,7 +109,6 @@ class OrinHeartbeat:
     preflight_passed: bool
     preflight_reason: str
     policy_active: bool
-    policy_present: bool
     degraded: bool
     reason: str
     def __init__(self, **kwargs: object) -> None: ...

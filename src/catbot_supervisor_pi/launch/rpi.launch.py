@@ -16,7 +16,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 from catbot_description import default_mapping_path, foundation_config, resolve_mapping
 
 
-def nodes(context: object) -> list:
+def nodes(context):
     mapping_file = LaunchConfiguration("mapping_file").perform(context)
     description = LaunchConfiguration("robot_description").perform(context)
     mapping, profile = resolve_mapping(
@@ -99,7 +99,7 @@ def nodes(context: object) -> list:
     ]
 
 
-def generate_launch_description() -> LaunchDescription:
+def generate_launch_description():
     # The Pi workspace has no catbot_policy package (it lives in
     # catbot-orin); the shared legacy mapping is owned by catbot_description.
     default_mapping = str(default_mapping_path())

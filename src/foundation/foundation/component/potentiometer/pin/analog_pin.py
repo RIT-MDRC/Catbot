@@ -13,5 +13,5 @@ AnalogPin = Annotated[ADCAnalogInputDevice, Identifier(ctx)]
 
 
 @device_action(ctx)
-def read_data(pin: AnalogInputDevice) -> float:
+def read_data(pin: AnalogInputDevice):
     return pin.value

@@ -1,17 +1,12 @@
 """Feedback checks for the fault-intolerant robot homing sequence."""
 
 import math
-from collections.abc import Collection
-from typing import TYPE_CHECKING
 
 from catbot_description.protocol import MotorState
 from catbot_supervisor.script_errors import ERROR_FIELDS
 
-if TYPE_CHECKING:
-    from catbot_interfaces.msg import ActuatorErrorState, ActuatorKinematicState
 
-
-def actuator_details(state: "ActuatorErrorState") -> str:
+def actuator_details(state):
     """Keep the raw masks and Foundation's decoded flags in supervisor errors."""
     details = [
         f"axis_state={state.axis_state}",
@@ -25,7 +20,7 @@ def actuator_details(state: "ActuatorErrorState") -> str:
     return ", ".join(details)
 
 
-def readiness_reason(body: dict[str, "ActuatorErrorState"]) -> str:
+def readiness_reason(body):
     unavailable = []
     for name, state in body.items():
         if state.ready:
@@ -59,7 +54,7 @@ def readiness_reason(body: dict[str, "ActuatorErrorState"]) -> str:
     )
 
 
-def fault_reason(body: dict[str, "ActuatorErrorState"], names: Collection[str]) -> str:
+def fault_reason(body, names):
     if set(body) != set(names):
         return "Foundation requires the complete actuator state roster"
     for name in names:
@@ -77,7 +72,7 @@ def fault_reason(body: dict[str, "ActuatorErrorState"], names: Collection[str]) 
 class StateCycle:
     """Observe every requested axis become active, then all return to idle."""
 
-    def __init__(self, names: Collection[str], state: int) -> None:
+    def __init__(self, names, state):
         self.names, self.state = tuple(names), state
         # FULL_CALIBRATION_SEQUENCE expands into these tasks in ODrive 0.5.6.
         self.active_states = (
@@ -94,7 +89,7 @@ class StateCycle:
         )
         self.started = set()
 
-    def observe(self, body: dict[str, "ActuatorErrorState"]) -> None:
+    def observe(self, body):
         for name in self.names:
             sample = body.get(name)
             if (
@@ -104,7 +99,7 @@ class StateCycle:
             ):
                 self.started.add(name)
 
-    def complete(self, body: dict[str, "ActuatorErrorState"]) -> bool:
+    def complete(self, body):
         samples = {name: body[name] for name in self.names if name in body}
         reason = fault_reason(samples, self.names)
         if reason:
@@ -116,13 +111,8 @@ class StateCycle:
 
 
 def at_position(
-    body: dict[str, "ActuatorKinematicState"],
-    names: Collection[str],
-    targets: Collection[float],
-    *,
-    position_tolerance: float = 1.0,
-    velocity_tolerance: float = 1.0,
-) -> bool:
+    body, names, targets, *, position_tolerance=1.0, velocity_tolerance=1.0
+):
     if len(names) != len(targets) or not names:
         return False
     for name, target in zip(names, targets, strict=True):

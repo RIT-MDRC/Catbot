@@ -1,11 +1,10 @@
 import logging
 from dataclasses import dataclass
-from typing import TypedDict, cast
 
 from gpiozero import DigitalInputDevice, DigitalOutputDevice, PWMOutputDevice
 
 from .. import create_generic_context, device_parser
-from .._device import JsonValue, device
+from .._device import device
 from ..utils import (
     FakeDigitalInputDevice,
     FakeDigitalOutputDevice,
@@ -23,31 +22,6 @@ __all__ = [
     "pwm_output_device_ctx",
 ]
 
-
-class _FakeInputDeviceConfig(TypedDict, total=False):
-    pin: int
-    initial_value: int
-    initial_is_state: bool
-    pull_up: bool
-
-
-class _InputDeviceConfig(TypedDict, total=False):
-    pin: int
-    pull_up: bool
-    active_state: bool | None
-    bounce_time: float | None
-
-
-class _PwmDeviceConfig(TypedDict, total=False):
-    pin: int
-    initial_value: float
-    frequency: int
-
-
-class _AnalogDeviceConfig(TypedDict, total=False):
-    pin: int
-
-
 input_device_ctx = create_generic_context(
     "input_device",
     (DigitalInputDevice, FakeDigitalInputDevice),
@@ -61,9 +35,7 @@ returns: (device_action, register_device, get_device,
 
 
 @device_parser(input_device_ctx)
-def parse_input_device(
-    config: int | dict[str, JsonValue],
-) -> DigitalInputDevice | FakeDigitalInputDevice:
+def parse_input_device(config):
     """Parse a new input device.
 
     Args:
@@ -85,8 +57,8 @@ def parse_input_device(
         logger.info(
             "dev environment detected. Mocking digital input device for pin %s", config
         )
-        return FakeDigitalInputDevice(**cast("_FakeInputDeviceConfig", config))
-    return DigitalInputDevice(**cast("_InputDeviceConfig", config))
+        return FakeDigitalInputDevice(**config)
+    return DigitalInputDevice(**config)
 
 
 output_device_ctx = create_generic_context(
@@ -101,9 +73,7 @@ returns: (device_action, register_device, get_device,
 
 
 @device_parser(output_device_ctx)
-def parse_output_device(
-    config: int,
-) -> DigitalOutputDevice | FakeDigitalOutputDevice:
+def parse_output_device(config):
     """Parse a new output device.
 
     Args:
@@ -128,9 +98,7 @@ pwm_output_device_ctx = create_generic_context(
 
 
 @device_parser(pwm_output_device_ctx)
-def parse_pwm_output_device(
-    config: int | dict[str, JsonValue],
-) -> FakePWMOutputDevice | PWMOutputDevice:
+def parse_pwm_output_device(config):
     """Parse a new pwm output device.
 
     Args:
@@ -139,11 +107,8 @@ def parse_pwm_output_device(
     Returns:
         (PWMOutputDevice) the new pwm output device
     """
-    raw_kwargs = {"pin": config} if isinstance(config, int) else config
-    kwargs = cast(
-        "_PwmDeviceConfig",
-        {k: v for k, v in raw_kwargs.items() if k != "_identifier"},
-    )
+    kwargs = {"pin": config} if isinstance(config, int) else config
+    kwargs = {k: v for k, v in kwargs.items() if k != "_identifier"}
     if is_dev():
         logger.info(
             "dev environment detected. Mocking PWM output device for pin %s", config
@@ -158,7 +123,7 @@ class AnalogInputDevice:
     pin: int
 
     @property
-    def value(self) -> int:
+    def value(self):
         raise NotImplementedError("AnalogInputDevice must implement value method")
 
 
@@ -168,9 +133,7 @@ analog_input_device_ctx = create_generic_context(
 
 
 @device_parser(analog_input_device_ctx)
-def parse_analog_input_device(
-    config: int | dict[str, JsonValue],
-) -> AnalogInputDevice:
+def parse_analog_input_device(config):
     """Parse a new pwm output device.
 
     Args:
@@ -179,9 +142,6 @@ def parse_analog_input_device(
     Returns:
         (PWMOutputDevice) the new pwm output device
     """
-    raw_kwargs = {"pin": config} if isinstance(config, int) else config
-    kwargs = cast(
-        "_AnalogDeviceConfig",
-        {k: v for k, v in raw_kwargs.items() if k != "_identifier"},
-    )
+    kwargs = {"pin": config} if isinstance(config, int) else config
+    kwargs = {k: v for k, v in kwargs.items() if k != "_identifier"}
     return AnalogInputDevice(**kwargs)

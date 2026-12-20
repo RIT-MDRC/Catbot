@@ -1,10 +1,9 @@
 """Validation of operator-provided trajectory tuning limits."""
 
 import math
-from collections.abc import Mapping
 
 
-def validate_tuning(values: Mapping[str, float]) -> None:
+def validate_tuning(values):
     for name, value in values.items():
         if not isinstance(value, (int, float)) or not math.isfinite(value):
             raise ValueError(f"{name} must be finite")
