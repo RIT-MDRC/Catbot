@@ -322,7 +322,9 @@ class FakeSMBus:
         :return: List of bytes
         :rtype: list
         """
-        print(f"Reading {length} bytes from {i2c_addr} at register {register}")
+        logging.getLogger(__name__).debug(
+            "Reading %s bytes from %s at register %s", length, i2c_addr, register
+        )
 
     def write_i2c_block_data(self, i2c_addr, register, data, force=None):
         """
@@ -338,7 +340,9 @@ class FakeSMBus:
         :type force: Boolean
         :rtype: None
         """
-        print(f"Writing {data} to {i2c_addr} at register {register}")
+        logging.getLogger(__name__).debug(
+            "Writing %s to %s at register %s", data, i2c_addr, register
+        )
 
     def i2c_rdwr(self, *i2c_msgs):
         """

@@ -9,16 +9,21 @@ import sys
 import time
 from pathlib import Path
 
+
+def emit(line):
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
+
+
 if "--preflight" in sys.argv:
-    print(
+    emit(
         json.dumps(
             {
                 "type": "preflight",
                 "available": True,
                 "device": sys.argv[sys.argv.index("--device") + 1],
             }
-        ),
-        flush=True,
+        )
     )
     sys.exit(0)
 
@@ -28,14 +33,13 @@ if mode == "timeout":
 if mode == "ignore_term":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 if mode in ("malformed", "oversized", "version", "array"):
-    print(
+    emit(
         {
             "malformed": "{",
             "oversized": "x" * 131073,
             "version": '{"version": 999, "type": "ready"}',
             "array": "[]",
-        }[mode],
-        flush=True,
+        }[mode]
     )
     time.sleep(60)
 else:
@@ -85,7 +89,7 @@ else:
             ).hexdigest()
     elif not rollout and "--mapping-json" in sys.argv:
         ready["mapping"] = json.loads(sys.argv[sys.argv.index("--mapping-json") + 1])
-    print(json.dumps(ready), flush=True)
+    emit(json.dumps(ready))
     for line in sys.stdin:
         request = json.loads(line)
         if rollout:
@@ -122,4 +126,4 @@ else:
             }
         else:
             response = {"version": 1, "type": "echo", "request": request}
-        print(json.dumps(response), flush=True)
+        emit(json.dumps(response))

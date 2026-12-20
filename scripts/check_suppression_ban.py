@@ -14,6 +14,7 @@ Usage: ``python3 scripts/check_suppression_ban.py [root]`` where root
 defaults to the repository root. Exit 0 when clean, 1 on any hit.
 """
 
+import logging
 import re
 import sys
 from pathlib import Path
@@ -27,6 +28,7 @@ _PATTERN_PARTS = (
     "fmt" + r": (?:off|skip)",
     "ruff" + r": (?:ignore|file-ignore|" + "no" + "qa)",
 )
+logger = logging.getLogger(__name__)
 PATTERN = re.compile("|".join(_PATTERN_PARTS))
 
 SCAN_DIRS = ("src", "tests", "scripts")
@@ -69,12 +71,13 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     root = Path(args[0]).resolve() if args else Path(__file__).resolve().parents[1]
     hits = find_suppressions(root)
+    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     if hits:
-        print("inline suppressions are banned; use ruff.toml per-file-ignores:")
+        logger.error("inline suppressions are banned; use ruff.toml per-file-ignores:")
         for hit in hits:
-            print(f"  {hit}")
+            logger.error("  %s", hit)
         return 1
-    print("suppression ban: clean")
+    logger.info("suppression ban: clean")
     return 0
 
 

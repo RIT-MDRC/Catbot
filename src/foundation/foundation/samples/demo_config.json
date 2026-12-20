@@ -49,73 +49,73 @@
 	"odrive_motor": {
 		"bra": {
 			"bus": "can_bus_1",
-			"axisID": 0,
+			"axis_id": 0,
 			"control_mode": 2,
 			"input_mode": 1
 		},
 		"bla": {
 			"bus": "can_bus_1",
-			"axisID": 1,
+			"axis_id": 1,
 			"control_mode": 2,
 			"input_mode": 1
 		},
 		"brf": {
 			"bus": "can_bus_1",
-			"axisID": 2,
+			"axis_id": 2,
 			"control_mode": 2,
 			"input_mode": 1
 		},
 		"blf": {
 			"bus": "can_bus_1",
-			"axisID": 3,
+			"axis_id": 3,
 			"control_mode": 2,
 			"input_mode": 1
 		},
 		"brk": {
 			"bus": "can_bus_1",
-			"axisID": 4,
+			"axis_id": 4,
 			"control_mode": 2,
 			"input_mode": 1
 		},
 		"blk": {
 			"bus": "can_bus_1",
-			"axisID": 5,
+			"axis_id": 5,
 			"control_mode": 2,
 			"input_mode": 1
 		},
 		"fla": {
 			"bus": "can_bus_1",
-			"axisID": 6,
+			"axis_id": 6,
 			"control_mode": 2,
 			"input_mode": 1
 		},
 		"fra": {
 			"bus": "can_bus_1",
-			"axisID": 7,
+			"axis_id": 7,
 			"control_mode": 2,
 			"input_mode": 1
 		},
 		"flf": {
 			"bus": "can_bus_1",
-			"axisID": 8,
+			"axis_id": 8,
 			"control_mode": 2,
 			"input_mode": 1
 		},
 		"frf": {
 			"bus": "can_bus_1",
-			"axisID": 9,
+			"axis_id": 9,
 			"control_mode": 2,
 			"input_mode": 1
 		},
 		"flk": {
 			"bus": "can_bus_1",
-			"axisID": 10,
+			"axis_id": 10,
 			"control_mode": 2,
 			"input_mode": 1
 		},
 		"frk": {
 			"bus": "can_bus_1",
-			"axisID": 11,
+			"axis_id": 11,
 			"control_mode": 2,
 			"input_mode": 1
 		}

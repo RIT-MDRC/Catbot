@@ -32,7 +32,7 @@ def make_motor(
 ):
     """Create the subset of motor state used by command validation."""
     motor = SimpleNamespace(
-        axisID=axis_id,
+        axis_id=axis_id,
         axis_error=axis_error,
         position_min=position_min,
         position_max=position_max,
