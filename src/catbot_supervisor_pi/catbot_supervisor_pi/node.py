@@ -4,11 +4,9 @@ import json
 import math
 import signal
 import time
-from collections.abc import Collection
 from concurrent.futures import Future
 from functools import partial
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Protocol, TypedDict, TypeVar
 
 import rclpy
 from catbot_description.protocol import COMMAND_BITS, MotorState
@@ -71,43 +69,13 @@ from catbot_supervisor_pi.rpi_configuration import (
 from catbot_supervisor_pi.scripts import ScriptRunner, registry
 from catbot_supervisor_pi.step import MotorStep, WaitFaultStopStep, WaitStateStep
 
-if TYPE_CHECKING:
-    from rclpy.parameter import Parameter
-
-    from catbot_interfaces.msg import ActuatorErrorState, ActuatorKinematicState
-    from catbot_supervisor_pi.link_health import LinkHealthSnapshot
-    from catbot_supervisor_pi.step import StepInterface
-
-_T = TypeVar("_T")
-
-
-class _ParamGetter(Protocol):
-    """declare_parameter wrapper returning the declared default's type."""
-
-    def __call__(self, name: str, default: _T) -> _T: ...
-
-
-class _PolicyEnablePending(TypedDict, total=False):
-    """In-progress policy enable state; result is set on completion."""
-
-    previous_session: str
-    deadline: float
-    done: "RosFuture[None]"
-    accepted: bool
-    stage: str
-    detail: str
-    job: "RosFuture[SupervisorJob.Response] | None"
-    stage_deadline: float
-    result: tuple[bool, str]
-
-
 MAX_HEADROOM_PERCENT = 100
 BOUNDS_PAIR_LENGTH = 2
 MAX_MANUAL_CLIENT_ID_LENGTH = 128
 
 
 class RpiSupervisor(Node):
-    def _create_interfaces(self) -> None:
+    def _create_interfaces(self):
         self.create_service(
             RebootControllers,
             "/rpi/supervisor/reboot_controllers",
@@ -189,7 +157,7 @@ class RpiSupervisor(Node):
             ]
         ])
 
-    def _init_state(self, param: _ParamGetter) -> None:
+    def _init_state(self, param):
         self.health = PiHealth(
             str(param("network_interface", "eth0")), int(param("foundation_pid", 0))
         )
@@ -232,20 +200,18 @@ class RpiSupervisor(Node):
             RebootControllers, "/body/control/reboot_controllers"
         )
 
-    def __init__(self) -> None:
+    def __init__(self):
         super().__init__("rpi_supervisor")
 
-        def param(name: str, default: _T) -> _T:
+        def param(name, default):
             return self.declare_parameter(
                 name,
                 default,
                 ParameterDescriptor(read_only=name != "manual_drag_timeout"),
             ).value
 
-        # Every OperationalSettings field default is a float.
-        operational_defaults = OPERATIONAL_DEFAULTS
         self.settings = OperationalSettings(**{
-            name: param(name, default) for name, default in operational_defaults.items()
+            name: param(name, default) for name, default in OPERATIONAL_DEFAULTS.items()
         })
         self.gate = ActionGate(
             Limits(**{
@@ -311,9 +277,7 @@ class RpiSupervisor(Node):
         self._init_state(param)
         self._create_interfaces()
 
-    def validate_manual_parameters(
-        self, parameters: list["Parameter"]
-    ) -> SetParametersResult:
+    def validate_manual_parameters(self, parameters):
         for parameter in parameters:
             if parameter.name == "manual_drag_timeout":
                 value = parameter.value
@@ -328,7 +292,7 @@ class RpiSupervisor(Node):
                     )
         return SetParametersResult(successful=True)
 
-    def _apply_manual_limits(self, message: String) -> None:
+    def _apply_manual_limits(self, message):
         limits = json.loads(message.data)
         if set(limits) != set(self.names):
             raise ValueError("actuator limits roster mismatch")
@@ -342,15 +306,13 @@ class RpiSupervisor(Node):
             parsed[name] = (lo, hi)
         self.manual_limits, self.manual_limits_at = parsed, time.monotonic()
 
-    def manual_limits_update(self, message: String) -> None:
+    def manual_limits_update(self, message):
         try:
             self._apply_manual_limits(message)
         except (ValueError, TypeError, AttributeError):
             self.manual_limits, self.manual_limits_at = {}, float("-inf")
 
-    def _manual_position_checked(
-        self, request: ManualPosition.Request, response: ManualPosition.Response
-    ) -> None:
+    def _manual_position_checked(self, request, response):
         now = time.monotonic()
         if (
             not request.client_id
@@ -414,16 +376,14 @@ class RpiSupervisor(Node):
         )
         response.success, response.message = True, "accepted by supervisor"
 
-    def manual_position(
-        self, request: ManualPosition.Request, response: ManualPosition.Response
-    ) -> ManualPosition.Response:
+    def manual_position(self, request, response):
         try:
             self._manual_position_checked(request, response)
         except (ValueError, TypeError, KeyError) as error:
             response.success, response.message = False, str(error)
         return response
 
-    def body_state(self, message: BodyErrorState) -> None:
+    def body_state(self, message):
         names = [a.actuator_name for a in message.actuators]
         if len(names) != len(set(names)) or set(names) != set(self.names):
             self.enter_emergency("Foundation actuator roster mismatch")
@@ -433,12 +393,12 @@ class RpiSupervisor(Node):
         if self.state_cycle is not None:
             self.state_cycle.observe(self.body)
 
-    def body_fresh(self, now: float | None = None) -> bool:
+    def body_fresh(self, now=None):
         if now is None:
             now = time.monotonic()
         return bool(self.body) and now - self.body_at <= self.body_timeout
 
-    def position_state(self, message: BodyKinematicState) -> None:
+    def position_state(self, message):
         names = [a.actuator_name for a in message.actuators]
         if len(names) != len(set(names)) or set(names) != set(self.names):
             self.positions, self.positions_at = {}, float("-inf")
@@ -446,7 +406,7 @@ class RpiSupervisor(Node):
         self.positions = {a.actuator_name: a for a in message.actuators}
         self.positions_at = time.monotonic()
 
-    def measured_positions(self, now: float | None = None) -> dict[str, float]:
+    def measured_positions(self, now=None):
         """Freshest measured joint positions, or raise if unusable."""
         if now is None:
             now = time.monotonic()
@@ -463,7 +423,7 @@ class RpiSupervisor(Node):
             raise ValueError("Measured positions unavailable for enable blend")
         return {name: self.positions[name].position_degrees for name in self.names}
 
-    def homing_fault(self, now: float | None = None) -> str:
+    def homing_fault(self, now=None):
         if now is None:
             now = time.monotonic()
         reason = self.link_health.snapshot(now).health_reason
@@ -473,7 +433,7 @@ class RpiSupervisor(Node):
             return "Homing requires fresh Foundation state"
         return fault_reason(self.body, self.names)
 
-    def local_script(self) -> bool:
+    def local_script(self):
         return self.script_name not in (
             "",
             "boot",
@@ -484,14 +444,14 @@ class RpiSupervisor(Node):
         )
 
     @property
-    def actuator_names(self) -> tuple[str, ...]:
+    def actuator_names(self):
         return self.names
 
     @property
-    def gate_reason(self) -> str:
+    def gate_reason(self):
         return self.gate.reason
 
-    def before_dispatch(self, step: "StepInterface", now: float) -> None:
+    def before_dispatch(self, step, now):
         if self.script_name in ("home_robot", "zero_all") or (
             self.script_name in ("calibrate", "full_calibrate")
             and self.state_cycle is not None
@@ -500,41 +460,34 @@ class RpiSupervisor(Node):
             if reason:
                 raise RuntimeError(reason)
 
-    def gate_check(self, require_action: bool, now: float) -> bool:
+    def gate_check(self, require_action, now):
         return self.gate.check(now, require_action=require_action)
 
-    def health_reason(self, now: float) -> str:
+    def health_reason(self, now):
         return self.link_health.snapshot(now).health_reason
 
-    def link_health_snapshot(self, now: float) -> "LinkHealthSnapshot":
+    def link_health_snapshot(self, now):
         return self.link_health.snapshot(now)
 
-    def body_axes(self) -> dict[str, "ActuatorErrorState"]:
+    def body_axes(self):
         return self.body
 
-    def position_axes(self) -> dict[str, "ActuatorKinematicState"]:
+    def position_axes(self):
         return self.positions
 
-    def position_tolerances(self) -> tuple[float, float]:
+    def position_tolerances(self):
         return (
             self.settings.position_tolerance_degrees,
             self.settings.velocity_tolerance_degrees_s,
         )
 
-    def motor_service_ready(self) -> bool:
+    def motor_service_ready(self):
         return self.motor.service_is_ready()
 
-    def job_service_ready(self) -> bool:
+    def job_service_ready(self):
         return self.jobs.service_is_ready()
 
-    def motor_command(
-        self,
-        names: Collection[str],
-        operation: str,
-        state: int,
-        value: float,
-        accel_value: float,
-    ) -> "RosFuture[MotorCommand.Response]":
+    def motor_command(self, names, operation, state, value, accel_value):
         return self.motor.call_async(
             MotorCommand.Request(
                 actuator_names=list(names),
@@ -545,9 +498,7 @@ class RpiSupervisor(Node):
             )
         )
 
-    def supervisor_job(
-        self, name: str, start: bool, operation: str
-    ) -> "RosFuture[SupervisorJob.Response]":
+    def supervisor_job(self, name, start, operation):
         return self.jobs.call_async(
             SupervisorJob.Request(
                 name=name,
@@ -556,13 +507,7 @@ class RpiSupervisor(Node):
             )
         )
 
-    def publish_position(
-        self,
-        names: Collection[str],
-        positions: Collection[float],
-        armed: bool,
-        now: float,
-    ) -> Future[SimpleNamespace] | None:
+    def publish_position(self, names, positions, armed, now):
         publisher = self.output if armed else self.moves
         if not publisher.get_subscription_count():
             return None
@@ -577,13 +522,13 @@ class RpiSupervisor(Node):
         future.set_result(SimpleNamespace(success=True))
         return future
 
-    def begin_state_cycle(self, names: Collection[str], state: int) -> None:
+    def begin_state_cycle(self, names, state):
         self.state_cycle = StateCycle(names, state)
 
-    def current_state_cycle(self) -> StateCycle | None:
+    def current_state_cycle(self):
         return self.state_cycle
 
-    def clock_probe(self, message: ClockProbe) -> None:
+    def clock_probe(self, message):
         received = self.get_clock().now().to_msg()
         self.clock_replies.publish(
             ClockReply(
@@ -594,10 +539,10 @@ class RpiSupervisor(Node):
             )
         )
 
-    def probe(self) -> None:
+    def probe(self):
         self.probes.publish(UInt64(data=self.gate.probe(time.monotonic())))
 
-    def heartbeat(self, message: OrinHeartbeat) -> None:
+    def heartbeat(self, message):
         now = time.monotonic()
         if (
             self.script_link_required
@@ -630,7 +575,7 @@ class RpiSupervisor(Node):
         if self.gate.mode == Mode.DEGRADED:
             self.enter_emergency(self.gate.reason, now=now)
 
-    def action(self, message: PolicyAction) -> None:
+    def action(self, message):
         forwarded = self.forward_action(message)
         self.acks.publish(
             PolicyActionAck(
@@ -640,9 +585,7 @@ class RpiSupervisor(Node):
             )
         )
 
-    def _activate_from_startup_hold(
-        self, command: ActuatorPositionCommand, message: PolicyAction, now: float
-    ) -> bool:
+    def _activate_from_startup_hold(self, command, message, now):
         for name, target in zip(
             command.actuator_names, command.positions_degrees, strict=False
         ):
@@ -664,7 +607,7 @@ class RpiSupervisor(Node):
             return False
         return True
 
-    def forward_action(self, message: PolicyAction) -> bool | None:
+    def forward_action(self, message):
         now = time.monotonic()
         command = message.command
         enabling = self.policy_enable
@@ -714,7 +657,7 @@ class RpiSupervisor(Node):
                 return True
         return False
 
-    def system_reason(self, now: float | None = None) -> str:
+    def system_reason(self, now=None):
         if now is None:
             now = time.monotonic()
         reason = self.link_health.snapshot(now).health_reason
@@ -724,7 +667,7 @@ class RpiSupervisor(Node):
             return "Foundation state stream stale"
         return ""
 
-    def local_reason(self, now: float | None = None) -> str:
+    def local_reason(self, now=None):
         if now is None:
             now = time.monotonic()
         reason = self.system_reason(now)
@@ -748,12 +691,12 @@ class RpiSupervisor(Node):
                 return f"Invalid measured actuator angle: {name}"
         return ""
 
-    def enter_local_emergency(self, reason: str, now: float | None = None) -> None:
+    def enter_local_emergency(self, reason, now=None):
         if now is None:
             now = time.monotonic()
         self.enter_emergency(reason, hold_healthy=not self.system_reason(now), now=now)
 
-    def emergency_steps(self) -> list["StepInterface"]:
+    def emergency_steps(self):
         if self.hold_healthy:
             return [
                 self.settings.apply_timeout(step)
@@ -761,7 +704,7 @@ class RpiSupervisor(Node):
             ]
         return self.scripts["emergency"].build(self.names)
 
-    def emergency_stopped(self, now: float | None = None) -> bool:
+    def emergency_stopped(self, now=None):
         if now is None:
             now = time.monotonic()
         step = (
@@ -771,7 +714,7 @@ class RpiSupervisor(Node):
         )
         return step.satisfied(self, now)
 
-    def _auto_recover_heartbeat(self, now: float) -> None:
+    def _auto_recover_heartbeat(self, now):
         if self.heartbeat_recovery.kind is None:
             return
         faulted = any(
@@ -804,7 +747,7 @@ class RpiSupervisor(Node):
             )
             self._recover_foundation(self.recovery_generation, now)
 
-    def sample_health(self) -> None:
+    def sample_health(self):
         now = time.monotonic()
         health_sample = self.health.sample(now)
         self.link_health.record_health_sample(health_sample)
@@ -818,9 +761,7 @@ class RpiSupervisor(Node):
             self.compute_warning_at = now
         self.last_compute_warning = warning
 
-    def enter_emergency(
-        self, reason: str, *, hold_healthy: bool = False, now: float | None = None
-    ) -> None:
+    def enter_emergency(self, reason, *, hold_healthy=False, now=None):
         if now is None:
             now = time.monotonic()
         if reason in (
@@ -860,14 +801,14 @@ class RpiSupervisor(Node):
         # Remote failure cannot delay local IDLE. Both requests are asynchronous.
         self.stop_policy(now)
 
-    def stop_policy(self, now: float | None = None) -> None:
+    def stop_policy(self, now=None):
         if now is None:
             now = time.monotonic()
         if self.jobs.service_is_ready():
             self.remote_stop_at = now
             self.jobs.call_async(SupervisorJob.Request(name="policy", start=False))
 
-    def missing_controller_axes(self, now: float | None = None) -> list[int]:
+    def missing_controller_axes(self, now=None):
         if now is None:
             now = time.monotonic()
         online = (
@@ -883,11 +824,7 @@ class RpiSupervisor(Node):
         )
         return sorted(set(self.axis_ids) - online)
 
-    async def reboot_controllers(
-        self,
-        request: RebootControllers.Request,
-        response: RebootControllers.Response,
-    ) -> RebootControllers.Response:
+    async def reboot_controllers(self, request, response):
         now = time.monotonic()
         names = set(request.actuator_names)
         if bool(names) == request.all_controllers or not names.issubset(self.names):
@@ -931,7 +868,7 @@ class RpiSupervisor(Node):
             self.reboot_wait = None
         return response
 
-    def update_reboot(self, now: float) -> None:
+    def update_reboot(self, now):
         if self.reboot_wait is None:
             return
         deadline, future, done, response = self.reboot_wait
@@ -973,7 +910,7 @@ class RpiSupervisor(Node):
             )
             done.set_result(None)
 
-    def _publish_status(self, now: float) -> None:
+    def _publish_status(self, now):
         self._auto_recover_heartbeat(now)
         prompt = self.runner.prompt
         link_health_snapshot = self.link_health.snapshot(now)
@@ -1093,7 +1030,7 @@ class RpiSupervisor(Node):
             )
         )
 
-    def _finish_script(self, now: float) -> None:
+    def _finish_script(self, now):
         name, self.script_name = self.script_name, ""
         if name == "boot":
             self.gate.mode = Mode.IDLE
@@ -1121,7 +1058,7 @@ class RpiSupervisor(Node):
             else:
                 self.gate.mode = Mode.READY
 
-    def _tick_runner(self, now: float) -> None:
+    def _tick_runner(self, now):
         self.runner.tick(now)
         if self.runner.error:
             if self.gate.mode != Mode.EMERGENCY:
@@ -1135,7 +1072,7 @@ class RpiSupervisor(Node):
         elif not self.runner.active and self.script_name:
             self._finish_script(now)
 
-    def _tick_manual_and_homing(self, now: float) -> None:
+    def _tick_manual_and_homing(self, now):
         self.manual.drag_timeout = float(
             self.get_parameter("manual_drag_timeout").value
         )
@@ -1178,7 +1115,7 @@ class RpiSupervisor(Node):
             if reason:
                 self.enter_local_emergency(reason, now)
 
-    def _tick_gate_safety(self, now: float) -> None:
+    def _tick_gate_safety(self, now):
         if self.gate.mode in (Mode.READY, Mode.RUNNING):
             reason = self.local_reason(now)
             if reason:
@@ -1202,7 +1139,7 @@ class RpiSupervisor(Node):
             self.script_name = "emergency"
             self.runner.start(self.emergency_steps())
 
-    def tick(self) -> None:
+    def tick(self):
         now = time.monotonic()
         self._tick_manual_and_homing(now)
         if self.runner.active and self.local_script():
@@ -1222,9 +1159,7 @@ class RpiSupervisor(Node):
         self._tick_runner(now)
         self._publish_status(now)
 
-    def respond(
-        self, request: RunScript.Request, response: RunScript.Response
-    ) -> RunScript.Response:
+    def respond(self, request, response):
         try:
             self.runner.respond(request.name, time.monotonic())
             response.success, response.message = True, "operator confirmation accepted"
@@ -1232,7 +1167,7 @@ class RpiSupervisor(Node):
             response.success, response.message = False, str(error)
         return response
 
-    def _validate_script_request(self, request: RunScript.Request) -> None:
+    def _validate_script_request(self, request):
         if self.policy_enable is not None:
             raise ValueError("Policy enable is in progress")
         if self.manual.active() and request.name != "shutdown":
@@ -1242,9 +1177,7 @@ class RpiSupervisor(Node):
         if request.name == "startup" and self.gate.mode != Mode.IDLE:
             raise ValueError("Startup requires idle mode")
 
-    def _run_script_checked(
-        self, request: RunScript.Request, response: RunScript.Response, now: float
-    ) -> None:
+    def _run_script_checked(self, request, response, now):
         self._validate_script_request(request)
         steps = self.scripts[request.name].build(self.names)
         if request.name in ("home_robot", "zero_all"):
@@ -1282,9 +1215,7 @@ class RpiSupervisor(Node):
             "accepted; inspect /rpi/supervisor/status for completion",
         )
 
-    def run_script(
-        self, request: RunScript.Request, response: RunScript.Response
-    ) -> RunScript.Response:
+    def run_script(self, request, response):
         now = time.monotonic()
         try:
             self._run_script_checked(request, response, now)
@@ -1292,7 +1223,7 @@ class RpiSupervisor(Node):
             response.success, response.message = False, str(error)
         return response
 
-    def finish_policy_enable(self, success: bool, reason: str) -> None:
+    def finish_policy_enable(self, success, reason):
         pending, self.policy_enable = self.policy_enable, None
         self.policy_startup_error = "" if success else reason
         if not success:
@@ -1306,7 +1237,7 @@ class RpiSupervisor(Node):
             pending["result"] = (success, reason)
             pending["done"].set_result(None)
 
-    def fail_policy_enable(self, reason: str, now: float | None = None) -> None:
+    def fail_policy_enable(self, reason, now=None):
         if now is None:
             now = time.monotonic()
         self.finish_policy_enable(False, reason)
@@ -1327,25 +1258,23 @@ class RpiSupervisor(Node):
         "waiting for fresh valid encoder/position feedback",
     )
 
-    def _transient_local_reason(self, reason: str) -> bool:
+    def _transient_local_reason(self, reason):
         return any(marker in reason for marker in self._TRANSIENT_LOCAL_REASONS)
 
-    def _enable_stage_budget(self, stage: str) -> float:
+    def _enable_stage_budget(self, stage):
         return {
             "link": self.settings.policy_link_timeout_seconds,
             "job": self.settings.policy_job_timeout_seconds,
         }.get(stage, self.settings.policy_startup_timeout_seconds)
 
-    def _advance_enable_stage(
-        self, pending: _PolicyEnablePending, now: float, stage: str
-    ) -> None:
+    def _advance_enable_stage(self, pending, now, stage):
         pending["stage"] = stage
         pending["detail"] = ""
         pending["stage_deadline"] = min(
             pending["deadline"], now + self._enable_stage_budget(stage)
         )
 
-    def _link_wait_reason(self, now: float) -> str:
+    def _link_wait_reason(self, now):
         """Why the Orin link has not converged yet, or "" when it has.
 
         Mirrors the startup script's wait_preflight (fresh heartbeat
@@ -1364,7 +1293,7 @@ class RpiSupervisor(Node):
             return "waiting for Orin job service"
         return ""
 
-    def _enable_timeout_reason(self, pending: _PolicyEnablePending) -> str:
+    def _enable_timeout_reason(self, pending):
         stage = pending["stage"]
         detail = pending.get("detail") or self.gate.last_rejection
         waiting = {
@@ -1374,7 +1303,7 @@ class RpiSupervisor(Node):
         }[stage]
         return f"Policy enable timed out in {stage} stage {waiting}: {detail}"
 
-    def update_policy_enable(self, now: float) -> None:
+    def update_policy_enable(self, now):
         pending = self.policy_enable
         if pending is None:
             return
@@ -1389,7 +1318,7 @@ class RpiSupervisor(Node):
             if self.policy_enable is pending:
                 self.fail_policy_enable(f"{type(error).__name__}: {error}", now)
 
-    def _advance_enable_stages(self, pending: _PolicyEnablePending, now: float) -> bool:
+    def _advance_enable_stages(self, pending, now):
         for _ in range(4):
             if self.policy_enable is not pending:
                 return False
@@ -1419,7 +1348,7 @@ class RpiSupervisor(Node):
             break  # hold: forward_action finishes the enable
         return True
 
-    def _update_policy_enable(self, pending: _PolicyEnablePending, now: float) -> None:
+    def _update_policy_enable(self, pending, now):
         reason = self.local_reason(now)
         if reason and not (
             pending["stage"] == "link" and self._transient_local_reason(reason)
@@ -1454,7 +1383,7 @@ class RpiSupervisor(Node):
         if self.policy_enable is pending and now >= pending["stage_deadline"]:
             self.fail_policy_enable(self._enable_timeout_reason(pending), now)
 
-    def _validate_policy_enable(self, now: float) -> str:
+    def _validate_policy_enable(self, now):
         if self.manual.active() or self.runner.active:
             raise ValueError("Manual movement or script active; wait until complete")
         if self.gate.mode not in (Mode.IDLE, Mode.READY, Mode.HOLDING):
@@ -1464,12 +1393,12 @@ class RpiSupervisor(Node):
             raise ValueError(reason)
         return reason
 
-    def _begin_policy_enable(self, now: float) -> _PolicyEnablePending:
+    def _begin_policy_enable(self, now):
         reason = self._validate_policy_enable(now)
         # Service readiness and link convergence are waited out in
         # the bounded link stage, not rejected here: on a cold boot
         # the Orin chain legitimately lags the Pi supervisor.
-        pending: _PolicyEnablePending = {
+        pending = {
             "previous_session": self.gate.session,
             "deadline": now + self.settings.policy_startup_timeout_seconds,
             "done": RosFuture(),
@@ -1496,9 +1425,7 @@ class RpiSupervisor(Node):
         self.policy_enable = pending
         return pending
 
-    async def run(
-        self, request: Trigger.Request, response: Trigger.Response
-    ) -> Trigger.Response:
+    async def run(self, request, response):
         if self.policy_enable is not None:
             response.success, response.message = (
                 False,
@@ -1532,9 +1459,7 @@ class RpiSupervisor(Node):
         response.success, response.message = pending["result"]
         return response
 
-    def policy_stop(
-        self, request: Trigger.Request, response: Trigger.Response
-    ) -> Trigger.Response:
+    def policy_stop(self, request, response):
         if self.policy_enable is not None:
             self.finish_policy_enable(False, "Policy enable cancelled by operator stop")
         # Close forwarding before the asynchronous stop request. Keep local hold.
@@ -1554,9 +1479,7 @@ class RpiSupervisor(Node):
             )
         return response
 
-    def idle(
-        self, request: Trigger.Request, response: Trigger.Response
-    ) -> Trigger.Response:
+    def idle(self, request, response):
         if self.policy_enable is not None:
             self.fail_policy_enable("Policy enable cancelled by operator idle")
             response.success, response.message = (
@@ -1574,14 +1497,12 @@ class RpiSupervisor(Node):
             response.success, response.message = True, "ready; holding last target"
         return response
 
-    def emergency(
-        self, request: Trigger.Request, response: Trigger.Response
-    ) -> Trigger.Response:
+    def emergency(self, request, response):
         self.enter_emergency("operator emergency")
         response.success, response.message = True, "emergency latched"
         return response
 
-    def _advance_recovery(self, now: float | None = None) -> None:
+    def _advance_recovery(self, now=None):
         if now is None:
             now = time.monotonic()
         if self.recovery_clear_at is None:
@@ -1594,12 +1515,7 @@ class RpiSupervisor(Node):
             self.recovery_clear_at = None
             self._recover_foundation(self.recovery_generation, now)
 
-    def _complete_recovery_checked(
-        self,
-        generation: int,
-        completed_at: float,
-        result_future: "RosFuture[MotorCommand.Response]",
-    ) -> None:
+    def _complete_recovery_checked(self, generation, completed_at, result_future):
         result = result_future.result()
         if result is None or not result.success:
             raise RuntimeError(getattr(result, "message", "Foundation recovery failed"))
@@ -1619,9 +1535,7 @@ class RpiSupervisor(Node):
         self.recovery_automatic = False
         self.hold_healthy = False
 
-    def _on_recovery_complete(
-        self, generation: int, result_future: "RosFuture[MotorCommand.Response]"
-    ) -> None:
+    def _on_recovery_complete(self, generation, result_future):
         completed_at = time.monotonic()
         if generation != self.recovery_generation:
             return
@@ -1632,7 +1546,7 @@ class RpiSupervisor(Node):
                 str(error), hold_healthy=self.hold_healthy, now=completed_at
             )
 
-    def _recover_foundation(self, generation: int, now: float | None = None) -> None:
+    def _recover_foundation(self, generation, now=None):
         if now is None:
             now = time.monotonic()
         if generation != self.recovery_generation:
@@ -1643,17 +1557,13 @@ class RpiSupervisor(Node):
         future = self.motor.call_async(MotorCommand.Request(operation="recover"))
         future.add_done_callback(partial(self._on_recovery_complete, generation))
 
-    def _clear_recovery_checked(
-        self, generation: int, result_future: "RosFuture[MotorCommand.Response]"
-    ) -> None:
+    def _clear_recovery_checked(self, generation, result_future):
         result = result_future.result()
         if result is None or not result.success:
             raise RuntimeError(getattr(result, "message", "Motor fault clear failed"))
         self.recovery_clear_at = time.monotonic()
 
-    def _on_recovery_cleared(
-        self, generation: int, result_future: "RosFuture[MotorCommand.Response]"
-    ) -> None:
+    def _on_recovery_cleared(self, generation, result_future):
         if generation != self.recovery_generation:
             return
         try:
@@ -1661,9 +1571,7 @@ class RpiSupervisor(Node):
         except (OSError, RuntimeError, ValueError) as error:
             self.enter_emergency(str(error), hold_healthy=self.hold_healthy)
 
-    def _recover_checked(
-        self, request: Trigger.Request, response: Trigger.Response, now: float
-    ) -> None:
+    def _recover_checked(self, request, response, now):
         if (
             self.gate.mode != Mode.EMERGENCY
             or self.runner.active
@@ -1696,9 +1604,7 @@ class RpiSupervisor(Node):
             "recovery requested; clearing all motor errors; wait for idle status",
         )
 
-    def recover(
-        self, request: Trigger.Request, response: Trigger.Response
-    ) -> Trigger.Response:
+    def recover(self, request, response):
         now = time.monotonic()
         try:
             self._recover_checked(request, response, now)
@@ -1707,7 +1613,7 @@ class RpiSupervisor(Node):
         return response
 
 
-def _shutdown_node(node: RpiSupervisor) -> None:
+def _shutdown_node(node):
     try:
         if rclpy.ok():
             node.enter_emergency("RPi Supervisor exiting")
@@ -1720,7 +1626,7 @@ def _shutdown_node(node: RpiSupervisor) -> None:
         node.destroy_node()
 
 
-def main(args: list[str] | None = None) -> None:
+def main(args=None):
     rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
     handlers = {
         sig: signal.signal(sig, signal.default_int_handler)

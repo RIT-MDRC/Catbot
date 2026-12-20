@@ -4,9 +4,8 @@ import struct
 import sys
 import time
 import typing
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Annotated, TypedDict
+from typing import Annotated
 
 import can
 from catbot_description.protocol import COMMAND_BITS, COMMAND_MASK, HEARTBEAT_COMMAND
@@ -17,10 +16,9 @@ from state_management import (
     device_action,
     device_parser,
 )
-from state_management._device import JsonValue
 
 logger = logging.getLogger(__name__)
-DEFAULT_BUS_CONFIG: dict[str, JsonValue] = {
+DEFAULT_BUS_CONFIG = {
     "channel": "can0",
     "interface": "socketcan",
     "config_context": None,
@@ -36,17 +34,17 @@ class RecurringMessageOptions:
     period: float
     is_extended_id: bool = False
     duration: float | None = None
-    modifier_callback: Callable[[can.Message], None] | None = None
+    modifier_callback: typing.Callable[[object], None] | None = None
 
 
 @device
 @dataclass
 class CanBus:
     silence: bool = field(default=False)  # silence received message log
-    bus_config: dict[str, JsonValue] = field(default_factory=dict)
+    bus_config: dict[str, typing.Any] = field(default_factory=dict)
     bus: can.BusABC = field(init=False)
     notifier: can.Notifier = field(init=False)
-    listeners: dict[int, Callable[[can.Message], None]] = field(default_factory=dict)
+    listeners: dict = field(default_factory=dict)
     heartbeat_counts: dict[int, int] = field(
         default_factory=dict, init=False, repr=False
     )
@@ -65,14 +63,14 @@ class CanBus:
     last_callback_seconds: float = field(default=0.0, init=False, repr=False)
     peak_callback_seconds: float = field(default=0.0, init=False, repr=False)
 
-    def __post_init__(self) -> None:
+    def __post_init__(self):
         self.bus_config = {**DEFAULT_BUS_CONFIG, **self.bus_config}
         bus_factory = typing.cast("typing.Callable[..., can.BusABC]", can.Bus)
         self.bus = bus_factory(**self.bus_config)
         self.notifier = can.Notifier(self.bus, [lambda msg: read_message(self, msg)])
 
 
-def read_message(can_bus: CanBus, msg: can.Message) -> None:
+def read_message(can_bus: CanBus, msg) -> None:
     started = time.monotonic()
     can_bus.rx_count += 1
     can_bus.last_rx_monotonic = started
@@ -104,14 +102,8 @@ ctx = create_generic_context("can_bus", [CanBus])
 CanBusDevice = Annotated[CanBus, Identifier(ctx)]
 
 
-class _CanBusConfig(TypedDict, total=False):
-    silence: bool
-    bus_config: dict[str, JsonValue]
-    listeners: dict[int, Callable[[can.Message], None]]
-
-
 @device_parser(ctx)
-def parse_can_bus(data: _CanBusConfig) -> CanBus:
+def parse_can_bus(data: dict) -> CanBus:
     return CanBus(**data)
 
 
@@ -120,7 +112,7 @@ def get_names() -> tuple[str, ...]:
     return tuple(ctx.store)
 
 
-def socket_memory_health(sock: socket.socket | None) -> dict[str, int] | None:
+def socket_memory_health(sock):
     """Read Linux socket memory/drop counters without receiving or opening sockets."""
     if sock is None or sys.platform != "linux":
         return None
@@ -140,29 +132,8 @@ def socket_memory_health(sock: socket.socket | None) -> dict[str, int] | None:
     }
 
 
-class _HeartbeatHealth(TypedDict):
-    count: int
-    dispatch_age_ms: float
-    kernel_to_callback_ms: float
-
-
-class ReceiveHealth(TypedDict):
-    frames_processed: int
-    tx_commands_accepted: dict[str, int]
-    heartbeat_processed: dict[int, _HeartbeatHealth]
-    last_dispatch_age_ms: float | None
-    kernel_to_callback_ms: float | None
-    peak_kernel_to_callback_ms: float
-    peak_receive_lag_at_monotonic: float | None
-    last_callback_ms: float
-    peak_callback_ms: float
-    notifier_error: str | None
-    socket_receive_buffer_bytes: int | None
-    socket_memory: dict[str, int] | None
-
-
 @device_action(ctx)
-def get_receive_health(bus: CanBus) -> ReceiveHealth:
+def get_receive_health(bus: CanBus) -> dict:
     """Read existing receiver metrics; never opens another CAN socket."""
     now = time.monotonic()
     received = bus.last_rx_monotonic
@@ -212,7 +183,7 @@ def get_receive_health(bus: CanBus) -> ReceiveHealth:
 
 @device_action(ctx)
 def send_message(
-    bus: CanBus, arbitration_id: int, data: bytes, is_extended_id: bool = False
+    bus: CanBus, arbitration_id: int, data, is_extended_id: bool = False
 ) -> bool:
     """Sends a message through the can bus. Returns whether the send was successful."""
     msg = can.Message(
@@ -255,8 +226,8 @@ def request_message(
 
 @device_action(ctx)
 def send_message_recurring(
-    bus: CanBus, arbitration_id: int, data: bytes, options: RecurringMessageOptions
-) -> can.CyclicSendTaskABC:
+    bus: CanBus, arbitration_id: int, data, options: RecurringMessageOptions
+) -> object:
     """Repeatedly sends a message through the can bus. Returns a task for it."""
     msg = can.Message(
         arbitration_id=arbitration_id, is_extended_id=options.is_extended_id, data=data
@@ -271,7 +242,7 @@ def send_message_recurring(
 
 @device_action(ctx)
 def add_listener(
-    bus: CanBus, axis_id: int, callback: Callable[[can.Message], None]
+    bus: CanBus, axis_id: int, callback: typing.Callable[[object], None]
 ) -> None:
     """Adds a listener to check for messages on a certain axis. There should be one
     listener per axis."""

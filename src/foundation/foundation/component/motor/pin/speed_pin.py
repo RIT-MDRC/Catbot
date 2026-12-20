@@ -1,4 +1,5 @@
-"""!!!DEPRECATED!!!: This module is deprecated and will be removed in a future version.
+"""
+!!!DEPRECATED!!!: This module is deprecated and will be removed in a future version.
 
 This module is used to control the step pin and direction pin of a motor used by the
 raw_motor module.
@@ -16,7 +17,8 @@ ctx = create_masked_context(pwm_output_device_ctx, "speed_pin")
 
 @device_action(ctx)
 def get(speed_pin: PWMOutputDevice) -> float:
-    """Get the current PWM output
+    """
+    Get the current PWM output
 
     Args:
         speed_pin (PWMOutputDevice): the device to get the speed of
@@ -26,7 +28,8 @@ def get(speed_pin: PWMOutputDevice) -> float:
 
 @device_action(ctx)
 def set_speed(speed_pin: PWMOutputDevice, speed: int) -> float:
-    """Set the PWM outout to be the absolute number of the speed value
+    """
+    Set the PWM outout to be the absolute number of the speed value
 
     Args:
         speed_pin (PWMOutputDevice): the device to set the speed of
@@ -40,7 +43,8 @@ def set_speed(speed_pin: PWMOutputDevice, speed: int) -> float:
 
 @device_action(ctx)
 def stop(speed_pin: PWMOutputDevice) -> float:
-    """Stop the PWM output
+    """
+    Stop the PWM output
 
     Args:
         speed_pin (PWMOutputDevice): the device to stop sending PWM output

@@ -1,6 +1,5 @@
 import logging
 from dataclasses import dataclass
-from typing import TypedDict
 
 from state_management import (
     create_generic_context,
@@ -17,32 +16,30 @@ logger = logging.getLogger(__name__)
 @device
 @dataclass
 class MuscleObj:
-    """Pneumatic muscle: pressure sensor and valve by name."""
+    """
+    Args:
+        pressure (str): the name of the pressure sensor
+        valve (str): the name of the valve
+    """
 
     pressure: pressure_actions.Pressure
     valve: valve_actions.Valve
-    pressure_threshold: float = 0.3
+    pressure_threshold: int = 0.3
 
-    def __getitem__(self, key: str) -> object:
+    def __getitem__(self, key):
         return getattr(self, key)
 
-    def __setitem__(self, key: str, value: object) -> None:
+    def __setitem__(self, key, value):
         setattr(self, key, value)
 
 
 ctx = create_generic_context("muscle", (MuscleObj))
 
 
-class _MuscleConfig(TypedDict, total=False):
-    # Identifier strings for the pressure sensor and valve.
-    pressure: str
-    valve: str
-    pressure_threshold: float
-
-
 @device_parser(ctx)
-def parse_muscle(data: _MuscleConfig) -> MuscleObj:
-    """Parse a muscle from a dictionary.
+def parse_muscle(data: dict) -> MuscleObj:
+    """
+    Parse a muscle from a dictionary.
 
     Args:
         data (dict): the dictionary to parse
@@ -55,7 +52,8 @@ def parse_muscle(data: _MuscleConfig) -> MuscleObj:
 
 @device_action(ctx)
 def contract(muscle: MuscleObj) -> bool:
-    """Contract a muscle.
+    """
+    Contract a muscle.
 
     Args:
         muscle (Muscle): the muscle to contract
@@ -77,7 +75,8 @@ def contract(muscle: MuscleObj) -> bool:
 
 @device_action(ctx)
 def relax(muscle: MuscleObj) -> bool:
-    """Relax a muscle.
+    """
+    Relax a muscle.
 
     Args:
         muscle (Muscle): the muscle to relax
@@ -99,7 +98,8 @@ def relax(muscle: MuscleObj) -> bool:
 
 @device_action(ctx)
 def toggle_muscle_state(muscle: MuscleObj) -> bool:
-    """Toggle a muscle.
+    """
+    Toggle a muscle.
 
     Args:
         muscle (Muscle): the muscle to toggle

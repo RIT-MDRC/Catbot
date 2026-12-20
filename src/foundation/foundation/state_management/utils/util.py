@@ -1,12 +1,8 @@
 import json
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
-
-if TYPE_CHECKING:
-    from .._device import JsonValue
 
 from dotenv import load_dotenv
 from gpiozero import DigitalInputDevice, DigitalOutputDevice, PWMOutputDevice
@@ -21,7 +17,8 @@ logger = logging.getLogger(__name__)
 
 
 def is_dev() -> bool:
-    """Check if the environment is set to development.
+    """
+    Check if the environment is set to development.
 
     :return: True if the environment is set to development, False otherwise
     """
@@ -32,10 +29,9 @@ def is_dev() -> bool:
     return config_data.get("ENV") == "dev"
 
 
-def create_input_device(
-    pin: int, on_dev: Callable[[FakeDigitalInputDevice], None] | None = None
-) -> DigitalInputDevice | FakeDigitalInputDevice:
-    """Create a new input device.
+def create_input_device(pin: int, on_dev: Callable | None = None):
+    """
+    Create a new input device.
 
     :param pin: the pin number of the device
     :return: the device object
@@ -49,10 +45,9 @@ def create_input_device(
     return obj
 
 
-def create_output_device(
-    pin: int, on_dev: Callable[[FakeDigitalOutputDevice], None] | None = None
-) -> DigitalOutputDevice | FakeDigitalOutputDevice:
-    """Create a new output device.
+def create_output_device(pin: int, on_dev: Callable | None = None):
+    """
+    Create a new output device.
 
     :param pin: the pin number of the device
     :return: the device class
@@ -68,19 +63,16 @@ def create_output_device(
     return obj
 
 
-def create_dataclass(
-    dataclass: dict[str, str], data: Mapping[str, object]
-) -> dict[str, str]:
+def create_dataclass(dataclass: object, data: dict) -> object:
     for key in data:
         k = key.split("_")[-1]
         dataclass[k] = key
     return dataclass
 
 
-def create_pwm_device(
-    pin: int, on_dev: Callable[[FakePWMOutputDevice], None] | None = None
-) -> FakePWMOutputDevice | PWMOutputDevice:
-    """Create a new output device.
+def create_pwm_device(pin: int, on_dev: Callable | None = None):
+    """
+    Create a new output device.
 
     :param pin: the pin number of the device
     :return: the device class
@@ -96,13 +88,12 @@ def create_pwm_device(
     return obj
 
 
-def get_pinconfig(
-    filepath: str = "src/raspi/pinconfig.json",
-) -> dict[str, "JsonValue"]:
-    """Get the pin configuration from a JSON file.
+def get_pinconfig(filepath: str = "src/raspi/pinconfig.json") -> dict:
+    """
+    Get the pin configuration from a JSON file.
 
     :param filepath: the path to the JSON file
     :return: the pin configuration
     """
     with Path(filepath).open(encoding="utf-8") as file:
-        return cast("dict[str, JsonValue]", json.load(file))
+        return json.load(file)

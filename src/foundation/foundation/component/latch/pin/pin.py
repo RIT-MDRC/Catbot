@@ -22,7 +22,8 @@ AddrPin = Annotated[DigitalOutputDevice, Identifier(addr_pin_ctx)]
 
 @device_action(addr_pin_ctx)
 def set_addr(dev: DigitalOutputDevice, state: int) -> None:
-    """Set the address pin.
+    """
+    Set the address pin.
 
     Args:
         dev (DigitalOutputDevice): the address pin
@@ -33,7 +34,8 @@ def set_addr(dev: DigitalOutputDevice, state: int) -> None:
 
 @device_action(addr_pin_ctx)
 def get_addr(dev: DigitalOutputDevice) -> int:
-    """Get the state of the address pin.
+    """
+    Get the state of the address pin.
 
     Args:
         dev (DigitalOutputDevice): the address pin
@@ -46,7 +48,8 @@ def get_addr(dev: DigitalOutputDevice) -> int:
 
 @device_action(addr_pin_ctx)
 def toggle_addr(dev: DigitalOutputDevice) -> int:
-    """Toggle the state of the address pin.
+    """
+    Toggle the state of the address pin.
 
     Args:
         dev (DigitalOutputDevice): the address pin
@@ -59,7 +62,8 @@ def toggle_addr(dev: DigitalOutputDevice) -> int:
 
 @device_action(data_pin_ctx)
 def set_data(dev: DigitalOutputDevice, state: int) -> None:
-    """Set the data pin.
+    """
+    Set the data pin.
 
     Args:
         dev (DigitalOutputDevice): the data pin
@@ -71,7 +75,8 @@ def set_data(dev: DigitalOutputDevice, state: int) -> None:
 
 @device_action(data_pin_ctx)
 def get_data(dev: DigitalOutputDevice) -> int:
-    """Get the state of the address pin.
+    """
+    Get the state of the address pin.
 
     Args:
         dev (DigitalOutputDevice): the address pin
@@ -85,7 +90,8 @@ def get_data(dev: DigitalOutputDevice) -> int:
 
 @device_action(data_pin_ctx)
 def toggle_data(dev: DigitalOutputDevice) -> int:
-    """Toggle the state of the data pin.
+    """
+    Toggle the state of the data pin.
 
     Args:
         dev (DigitalOutputDevice): the address pin
@@ -99,7 +105,8 @@ def toggle_data(dev: DigitalOutputDevice) -> int:
 
 @device_action(enab_pin_ctx)
 def set_enab(dev: DigitalOutputDevice, state: int) -> None:
-    """Set the enable pin.
+    """
+    Set the enable pin.
 
     Args:
         dev (DigitalOutputDevice): the enable pin
@@ -110,7 +117,8 @@ def set_enab(dev: DigitalOutputDevice, state: int) -> None:
 
 @device_action(enab_pin_ctx)
 def get_enab(dev: DigitalOutputDevice) -> int:
-    """Get the state of the address pin.
+    """
+    Get the state of the address pin.
 
     Args:
         dev (DigitalOutputDevice): the address pin
@@ -123,7 +131,8 @@ def get_enab(dev: DigitalOutputDevice) -> int:
 
 @device_action(enab_pin_ctx)
 def toggle_enab(dev: DigitalOutputDevice) -> int:
-    """Toggle the state of the enab pin.
+    """
+    Toggle the state of the enab pin.
 
     Args:
         dev (DigitalOutputDevice): the address pin

@@ -1,10 +1,5 @@
 import logging
-from typing import TYPE_CHECKING, Annotated, cast
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable
-
-    from smbus2 import i2c_msg
+from typing import Annotated
 
 from state_management import (
     Identifier,
@@ -26,8 +21,9 @@ I2cBus = Annotated[SMBus, Identifier(ctx)]
 
 
 @device_parser(ctx)
-def parse_smbus2(config: int) -> SMBus:
-    """Parse a new smbus2 device.
+def parse_smbus2(config):
+    """
+    Parse a new smbus2 device.
 
     Args:
         bus_num (int): the bus number of the device
@@ -41,8 +37,9 @@ def parse_smbus2(config: int) -> SMBus:
 
 
 @device_action(ctx)
-def write_byte(smbus2: SMBus, address: int, value: int) -> None:
-    """Write a byte to the smbus2 device.
+def write_byte(smbus2: SMBus, address, value) -> None:
+    """
+    Write a byte to the smbus2 device.
 
     Args:
         smbus2 (SMBus): the smbus2 device
@@ -50,11 +47,11 @@ def write_byte(smbus2: SMBus, address: int, value: int) -> None:
         value (list[int]): the value to write
         start_register (int): the register to start writing to
     """
-    smbus2.write_byte(address, value)
+    smbus2.write_byte(address, 0, value)
 
 
 @device_action(ctx)
-def read_byte(smbus2: SMBus, address: int, length: int = 1) -> int | None:
+def read_byte(smbus2: SMBus, address, length=1) -> int:
     """Read bytes from the smbus2 device.
 
     Args:
@@ -70,10 +67,9 @@ def read_byte(smbus2: SMBus, address: int, length: int = 1) -> int | None:
 
 
 @device_action(ctx)
-def i2c_wrrd(
-    smbus2: SMBus, address: int, write_data: int, read_length: int
-) -> int | None:
-    """Write and read data from the smbus2 device in that order.
+def i2c_wrrd(smbus2: SMBus, address, write_data, read_length) -> list:
+    """
+    Write and read data from the smbus2 device in that order.
 
     Args:
         smbus2 (SMBus): the smbus2 device
@@ -96,8 +92,9 @@ def i2c_wrrd(
 
 
 @device_action(ctx)
-def i2c_rdwr(smbus2: SMBus, *actions: "i2c_msg") -> list[list[int]]:
-    """Read bytes or write bytes from the smbus2 device in any order in a unspecified
+def i2c_rdwr(smbus2: SMBus, *actions) -> list:
+    """
+    Read bytes or write bytes from the smbus2 device in any order in a unspecified
     amount given in actions argument.
 
     Args:
@@ -110,4 +107,4 @@ def i2c_rdwr(smbus2: SMBus, *actions: "i2c_msg") -> list[list[int]]:
         list: the data read from the device
     """
     smbus2.i2c_rdwr(*actions)
-    return [list(cast("Iterable[int]", action)) for action in actions]
+    return [list(action) for action in actions]

@@ -1,10 +1,6 @@
 """Pi operational limits, separate from Orin settings and hardware protocol data."""
 
 from dataclasses import dataclass, fields, replace
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from catbot_supervisor_pi.step import StepInterface
 
 from catbot_supervisor.core import Limits
 
@@ -50,18 +46,15 @@ class OperationalSettings:
     manual_move_timeout_seconds: float = 15.0
     manual_limits_timeout_seconds: float = 3.0
 
-    def __post_init__(self) -> None:
+    def __post_init__(self):
         validate_positive(vars(self))
 
-    def apply_timeout(self, step: "StepInterface") -> "StepInterface":
+    def apply_timeout(self, step):
         """Apply the named timeout_policy budget to a built-in script step."""
-        return replace(
-            step,
-            timeout=getattr(self, step.timeout_policy or step.timeout_policy_name()),
-        )
+        return replace(step, timeout=getattr(self, step.timeout_policy))
 
 
-OPERATIONAL_DEFAULTS: dict[str, float] = {
+OPERATIONAL_DEFAULTS = {
     field.name: field.default for field in fields(OperationalSettings)
 }
 RPI_DEFAULTS = {

@@ -9,10 +9,8 @@ or script behavior.
 """
 
 import math
-from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import cast
 
 from catbot_supervisor.health import health_reason
 
@@ -55,7 +53,7 @@ class LinkHealthSnapshot:
     health_reason: str
     health_age_seconds: float | None
     health_sample_monotonic_seconds: float
-    health_sample: MappingProxyType[str, object] | None
+    health_sample: MappingProxyType | None
 
 
 class LinkHealthStatus:
@@ -64,11 +62,11 @@ class LinkHealthStatus:
     def __init__(
         self,
         *,
-        heartbeat_age_seconds: float,
-        health_period_seconds: float,
-        min_headroom_percent: float,
-        max_temperature_c: float,
-    ) -> None:
+        heartbeat_age_seconds,
+        health_period_seconds,
+        min_headroom_percent,
+        max_temperature_c,
+    ):
         self._heartbeat_age_seconds = heartbeat_age_seconds
         self._health_period_seconds = health_period_seconds
         self._min_headroom_percent = min_headroom_percent
@@ -84,9 +82,7 @@ class LinkHealthStatus:
         self._orin_load_error = ""
         self._health_sample = None
 
-    def record_accepted_heartbeat(
-        self, now: float, heartbeat: AcceptedHeartbeat
-    ) -> None:
+    def record_accepted_heartbeat(self, now, heartbeat: AcceptedHeartbeat):
         """Store Orin state from a heartbeat ActionGate accepted at ``now``."""
         self._accepted_heartbeat_at = now
         self._orin_action_sequence = heartbeat.action_sequence
@@ -98,11 +94,11 @@ class LinkHealthStatus:
         self._orin_bundle_id = heartbeat.bundle_id
         self._orin_load_error = heartbeat.load_error
 
-    def record_health_sample(self, sample: Mapping[str, object] | None) -> None:
+    def record_health_sample(self, sample):
         """Store the latest Pi health sample dict from PiHealth.sample."""
         self._health_sample = None if sample is None else dict(sample)
 
-    def snapshot(self, now: float) -> LinkHealthSnapshot:
+    def snapshot(self, now):
         """Return LinkHealthSnapshot with stale Orin/health state masked."""
         heartbeat_age = (
             None
@@ -131,10 +127,7 @@ class LinkHealthStatus:
             health_reason=health_reason_text,
             health_age_seconds=health_age,
             health_sample_monotonic_seconds=(
-                cast(
-                    "float",
-                    self._health_sample.get("sample_monotonic_seconds", 0.0),
-                )
+                self._health_sample.get("sample_monotonic_seconds", 0.0)
                 if self._health_sample is not None
                 else 0.0
             ),
@@ -143,9 +136,7 @@ class LinkHealthStatus:
             ),
         )
 
-    def _health_at(
-        self, now: float
-    ) -> tuple[str, float | None, dict[str, object] | None]:
+    def _health_at(self, now):
         """Health verdict from a current sample only; stale never passes.
 
         The sampler runs every health_period_seconds; three periods
