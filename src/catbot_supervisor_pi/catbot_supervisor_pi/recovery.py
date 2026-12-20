@@ -1,10 +1,18 @@
 """Validate a complete stopped roster before clearing all controller faults."""
 
+from collections.abc import Collection
+from typing import TYPE_CHECKING
+
 from catbot_description.protocol import MotorState
 from catbot_supervisor.script_errors import ERROR_FIELDS
 
+if TYPE_CHECKING:
+    from catbot_interfaces.msg import ActuatorErrorState
 
-def recovery_axes(body, names):
+
+def recovery_axes(
+    body: dict[str, "ActuatorErrorState"], names: Collection[str]
+) -> tuple[str, ...]:
     if not names or set(body) != set(names):
         raise ValueError("Recovery requires the complete actuator state roster")
     for name in names:

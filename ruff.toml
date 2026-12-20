@@ -24,6 +24,8 @@ select = [
     "PLR0915", "PLR0917",
     "D200", "D201", "D202", "D204", "D207",
     "D208", "D210", "D211", "D212",
+    "ANN001", "ANN002", "ANN003", "ANN201", "ANN202",
+    "ANN204", "ANN205", "ANN206", "ANN401",
 ]
 ignore = ["TRY003", "S404", "RUF201"]
 
@@ -31,9 +33,9 @@ ignore = ["TRY003", "S404", "RUF201"]
 max-nested-blocks = 4
 
 [lint.per-file-ignores]
-"tests/**" = ["S101", "E402", "PLR"]
-"**/test_*.py" = ["S101", "E402", "PLR"]
-"**/test/**" = ["S101", "E402", "PLR"]
+"tests/**" = ["S101", "E402", "PLR", "ANN"]
+"**/test_*.py" = ["S101", "E402", "PLR", "ANN"]
+"**/test/**" = ["S101", "E402", "PLR", "ANN"]
 "src/foundation/foundation/main.py" = ["BLE001"]
 "src/catbot_supervisor_pi/catbot_supervisor_pi/node.py" = ["BLE001"]
 

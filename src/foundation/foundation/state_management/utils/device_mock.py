@@ -1,10 +1,32 @@
 import logging
+from collections.abc import Callable
 from functools import wraps
+from typing import TYPE_CHECKING, Concatenate, ParamSpec, Protocol, TypeVar, cast
+
+if TYPE_CHECKING:
+    from types import FunctionType
+
+    from smbus2 import i2c_msg
 
 logger = logging.getLogger(__name__)
 
+Params = ParamSpec("Params")
+Return = TypeVar("Return")
 
-def value_change(func: callable) -> callable:
+
+class _MockedDevice(Protocol):
+    pin: int
+
+    @property
+    def value(self) -> int | float: ...
+
+
+DeviceT = TypeVar("DeviceT", bound=_MockedDevice)
+
+
+def value_change(
+    func: Callable[Concatenate[DeviceT, Params], Return],
+) -> Callable[Concatenate[DeviceT, Params], None]:
     """Decorator for value changed functions.
     Prints the value before and after the function is called for debugging purposes.
 
@@ -17,35 +39,48 @@ def value_change(func: callable) -> callable:
     """
 
     @wraps(func)
-    def wrapper(*args, **kwargs) -> None:
+    def wrapper(*args: object, **kwargs: object) -> None:
         """Decorated function."""
-        logger.debug("%s called: %s %s", func.__qualname__, args[0].pin, args[0].value)
-        func(*args, **kwargs)
+        device = cast("_MockedDevice", args[0])
         logger.debug(
-            "%s finished: %s %s", func.__qualname__, args[0].pin, args[0].value
+            "%s called: %s %s",
+            cast("FunctionType", func).__qualname__,
+            device.pin,
+            device.value,
+        )
+        func(
+            cast("DeviceT", args[0]),
+            *cast("tuple[Params.args]", args[1:]),
+            **cast("Params.kwargs", kwargs),
+        )
+        logger.debug(
+            "%s finished: %s %s",
+            cast("FunctionType", func).__qualname__,
+            device.pin,
+            device.value,
         )
 
-    return wrapper
+    return cast("Callable[Concatenate[DeviceT, Params], None]", wrapper)
 
 
 class FakeDigitalOutputDevice:
     pin: int
     value: int
 
-    def __init__(self, pin: int, initial_value=0):
+    def __init__(self, pin: int, initial_value: int = 0) -> None:
         self.pin = pin
         self.value = initial_value
 
     @value_change
-    def on(self):
+    def on(self) -> None:
         self.value = 1
 
     @value_change
-    def off(self):
+    def off(self) -> None:
         self.value = 0
 
     @value_change
-    def toggle(self):
+    def toggle(self) -> None:
         self.value = 1 - self.value
 
     def __repr__(self) -> str:
@@ -56,22 +91,22 @@ class FakeDigitalInputDevice:
     pin: int
     value: int
     is_active: bool
-    when_activated = None
-    when_deactivated = None
+    when_activated: Callable[[], None] | None = None
+    when_deactivated: Callable[[], None] | None = None
 
     def __init__(
         self,
         pin: int,
         initial_value: int = 0,
-        initial_is_state=False,
+        initial_is_state: bool = False,
         pull_up: bool = False,
-    ):
+    ) -> None:
         self.pin = pin
         self.value = initial_value
         self.is_active = initial_is_state
 
     @value_change
-    def toggle(self):
+    def toggle(self) -> None:
         """This is used for debugging purposes only. The state of the device is
         changed physically in the real world."""
         self.value = 1 - self.value
@@ -97,41 +132,49 @@ class FakePWMOutputDevice:
     value: float
     frequency: int
 
-    def __init__(self, pin: int, initial_value=0.0, frequency=1000):
+    def __init__(
+        self, pin: int, initial_value: float = 0.0, frequency: int = 1000
+    ) -> None:
         self.pin = pin
         self.value = initial_value
         self.frequency = frequency
 
     @value_change
-    def is_active(self):
+    def is_active(self) -> bool:
         return self.value > 0
 
     @value_change
-    def on(self):
+    def on(self) -> None:
         self.value = 1
 
     @value_change
-    def off(self):
+    def off(self) -> None:
         self.value = 0
 
     @value_change
-    def toggle(self):
+    def toggle(self) -> None:
         self.value = 1 - self.value
 
     @value_change
     def blink(
         self,
-        on_time=1,
-        off_time=1,
-        fade_in_time=0,
-        fade_out_time=0,
-        n=None,
-        background=True,
-    ):
+        on_time: float = 1,
+        off_time: float = 1,
+        fade_in_time: float = 0,
+        fade_out_time: float = 0,
+        n: int | None = None,
+        background: bool = True,
+    ) -> None:
         pass
 
     @value_change
-    def pulse(self, fade_in_time=1, fade_out_time=1, n=None, background=True):
+    def pulse(
+        self,
+        fade_in_time: float = 1,
+        fade_out_time: float = 1,
+        n: int | None = None,
+        background: bool = True,
+    ) -> None:
         pass
 
     def __repr__(self) -> str:
@@ -139,11 +182,11 @@ class FakePWMOutputDevice:
 
 
 class FakeSMBus:
-    def __init__(self, bus: int):
+    def __init__(self, bus: int) -> None:
         logger.info("Mocking smbus2 device for bus %s", bus)
         self.bus = bus
 
-    def write_quick(self, i2c_addr, force=None):
+    def write_quick(self, i2c_addr: int, force: bool | None = None) -> None:
         """Perform quick transaction. Throws IOError if unsuccessful.
         :param i2c_addr: i2c address
         :type i2c_addr: int
@@ -151,7 +194,7 @@ class FakeSMBus:
         :type force: Boolean
         """
 
-    def read_byte(self, i2c_addr, force=None):
+    def read_byte(self, i2c_addr: int, force: bool | None = None) -> int | None:
         """Read a single byte from a device.
 
         :rtype: int
@@ -162,7 +205,7 @@ class FakeSMBus:
         :return: Read byte value
         """
 
-    def write_byte(self, i2c_addr, value, force=None):
+    def write_byte(self, i2c_addr: int, value: int, force: bool | None = None) -> None:
         """Write a single byte to a device.
 
         :param i2c_addr: i2c address
@@ -173,7 +216,9 @@ class FakeSMBus:
         :type force: Boolean
         """
 
-    def read_byte_data(self, i2c_addr, register, force=None):
+    def read_byte_data(
+        self, i2c_addr: int, register: int, force: bool | None = None
+    ) -> int | None:
         """Read a single byte from a designated register.
 
         :param i2c_addr: i2c address
@@ -186,7 +231,9 @@ class FakeSMBus:
         :rtype: int
         """
 
-    def write_byte_data(self, i2c_addr, register, value, force=None):
+    def write_byte_data(
+        self, i2c_addr: int, register: int, value: int, force: bool | None = None
+    ) -> None:
         """Write a byte to a given register.
 
         :param i2c_addr: i2c address
@@ -200,7 +247,9 @@ class FakeSMBus:
         :rtype: None
         """
 
-    def read_word_data(self, i2c_addr, register, force=None):
+    def read_word_data(
+        self, i2c_addr: int, register: int, force: bool | None = None
+    ) -> int | None:
         """Read a single word (2 bytes) from a given register.
 
         :param i2c_addr: i2c address
@@ -213,7 +262,9 @@ class FakeSMBus:
         :rtype: int
         """
 
-    def write_word_data(self, i2c_addr, register, value, force=None):
+    def write_word_data(
+        self, i2c_addr: int, register: int, value: int, force: bool | None = None
+    ) -> None:
         """Write a single word (2 bytes) to a given register.
 
         :param i2c_addr: i2c address
@@ -227,7 +278,9 @@ class FakeSMBus:
         :rtype: None
         """
 
-    def process_call(self, i2c_addr, register, value, force=None):
+    def process_call(
+        self, i2c_addr: int, register: int, value: int, force: bool | None = None
+    ) -> int | None:
         """Executes a SMBus Process Call, sending a 16-bit value and receiving a 16-bit
         response
 
@@ -242,7 +295,9 @@ class FakeSMBus:
         :rtype: int
         """
 
-    def read_block_data(self, i2c_addr, register, force=None):
+    def read_block_data(
+        self, i2c_addr: int, register: int, force: bool | None = None
+    ) -> list[int] | None:
         """Read a block of up to 32-bytes from a given register.
 
         :param i2c_addr: i2c address
@@ -255,7 +310,9 @@ class FakeSMBus:
         :rtype: list
         """
 
-    def write_block_data(self, i2c_addr, register, data, force=None):
+    def write_block_data(
+        self, i2c_addr: int, register: int, data: list[int], force: bool | None = None
+    ) -> None:
         """Write a block of byte data to a given register.
 
         :param i2c_addr: i2c address
@@ -269,7 +326,9 @@ class FakeSMBus:
         :rtype: None
         """
 
-    def block_process_call(self, i2c_addr, register, data, force=None):
+    def block_process_call(
+        self, i2c_addr: int, register: int, data: list[int], force: bool | None = None
+    ) -> list[int] | None:
         """Executes a SMBus Block Process Call, sending a variable-size data
         block and receiving another variable-size response
 
@@ -285,7 +344,9 @@ class FakeSMBus:
         :rtype: list
         """
 
-    def read_i2c_block_data(self, i2c_addr, register, length, force=None):
+    def read_i2c_block_data(
+        self, i2c_addr: int, register: int, length: int, force: bool | None = None
+    ) -> list[int] | None:
         """Read a block of byte data from a given register.
 
         :param i2c_addr: i2c address
@@ -303,7 +364,9 @@ class FakeSMBus:
             "Reading %s bytes from %s at register %s", length, i2c_addr, register
         )
 
-    def write_i2c_block_data(self, i2c_addr, register, data, force=None):
+    def write_i2c_block_data(
+        self, i2c_addr: int, register: int, data: list[int], force: bool | None = None
+    ) -> None:
         """Write a block of byte data to a given register.
 
         :param i2c_addr: i2c address
@@ -318,7 +381,7 @@ class FakeSMBus:
         """
         logger.debug("Writing %s to %s at register %s", data, i2c_addr, register)
 
-    def i2c_rdwr(self, *i2c_msgs):
+    def i2c_rdwr(self, *i2c_msgs: "i2c_msg") -> None:
         """Combine a series of i2c read and write operations in a single
         transaction (with repeated start bits but no stop bits in between).
 

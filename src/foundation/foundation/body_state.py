@@ -2,12 +2,19 @@
 
 import math
 from enum import IntFlag
+from typing import TYPE_CHECKING
 
 from component.actuator import actuator_actions
+from component.actuator.actuator import Actuator
 from component.motor import motor_actions
 
+if TYPE_CHECKING:
+    from component.motor.odrive_motor import ODriveMotorState
 
-def encoder_available(motor, now: float, stale_seconds: float) -> bool:
+
+def encoder_available(
+    motor: "ODriveMotorState", now: float, stale_seconds: float
+) -> bool:
     """Check raw encoder freshness without performing kinematic conversion."""
     return (
         motor.current_position is not None
@@ -20,10 +27,14 @@ def encoder_available(motor, now: float, stale_seconds: float) -> bool:
 
 
 def kinematic_values(
-    actuator, now: float, stale_seconds: float, *, motor_state=None
-) -> tuple:
+    actuator: Actuator | str,
+    now: float,
+    stale_seconds: float,
+    *,
+    motor_state: "ODriveMotorState | None" = None,
+) -> tuple[bool, float, float]:
     """Convert one captured state; callers sample ``now`` after capturing it."""
-    motor_name = actuator.motor if hasattr(actuator, "motor") else actuator
+    motor_name = actuator if isinstance(actuator, str) else actuator.motor
     motor = (
         motor_actions.get_state_snapshot(motor_name)
         if motor_state is None
@@ -52,9 +63,11 @@ def kinematic_values(
     return True, logical_position, logical_velocity
 
 
-def heartbeat_available(motor, now: float, stale_seconds: float) -> bool:
+def heartbeat_available(
+    motor: "ODriveMotorState | Actuator | str", now: float, stale_seconds: float
+) -> bool:
     """Return whether a recent heartbeat has been received."""
-    if hasattr(motor, "profile"):
+    if isinstance(motor, Actuator):
         motor = motor_actions.get_state_snapshot(motor.motor)
     elif isinstance(motor, str):
         motor = motor_actions.get_state_snapshot(motor)

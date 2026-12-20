@@ -15,7 +15,7 @@ ACTUATOR_COUNT = 12
 
 
 class SimulationFoundation(Node):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__("foundation_node")
         path = str(self.declare_parameter("mapping_file", "").value)
         if not path:
@@ -55,7 +55,7 @@ class SimulationFoundation(Node):
         self.status.publish(String(data="simulation"))
         self.get_logger().info("Simulation backend active; hardware is not initialized")
 
-    def accept(self, message):
+    def accept(self, message: ActuatorPositionCommand) -> None:
         names, positions = message.actuator_names, message.positions_degrees
         if not names or len(names) != len(positions) or len(set(names)) != len(names):
             self.get_logger().error("Rejected malformed simulation actuator command")
@@ -74,7 +74,7 @@ class SimulationFoundation(Node):
         self.publisher.publish(message)
 
 
-def main(args=None):
+def main(args: list[str] | None = None) -> None:
     rclpy.init(args=args)
     node = None
     try:
