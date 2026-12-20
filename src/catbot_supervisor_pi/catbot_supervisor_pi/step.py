@@ -16,6 +16,8 @@ from catbot_supervisor.script_errors import clear_timeout_reason
 
 from catbot_supervisor_pi.homing import at_position
 
+BUNDLE_ID_HEX_LENGTH = 64
+
 
 class StepContext(Protocol):
     """Hardware and state access RpiSupervisor provides to step strategies."""
@@ -409,7 +411,7 @@ class WaitPolicyReadyStep(WaitStepInterface):
             and snapshot.orin_preflight_passed
             and snapshot.orin_policy_ready
             and snapshot.orin_policy_verified
-            and len(snapshot.orin_bundle_id) == 64
+            and len(snapshot.orin_bundle_id) == BUNDLE_ID_HEX_LENGTH
         )
 
 

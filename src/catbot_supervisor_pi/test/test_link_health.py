@@ -1,7 +1,9 @@
 """LinkHealthStatus freshness rules hold without RpiSupervisor or ROS."""
 
+import math
+
 import pytest
-from catbot_supervisor_pi.link_health import LinkHealthStatus
+from catbot_supervisor_pi.link_health import AcceptedHeartbeat, LinkHealthStatus
 
 
 def make_link_health():
@@ -16,14 +18,16 @@ def make_link_health():
 def record_heartbeat(link_health, now=100.0):
     link_health.record_accepted_heartbeat(
         now,
-        action_sequence=7,
-        policy_active=True,
-        policy_present=True,
-        preflight_passed=True,
-        policy_ready=True,
-        policy_verified=True,
-        bundle_id="b" * 64,
-        load_error="",
+        AcceptedHeartbeat(
+            action_sequence=7,
+            policy_active=True,
+            policy_present=True,
+            preflight_passed=True,
+            policy_ready=True,
+            policy_verified=True,
+            bundle_id="b" * 64,
+            load_error="",
+        ),
     )
 
 
@@ -43,7 +47,7 @@ def test_snapshot_masks_orin_state_after_heartbeat_age_boundary():
 
     fresh = link_health.snapshot(101.0)
     assert fresh.orin_fresh is True
-    assert fresh.heartbeat_age_seconds == 1.0
+    assert math.isclose(fresh.heartbeat_age_seconds, 1.0)
     assert fresh.orin_action_sequence == 7
     assert fresh.orin_policy_ready is True
     assert fresh.orin_bundle_id == "b" * 64
@@ -56,8 +60,8 @@ def test_snapshot_masks_orin_state_after_heartbeat_age_boundary():
     assert stale.orin_preflight_passed is False
     assert stale.orin_policy_ready is False
     assert stale.orin_policy_verified is False
-    assert stale.orin_bundle_id == ""
-    assert stale.orin_load_error == ""
+    assert not stale.orin_bundle_id
+    assert not stale.orin_load_error
     # forward_action activation read ready/verified unmasked before
     # LinkHealthStatus existed; last-accepted fields preserve that.
     assert stale.last_accepted_orin_policy_ready is True
@@ -80,20 +84,20 @@ def test_health_reason_requires_current_sample_and_recovers():
     link_health.record_health_sample(health_sample(100.0))
     current = link_health.snapshot(103.0)
     assert current.health_available is True
-    assert current.health_reason == ""
-    assert current.health_age_seconds == 3.0
-    assert current.health_sample["temperature_c"] == 40.0
+    assert not current.health_reason
+    assert math.isclose(current.health_age_seconds, 3.0)
+    assert math.isclose(current.health_sample["temperature_c"], 40.0)
 
     stale = link_health.snapshot(103.01)
     assert stale.health_available is False
     assert stale.health_reason == "Pi health sample stale"
     assert stale.health_sample is None
-    assert stale.health_sample_monotonic_seconds == 100.0
+    assert math.isclose(stale.health_sample_monotonic_seconds, 100.0)
 
     link_health.record_health_sample(health_sample(103.01))
     recovered = link_health.snapshot(103.01)
     assert recovered.health_available is True
-    assert recovered.health_reason == ""
+    assert not recovered.health_reason
 
 
 @pytest.mark.parametrize("at", [None, "100", True, float("nan"), float("inf")])
@@ -114,6 +118,6 @@ def test_snapshot_health_sample_is_read_only_copy():
     link_health.record_health_sample(sample)
     sample["temperature_c"] = 99.0
     snapshot = link_health.snapshot(100.0)
-    assert snapshot.health_sample["temperature_c"] == 40.0
+    assert math.isclose(snapshot.health_sample["temperature_c"], 40.0)
     with pytest.raises(TypeError):
         snapshot.health_sample["temperature_c"] = 99.0

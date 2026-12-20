@@ -103,18 +103,16 @@ def generate_launch_description():
     # The Pi workspace has no catbot_policy package (it lives in
     # catbot-orin); the shared legacy mapping is owned by catbot_description.
     default_mapping = str(default_mapping_path())
-    return LaunchDescription(
-        [
-            DeclareLaunchArgument("mapping_file", default_value=default_mapping),
-            DeclareLaunchArgument("robot_description", default_value=""),
-            DeclareLaunchArgument("network_interface", default_value="eth0"),
-            DeclareLaunchArgument("foundation_pid", default_value="0"),
-            *[
-                DeclareLaunchArgument(name, default_value=str(value))
-                for name, value in {**RPI_DEFAULTS, **FOUNDATION_DEFAULTS}.items()
-            ],
-            DeclareLaunchArgument("hardware_config_file", default_value=""),
-            DeclareLaunchArgument("protocol_config_file", default_value=""),
-            OpaqueFunction(function=nodes),
-        ]
-    )
+    return LaunchDescription([
+        DeclareLaunchArgument("mapping_file", default_value=default_mapping),
+        DeclareLaunchArgument("robot_description", default_value=""),
+        DeclareLaunchArgument("network_interface", default_value="eth0"),
+        DeclareLaunchArgument("foundation_pid", default_value="0"),
+        *[
+            DeclareLaunchArgument(name, default_value=str(value))
+            for name, value in {**RPI_DEFAULTS, **FOUNDATION_DEFAULTS}.items()
+        ],
+        DeclareLaunchArgument("hardware_config_file", default_value=""),
+        DeclareLaunchArgument("protocol_config_file", default_value=""),
+        OpaqueFunction(function=nodes),
+    ])

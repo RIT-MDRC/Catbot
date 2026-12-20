@@ -102,13 +102,11 @@ def manifest_with(step):
 
 
 def test_failing_step_propagates_nonzero(tmp_path):
-    manifest = manifest_with(
-        {
-            "name": "boom",
-            "scope": "local",
-            "commands": [[sys.executable, "-c", "raise SystemExit(7)"]],
-        }
-    )
+    manifest = manifest_with({
+        "name": "boom",
+        "scope": "local",
+        "commands": [[sys.executable, "-c", "raise SystemExit(7)"]],
+    })
     verify.validate_manifest(manifest)
     session = Mock()
     session.run.side_effect = CommandFailed("exit 7")
@@ -138,14 +136,12 @@ def test_missing_or_unknown_command_fails():
 def test_coverage_floor_failure_fails_runner(tmp_path):
     report = tmp_path / "coverage.json"
     report.write_text(json.dumps({"totals": {"percent_covered": 42.0}}))
-    manifest = manifest_with(
-        {
-            "name": "covered",
-            "scope": "local",
-            "commands": [[sys.executable, "-c", "pass"]],
-            "coverage": {"report": "coverage.json", "floor_percent": 90},
-        }
-    )
+    manifest = manifest_with({
+        "name": "covered",
+        "scope": "local",
+        "commands": [[sys.executable, "-c", "pass"]],
+        "coverage": {"report": "coverage.json", "floor_percent": 90},
+    })
     verify.validate_manifest(manifest)
     assert verify.run_manifest(manifest, Mock(), root=tmp_path) == 1
 
@@ -179,14 +175,12 @@ def test_ruff_steps_are_repo_wide():
 def test_shell_steps_rejected():
     with pytest.raises(verify.ManifestError, match="shell is unsupported"):
         verify.validate_manifest(
-            manifest_with(
-                {
-                    "name": "shell",
-                    "scope": "local",
-                    "shell": "echo unsafe",
-                    "commands": [["echo", "safe"]],
-                }
-            )
+            manifest_with({
+                "name": "shell",
+                "scope": "local",
+                "shell": "echo unsafe",
+                "commands": [["echo", "safe"]],
+            })
         )
 
 

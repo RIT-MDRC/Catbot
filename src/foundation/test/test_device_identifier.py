@@ -17,8 +17,8 @@ from state_management import (
     create_generic_context,
     device,
     device_parser,
+    identifier_attrs,
 )
-from state_management._device import _identifier_attrs
 
 
 class FakePin:
@@ -45,8 +45,8 @@ class AliasDevice:
 
 
 def test_alias_metadata_is_picked_up():
-    assert _identifier_attrs(AliasDevice) == {"pin": pin_ctx}
-    assert _identifier_attrs(Latch)["data"] is data_pin_ctx
+    assert identifier_attrs(AliasDevice) == {"pin": pin_ctx}
+    assert identifier_attrs(Latch)["data"] is data_pin_ctx
     device_obj = AliasDevice(_identifier="alias1", pin=7)
     assert device_obj.pin == "alias1.pin"
     assert pin_ctx.store["alias1.pin"].pin == 7

@@ -4,6 +4,7 @@ import ast
 import asyncio
 import importlib.util
 import json
+import math
 import sys
 from concurrent.futures import Future as ConcurrentFuture
 from pathlib import Path
@@ -12,6 +13,7 @@ from unittest.mock import Mock
 
 import pytest
 from catbot_supervisor.manual import ManualControl
+from catbot_supervisor_pi.link_health import AcceptedHeartbeat
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import ScriptRunner
 
@@ -31,9 +33,13 @@ def adapters(monkeypatch):
             if not isinstance(statement, ast.ImportFrom):
                 continue
             name = statement.module or ""
-            if not name.startswith(
-                ("rclpy", "rcl_interfaces", "catbot_interfaces", "std_msgs", "std_srvs")
-            ):
+            if not name.startswith((
+                "rclpy",
+                "rcl_interfaces",
+                "catbot_interfaces",
+                "std_msgs",
+                "std_srvs",
+            )):
                 continue
             module = modules.setdefault(name, ModuleType(name))
             for symbol in statement.names:
@@ -66,14 +72,16 @@ def record_orin_state(
 ):
     node.link_health.record_accepted_heartbeat(
         node.link_health_now(),
-        action_sequence=0,
-        policy_active=False,
-        policy_present=False,
-        preflight_passed=preflight_passed,
-        policy_ready=policy_ready,
-        policy_verified=False,
-        bundle_id="",
-        load_error=load_error,
+        AcceptedHeartbeat(
+            action_sequence=0,
+            policy_active=False,
+            policy_present=False,
+            preflight_passed=preflight_passed,
+            policy_ready=policy_ready,
+            policy_verified=False,
+            bundle_id="",
+            load_error=load_error,
+        ),
     )
 
 
@@ -143,6 +151,19 @@ def test_enable_rechecks_recovered_hardware_on_explicit_retry(adapters):
         assert not retry.done()
         node.finish_policy_enable(True, "running from current measured pose")
         assert (await retry).success
+
+    asyncio.run(exercise())
+
+
+def test_enable_rejected_during_boot_leaves_gate_in_boot(adapters):
+    module, _ = adapters
+
+    async def exercise():
+        node = pi_for_enable(module)
+        node.gate.mode = module.Mode.BOOT
+        result = await node.run(None, SimpleNamespace())
+        assert not result.success
+        assert node.gate.mode is module.Mode.BOOT
 
     asyncio.run(exercise())
 
@@ -643,14 +664,12 @@ def enable_ports(adapters, monkeypatch):
         min_headroom_percent=node.min_headroom,
         max_temperature_c=node.max_temperature,
     )
-    node.link_health.record_health_sample(
-        {
-            "sample_monotonic_seconds": clock[0],
-            "errors": [],
-            "interface_state": "up",
-            "temperature_c": 40,
-        }
-    )
+    node.link_health.record_health_sample({
+        "sample_monotonic_seconds": clock[0],
+        "errors": [],
+        "interface_state": "up",
+        "temperature_c": 40,
+    })
     node.body_timeout = 0.5
     node.body, node.positions = {}, {}
     node.body_at = node.positions_at = float("-inf")
@@ -666,14 +685,12 @@ def enable_ports(adapters, monkeypatch):
     heartbeat_sequence = [0]
 
     def sample(*, session="old", ready=False):
-        node.link_health.record_health_sample(
-            {
-                "sample_monotonic_seconds": clock[0],
-                "errors": [],
-                "interface_state": "up",
-                "temperature_c": 40,
-            }
-        )
+        node.link_health.record_health_sample({
+            "sample_monotonic_seconds": clock[0],
+            "errors": [],
+            "interface_state": "up",
+            "temperature_c": 40,
+        })
         node.body_state(
             SimpleNamespace(
                 actuators=[
@@ -957,7 +974,7 @@ def test_status_ages_out_orin_and_health_then_recovers(adapters, monkeypatch):
     assert status.orin_preflight_passed is False
     assert status.orin_policy_ready is False
     assert status.orin_policy_verified is False
-    assert status.orin_bundle_id == ""
+    assert not status.orin_bundle_id
     assert status.health.available is True
 
     # A replayed heartbeat must not resurrect the cleared fields.
@@ -968,7 +985,7 @@ def test_status_ages_out_orin_and_health_then_recovers(adapters, monkeypatch):
     clock[0] += 2.0
     status = tick()
     assert status.health.available is False
-    assert status.health.sample_monotonic_seconds == 100.0
+    assert math.isclose(status.health.sample_monotonic_seconds, 100.0)
     assert status.hardware_ready is False
     assert node.system_reason(clock[0]) == "Pi health sample stale"
 
@@ -1015,15 +1032,13 @@ def test_motor_step_dispatch_uses_decision_now_for_gate_and_health(
         min_headroom_percent=10.0,
         max_temperature_c=80.0,
     )
-    node.link_health.record_health_sample(
-        {
-            "sample_monotonic_seconds": 100.0,
-            "errors": [],
-            "interface_state": "up",
-            "temperature_c": 40.0,
-            "system_cpu_headroom_percent": 50.0,
-        }
-    )
+    node.link_health.record_health_sample({
+        "sample_monotonic_seconds": 100.0,
+        "errors": [],
+        "interface_state": "up",
+        "temperature_c": 40.0,
+        "system_cpu_headroom_percent": 50.0,
+    })
     dispatched = object()
     node.motor = SimpleNamespace(
         service_is_ready=lambda: True,

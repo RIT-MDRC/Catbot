@@ -279,7 +279,7 @@ def test_position_publisher_keeps_roster_and_logs_conversion_failure_once(
     message = node.position_state_publisher.publish.call_args.args[0]
     assert [a.actuator_name for a in message.actuators] == ["a", "b"]
     assert message.actuators[0].valid
-    assert message.actuators[0].position_degrees == 12.0
+    assert math.isclose(message.actuators[0].position_degrees, 12.0)
     assert not message.actuators[1].valid
     assert math.isnan(message.actuators[1].position_degrees)
     assert math.isnan(message.actuators[1].velocity_degrees_per_second)
@@ -671,7 +671,7 @@ def test_tuning_validates_whole_batch_before_can(body_io, monkeypatch):
         node, [SimpleNamespace(name="a.speed_motor_turns_s", value=2.0)]
     ).successful
     speed.assert_called_once_with("a", 2.0, "motor_turns_per_second")
-    assert node.tuning_reconciler.tuning["a.speed_motor_turns_s"] == 2.0
+    assert math.isclose(node.tuning_reconciler.tuning["a.speed_motor_turns_s"], 2.0)
 
 
 def test_operator_tuning_rejects_unexpected_restore_command(body_io, monkeypatch):
@@ -704,7 +704,7 @@ def test_operator_tuning_rejects_unexpected_restore_command(body_io, monkeypatch
     assert result.reason == (
         "Unexpected tuning command: RestoreTrajectoryDefault(axis='a')"
     )
-    assert node.tuning_reconciler.tuning["a.speed_motor_turns_s"] == 1.0
+    assert math.isclose(node.tuning_reconciler.tuning["a.speed_motor_turns_s"], 1.0)
     speed.assert_not_called()
     acceleration.assert_not_called()
 
@@ -736,8 +736,10 @@ def test_joint_group_tuning_validates_and_updates_only_selected_axes(
     assert {call.args[0] for call in acceleration.call_args_list} == set(
         module.JOINT_GROUPS["knee"]
     )
-    assert node.tuning_reconciler.tuning["flexion.speed_motor_turns_s"] == 4.0
-    assert node.tuning_reconciler.tuning["knee.accel_motor_turns_s2"] == 5.0
+    assert math.isclose(
+        node.tuning_reconciler.tuning["flexion.speed_motor_turns_s"], 4.0
+    )
+    assert math.isclose(node.tuning_reconciler.tuning["knee.accel_motor_turns_s2"], 5.0)
     speed.reset_mock()
     assert not module.BodyControlNode.tune(
         node,
@@ -760,7 +762,7 @@ def test_group_speed_failure_reports_partial_can_writes(body_io, monkeypatch):
     )
     assert not result.successful
     assert "earlier writes may have applied" in result.reason
-    assert node.tuning_reconciler.tuning["knee.speed_motor_turns_s"] == 2.0
+    assert math.isclose(node.tuning_reconciler.tuning["knee.speed_motor_turns_s"], 2.0)
     assert send.call_count == 2
 
 
@@ -940,7 +942,7 @@ def test_trajectory_defaults_failure_logs_and_retries(body_io):
         motor.last_heartbeat_time = motor.last_encoder_estimate_time = 11.1
     push(node, snapshots, 11.2)
     assert node.tuning_reconciler.trajectory_defaults_pushed
-    assert node.tuning_reconciler.trajectory_defaults_error == ""
+    assert not node.tuning_reconciler.trajectory_defaults_error
 
 
 @pytest.mark.parametrize("operation", ["idle", "emergency", "fault_stop", "recover"])
@@ -1067,8 +1069,10 @@ def test_trajectory_default_reset_syncs_tuning_parameters(body_io, monkeypatch):
         ("knee.speed_motor_turns_s", 1.0),
         ("knee.accel_motor_turns_s2", 40.0),
     }
-    assert node.tuning_reconciler.tuning["knee.speed_motor_turns_s"] == 1.0
-    assert node.tuning_reconciler.tuning["knee.accel_motor_turns_s2"] == 40.0
+    assert math.isclose(node.tuning_reconciler.tuning["knee.speed_motor_turns_s"], 1.0)
+    assert math.isclose(
+        node.tuning_reconciler.tuning["knee.accel_motor_turns_s2"], 40.0
+    )
     # Sync records only; it must not bounce back as CAN tuning writes.
     speed_write.assert_not_called()
 
@@ -1100,7 +1104,9 @@ def test_tuning_sync_recomputes_mixed_group_and_skips_when_current(
         (f"{node.actuator_names[2]}.speed_motor_turns_s", 5.0),
         ("flexion.speed_motor_turns_s", -1.0),
     }
-    assert node.tuning_reconciler.tuning["flexion.speed_motor_turns_s"] == -1.0
+    assert math.isclose(
+        node.tuning_reconciler.tuning["flexion.speed_motor_turns_s"], -1.0
+    )
     sent.clear()
     module.BodyControlNode.sync_tuning_parameters(node)
     assert sent == []

@@ -1,5 +1,6 @@
 """Hardware-free tests for actuator profiles and motor-boundary behavior."""
 
+import math
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -404,7 +405,7 @@ def test_runtime_motor_acceleration_is_isolated_and_retained_when_rearming():
                 "Set_Traj_Accel_Limits",
                 {"Traj_Accel_Limit": 0.5, "Traj_Decel_Limit": 0.5},
             )
-            assert actuator.trajectory_acceleration_motor_turns == 0.5
+            assert math.isclose(actuator.trajectory_acceleration_motor_turns, 0.5)
             assert actuator_actions.configure_trajectory(actuator)
             assert send.call_args.args[1:] == (
                 "Set_Traj_Accel_Limits",

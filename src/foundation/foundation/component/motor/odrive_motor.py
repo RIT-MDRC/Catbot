@@ -58,7 +58,7 @@ class ODriveMotor:
     last_heartbeat_time: float | None = None
     last_encoder_estimate_time: float | None = None
     last_motion_arm_request_time: float | None = None
-    pending_motion: tuple[str, dict, ControlMode, InputMode] | None = None
+    pending_motion: tuple[str, dict, tuple[ControlMode, InputMode]] | None = None
     controller_mode_configured: bool = False
     # Last trap-traj limits whose CAN send succeeded. CANSimple has no
     # readback for these, so this is send verification, not drive readback.
@@ -136,7 +136,7 @@ def read_message(motor: ODriveMotor, msg):
         EVENT_HANDLE[msg_db.name](motor, msg_db.decode(msg.data))
     elif msg_db.name not in EVENT_IGNORE:
         logger.warning(
-            'Unrecognized message "%s" recieved (id %s)', msg_db.name, hex(msg_id)
+            'Unrecognized message "%s" recieved (id %#x)', msg_db.name, msg_id
         )
 
 
@@ -400,8 +400,7 @@ def set_target_position(
         motor,
         "Set_Input_Pos",
         {"Input_Pos": position, "Vel_FF": velocity_ff, "Torque_FF": torque_ff},
-        ControlMode.POSITION_CONTROL,
-        InputMode.TRAP_TRAJ,
+        (ControlMode.POSITION_CONTROL, InputMode.TRAP_TRAJ),
         auto_arm=auto_arm,
     )
 
@@ -424,8 +423,9 @@ def has_fault(motor) -> bool:
     )
 
 
-def _send_motion(motor, command, values, control_mode, input_mode, *, auto_arm):
+def _send_motion(motor, command, values, modes, *, auto_arm):
     """Select mode and enable motion, sending idle-axis targets after state 8."""
+    control_mode, input_mode = modes
     now = time.monotonic()
     allowed = (
         (MotorState.IDLE, MotorState.CLOSED_LOOP_CONTROL)
@@ -461,7 +461,7 @@ def _send_motion(motor, command, values, control_mode, input_mode, *, auto_arm):
         logger.error("Axis %s did not confirm closed loop", motor.axis_id)
         return False
     if motor.current_state == MotorState.IDLE and pending is not None:
-        motor.pending_motion = (command, values, control_mode, input_mode)
+        motor.pending_motion = (command, values, modes)
         return True
     # CANSimple mode updates reset the position input, and entering closed loop
     # resets it again (ODrive fw-v0.5.6 controller.cpp / axis.cpp). Select mode
@@ -483,7 +483,7 @@ def _send_motion(motor, command, values, control_mode, input_mode, *, auto_arm):
                 motor, "Set_Input_Vel", {"Input_Vel": 0.0, "Input_Torque_FF": 0.0}
             )
         if sent:
-            motor.pending_motion = (command, values, control_mode, input_mode)
+            motor.pending_motion = (command, values, modes)
             sent = set_axis_state(motor, MotorState.CLOSED_LOOP_CONTROL)
     elif sent:
         sent = send_message(motor, command, values)
@@ -589,8 +589,7 @@ def set_target_velocity(
         motor,
         "Set_Input_Vel",
         {"Input_Vel": velocity, "Input_Torque_FF": torque_ff},
-        ControlMode.VELOCITY_CONTROL,
-        InputMode.VEL_RAMP,
+        (ControlMode.VELOCITY_CONTROL, InputMode.VEL_RAMP),
         auto_arm=auto_arm,
     )
 
@@ -626,7 +625,7 @@ def get_current_velocity(motor: ODriveMotor) -> float | None:
     return motor.current_velocity
 
 
-## These are safety limits set by the hardware team. DO NOT CHANGE THESE LIMITS.
+# These are safety limits set by the hardware team. DO NOT CHANGE THESE LIMITS.
 # @device_action(ctx)
 # def set_limits(motor: ODriveMotor, velocity_limit: float, current_limit: float) ->
 # bool:
@@ -750,8 +749,7 @@ def hold_after_fault(motor: ODriveMotor) -> bool:
         motor,
         "Set_Input_Pos",
         {"Input_Pos": motor.current_position, "Vel_FF": 0.0, "Torque_FF": 0.0},
-        ControlMode.POSITION_CONTROL,
-        InputMode.TRAP_TRAJ,
+        (ControlMode.POSITION_CONTROL, InputMode.TRAP_TRAJ),
         auto_arm=False,
     )
 

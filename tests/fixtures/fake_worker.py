@@ -17,13 +17,11 @@ def emit(line):
 
 if "--preflight" in sys.argv:
     emit(
-        json.dumps(
-            {
-                "type": "preflight",
-                "available": True,
-                "device": sys.argv[sys.argv.index("--device") + 1],
-            }
-        )
+        json.dumps({
+            "type": "preflight",
+            "available": True,
+            "device": sys.argv[sys.argv.index("--device") + 1],
+        })
     )
     sys.exit(0)
 
