@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 ctx = create_masked_context(output_device_ctx, "valve")
 
-Valve = Annotated[DigitalOutputDevice, Identifier(ctx)]
+Valve = Annotated[DigitalOutputDevice | str, Identifier(ctx)]
 
 
 @device_action(ctx)

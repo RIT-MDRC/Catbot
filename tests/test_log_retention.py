@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 )
 def test_log_retention(tmp_path, monkeypatch, source, prefix):
     spec = importlib.util.spec_from_file_location("retention_logger", ROOT / source)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {source}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     monkeypatch.chdir(tmp_path)

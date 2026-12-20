@@ -1,0 +1,3 @@
+"""Minimal declarations for ROS 2 ``ament_copyright`` (absent outside ROS)."""
+
+def main(argv: list[str] | None = ...) -> int: ...

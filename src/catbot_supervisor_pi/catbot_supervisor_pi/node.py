@@ -941,6 +941,10 @@ class RpiSupervisor(Node):
                 done.set_result(None)
                 return
             result = future.result()
+            if result is None:
+                response.message = "Foundation reboot returned no result"
+                done.set_result(None)
+                return
             if not response.sent_boards:
                 response.sent_boards = list(result.sent_boards)
                 for board in response.sent_boards:
@@ -977,6 +981,9 @@ class RpiSupervisor(Node):
         link_health_snapshot = self.link_health.snapshot(now)
         health = link_health_snapshot.health_sample
         orin_fresh = link_health_snapshot.orin_fresh
+        health_errors = health.get("errors", []) if health is not None else []
+        if not isinstance(health_errors, (list, tuple)):
+            health_errors = []
 
         health_message = SupervisorHealth(
             available=status_bool(health is not None),
@@ -1031,10 +1038,7 @@ class RpiSupervisor(Node):
             foundation_pid=status_uint32(
                 health.get("foundation_pid", 0) if health is not None else 0
             ),
-            errors=[
-                status_string(error)
-                for error in (health.get("errors", []) if health is not None else [])
-            ],
+            errors=[status_string(error) for error in health_errors],
         )
         hardware_reason = self.local_reason(now)
         self.status.publish(
@@ -1403,9 +1407,10 @@ class RpiSupervisor(Node):
                 )
                 continue
             if stage == "job":
-                if pending["accepted"] or not pending["job"].done():
+                job = pending.get("job")
+                if pending["accepted"] or job is None or not job.done():
                     break
-                result = pending["job"].result()
+                result = job.result()
                 if result is None or not result.success:
                     self.fail_policy_enable(
                         getattr(result, "message", "Orin policy start failed"), now

@@ -10,7 +10,7 @@ from state_management import (
 
 ctx = create_masked_context(analog_input_device_ctx, "pressure")
 
-Pressure = Annotated[AnalogInputDevice, Identifier(ctx)]
+Pressure = Annotated[AnalogInputDevice | str, Identifier(ctx)]
 
 
 @device_action(ctx)

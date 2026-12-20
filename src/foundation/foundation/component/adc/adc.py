@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass
-from typing import TypedDict, cast
+from typing import TypedDict
 
 from component.smbus import smbus_actions
 from smbus2 import i2c_msg
@@ -65,8 +65,7 @@ ctx = create_context("adc", ADC)
 
 
 class _AdcConfig(TypedDict, total=False):
-    # address/power_down arrive as strings and are converted to int
-    # in place below; i2c is an identifier string.
+    # address/power_down may arrive as strings; i2c is an identifier.
     address: str | int
     input_devices: dict[str, int]
     power_down: str | int
@@ -94,16 +93,23 @@ def parse_adc(config: _AdcConfig) -> ADC:
     NOTE: Documentation for the logic explained here
     https://drive.google.com/open?id=1gvnOic5LwNqlCqx-z4vHShFm0rJplFgQ&disco=AAABJ0xEwNY
     """
-    config["power_down"] = int(cast("str", config["power_down"]), 2)
-    if config["power_down"] not in [0, 1, 2, 3]:
+    raw_power_down = config["power_down"]
+    power_down = (
+        int(raw_power_down, 2) if isinstance(raw_power_down, str) else raw_power_down
+    )
+    if power_down not in [0, 1, 2, 3]:
         raise ValueError(
-            "Power down must be 00, 01, 10, or 11. Got "
-            + "{:02b}".format(config["power_down"])
+            "Power down must be 00, 01, 10, or 11. Got " + f"{power_down:02b}"
         )
-    config["address"] = int(cast("str", config["address"]), 16)
-    adc = ADC(**config)
-
-    power_down = config["power_down"]
+    raw_address = config["address"]
+    address = int(raw_address, 16) if isinstance(raw_address, str) else raw_address
+    adc = ADC(
+        address=address,
+        input_devices=config["input_devices"],
+        power_down=power_down,
+        _identifier=config["_identifier"],
+        i2c=config["i2c"],
+    )
 
     if ADCAnalogInputDevice not in analog_input_device_ctx.allowed_classes:
         analog_input_device_ctx.allowed_classes = [

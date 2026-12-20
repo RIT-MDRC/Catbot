@@ -10,7 +10,7 @@ FOUNDATION_ROOT = Path(__file__).resolve().parents[1] / "foundation"
 sys.path.insert(0, str(FOUNDATION_ROOT))
 os.environ.setdefault("ENV", "dev")
 
-from component.latch.latch import Latch
+from component.latch.latch import Latch, parse_latch
 from component.latch.pin.pin import AddrPin, DataPin, EnabPin, data_pin_ctx
 from state_management import (
     Identifier,
@@ -21,20 +21,20 @@ from state_management import (
 )
 
 
+@dataclass
 class FakePin:
-    def __init__(self, pin):
-        self.pin = pin
+    pin: int
 
 
 pin_ctx = create_generic_context("alias_test_pin", (FakePin,))
 
 
 @device_parser(pin_ctx)
-def parse_pin(config):
+def parse_pin(config: int) -> FakePin:
     return FakePin(config)
 
 
-AliasPin = Annotated[FakePin, Identifier(pin_ctx)]
+AliasPin = Annotated[FakePin | str | int, Identifier(pin_ctx)]
 
 
 @device
@@ -42,6 +42,7 @@ AliasPin = Annotated[FakePin, Identifier(pin_ctx)]
 class AliasDevice:
     pin: AliasPin
     label: str = "alias"
+    _identifier: str = "alias"
 
 
 def test_alias_metadata_is_picked_up():
@@ -49,18 +50,22 @@ def test_alias_metadata_is_picked_up():
     assert identifier_attrs(Latch)["data"] is data_pin_ctx
     device_obj = AliasDevice(_identifier="alias1", pin=7)
     assert device_obj.pin == "alias1.pin"
-    assert pin_ctx.store["alias1.pin"].pin == 7
+    stored_pin = pin_ctx.store["alias1.pin"]
+    assert isinstance(stored_pin, FakePin)
+    assert stored_pin.pin == 7
 
 
-def test_latch_alias_fields_construct_by_keyword():
-    latch = Latch(
-        _identifier="latch_alias",
-        pins={},
-        data=17,
-        enab=18,
-        addr_1=19,
-        addr_2=20,
-        addr_3=21,
+def test_latch_alias_fields_resolve_pin_numbers():
+    latch = parse_latch(
+        {
+            "pins": {},
+            "data": 17,
+            "enab": 18,
+            "addr_1": 19,
+            "addr_2": 20,
+            "addr_3": 21,
+        },
+        "latch_alias",
     )
     assert latch.data == "latch_alias.data"
     assert latch.enab == "latch_alias.enab"

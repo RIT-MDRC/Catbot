@@ -18,6 +18,19 @@ from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import ScriptRunner
 
 
+class _StartupModule(ModuleType):
+    startup_pose_reason: Mock
+
+
+class _ArtifactsModule(ModuleType):
+    resolve_downloaded: Mock
+
+
+class _PolicyPackage(ModuleType):
+    startup: ModuleType
+    artifacts: ModuleType
+
+
 @pytest.fixture
 def adapters(monkeypatch):
     """Pi node only.
@@ -61,6 +74,8 @@ def adapters(monkeypatch):
         spec = importlib.util.spec_from_file_location(
             "activation_" + name, root / (name + ".py")
         )
+        assert spec is not None
+        assert spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         result.append(module)
@@ -250,10 +265,10 @@ def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
 
     # catbot_policy lives in catbot-orin; stub its startup/artifacts
     # modules so this supervisor test stays runnable in the Catbot tree.
-    startup = ModuleType("catbot_policy.startup")
-    artifacts = ModuleType("catbot_policy.artifacts")
+    startup = _StartupModule("catbot_policy.startup")
+    artifacts = _ArtifactsModule("catbot_policy.artifacts")
     artifacts.resolve_downloaded = Mock()
-    package = ModuleType("catbot_policy")
+    package = _PolicyPackage("catbot_policy")
     package.startup = startup
     package.artifacts = artifacts
     monkeypatch.setitem(sys.modules, "catbot_policy", package)
@@ -285,7 +300,9 @@ def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
     )
     assert not rejected.success
     assert rejected.message == "knee not armed"
+    assert node.last_start_failure is not None
     assert node.last_start_failure["message"] == "knee not armed"
+    assert node.last_start_failure is not None
     assert node.last_start_failure["time_unix_seconds"] > 0
     assert node.pi_hardware_reason == "knee not armed"
     # A new authoritative message releases readiness, without clearing history.
@@ -307,6 +324,7 @@ def test_orin_rechecks_source_readiness_and_keeps_failure_only_as_history(
     node.require_policy_start()
     pose_check.assert_called_once_with({}, {}, {})
     assert not node.pi_hardware_reason
+    assert node.last_start_failure is not None
     assert node.last_start_failure["message"] == "knee not armed"
     assert not status.hardware_ready
 

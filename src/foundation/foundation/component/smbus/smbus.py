@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 ctx = create_generic_context("smbus2", (SMBus,))
 
-I2cBus = Annotated[SMBus, Identifier(ctx)]
+I2cBus = Annotated[SMBus | str, Identifier(ctx)]
 
 
 @device_parser(ctx)

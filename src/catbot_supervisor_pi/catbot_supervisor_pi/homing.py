@@ -1,17 +1,40 @@
 """Feedback checks for the fault-intolerant robot homing sequence."""
 
 import math
-from collections.abc import Collection
-from typing import TYPE_CHECKING
+from collections.abc import Collection, Mapping
+from typing import Protocol
 
 from catbot_description.protocol import MotorState
 from catbot_supervisor.script_errors import ERROR_FIELDS
 
-if TYPE_CHECKING:
-    from catbot_interfaces.msg import ActuatorErrorState, ActuatorKinematicState
+
+class ErrorState(Protocol):
+    """Actuator error feedback homing checks read (ROS msg or test fake)."""
+
+    heartbeat_available: bool
+    axis_state: int
+    ready: bool
+    axis_error_flags: int
+    axis_error_messages: list[str]
+    motor_error_flags: int
+    motor_error_messages: list[str]
+    encoder_error_flags: int
+    encoder_error_messages: list[str]
+    sensorless_error_flags: int
+    sensorless_error_messages: list[str]
+    controller_error_flags: int
+    controller_error_messages: list[str]
 
 
-def actuator_details(state: "ActuatorErrorState") -> str:
+class KinematicState(Protocol):
+    """Actuator kinematic feedback position checks read."""
+
+    valid: bool
+    position_degrees: float
+    velocity_degrees_per_second: float
+
+
+def actuator_details(state: ErrorState) -> str:
     """Keep the raw masks and Foundation's decoded flags in supervisor errors."""
     details = [
         f"axis_state={state.axis_state}",
@@ -25,7 +48,7 @@ def actuator_details(state: "ActuatorErrorState") -> str:
     return ", ".join(details)
 
 
-def readiness_reason(body: dict[str, "ActuatorErrorState"]) -> str:
+def readiness_reason(body: Mapping[str, ErrorState]) -> str:
     unavailable = []
     for name, state in body.items():
         if state.ready:
@@ -59,7 +82,7 @@ def readiness_reason(body: dict[str, "ActuatorErrorState"]) -> str:
     )
 
 
-def fault_reason(body: dict[str, "ActuatorErrorState"], names: Collection[str]) -> str:
+def fault_reason(body: Mapping[str, ErrorState], names: Collection[str]) -> str:
     if set(body) != set(names):
         return "Foundation requires the complete actuator state roster"
     for name in names:
@@ -94,7 +117,7 @@ class StateCycle:
         )
         self.started = set()
 
-    def observe(self, body: dict[str, "ActuatorErrorState"]) -> None:
+    def observe(self, body: Mapping[str, ErrorState]) -> None:
         for name in self.names:
             sample = body.get(name)
             if (
@@ -104,7 +127,7 @@ class StateCycle:
             ):
                 self.started.add(name)
 
-    def complete(self, body: dict[str, "ActuatorErrorState"]) -> bool:
+    def complete(self, body: Mapping[str, ErrorState]) -> bool:
         samples = {name: body[name] for name in self.names if name in body}
         reason = fault_reason(samples, self.names)
         if reason:
@@ -116,7 +139,7 @@ class StateCycle:
 
 
 def at_position(
-    body: dict[str, "ActuatorKinematicState"],
+    body: Mapping[str, KinematicState],
     names: Collection[str],
     targets: Collection[float],
     *,

@@ -23,7 +23,7 @@ class Potentiometer:
     min_degree: int = 0
     max_data: int = 4096
     min_data: int = 0
-    cached_data: int = None
+    cached_data: float | None = None
 
 
 ctx = create_context("potentiometer", Potentiometer)
@@ -78,13 +78,11 @@ def get_degree(potentiometer: Potentiometer) -> float:
     Returns:
     degree: int = degree of the potentiometer
     """
-    min_data, min_degree, cached_data = (
-        potentiometer.min_data,
-        potentiometer.min_degree,
-        potentiometer.cached_data,
-    )
+    cached_data = potentiometer.cached_data
+    if cached_data is None:
+        cached_data = create_cached_data(potentiometer)
     data = get_data(potentiometer)
-    return (data - min_data) * cached_data + min_degree
+    return (data - potentiometer.min_data) * cached_data + potentiometer.min_degree
 
 
 def get_psi(raw: int, slope: float = 0.0514, y_intercept: float = -26.2) -> float:

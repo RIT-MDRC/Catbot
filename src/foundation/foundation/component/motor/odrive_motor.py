@@ -327,7 +327,7 @@ def get_error_num(error: int | NamedSignalValue) -> int:
 
 ctx = create_generic_context("odrive_motor", [ODriveMotor])
 
-ODriveMotorDevice = Annotated[ODriveMotor, Identifier(ctx)]
+ODriveMotorDevice = Annotated[ODriveMotor | str, Identifier(ctx)]
 
 
 class _ODriveConfig(TypedDict, total=False):
@@ -348,7 +348,20 @@ class _ODriveConfig(TypedDict, total=False):
 
 @device_parser(ctx)
 def parse_odrive(data: _ODriveConfig) -> ODriveMotor:
-    return ODriveMotor(**data)
+    return ODriveMotor(
+        axis_id=data["axis_id"],
+        control_mode=ControlMode(data["control_mode"]),
+        input_mode=InputMode(data["input_mode"]),
+        bus=data["bus"],
+        position_min=data.get("position_min"),
+        position_max=data.get("position_max"),
+        controller_reboot_axis=data.get("controller_reboot_axis"),
+        encoder_log_period_seconds=data.get("encoder_log_period_seconds", 1.0),
+        heartbeat_timeout_seconds=data.get("heartbeat_timeout_seconds", 0.5),
+        encoder_timeout_seconds=data.get("encoder_timeout_seconds", 0.25),
+        motor_arm_timeout_seconds=data.get("motor_arm_timeout_seconds", 0.5),
+        strict_bounds=data.get("strict_bounds", True),
+    )
 
 
 def get_names() -> tuple[str, ...]:

@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from gpiozero import DigitalInputDevice
 from state_management import create_masked_context, device_action, input_device_ctx
 
@@ -14,10 +16,14 @@ def is_limit_switch_active(device: DigitalInputDevice) -> bool:
 
 
 @device_action(ctx)
-def on_limit_switch_activated(device: DigitalInputDevice, action: callable) -> None:
+def on_limit_switch_activated(
+    device: DigitalInputDevice, action: Callable[[], None]
+) -> None:
     device.when_activated = action
 
 
 @device_action(ctx)
-def on_limit_switch_deactivated(device: DigitalInputDevice, action: callable) -> None:
+def on_limit_switch_deactivated(
+    device: DigitalInputDevice, action: Callable[[], None]
+) -> None:
     device.when_deactivated = action

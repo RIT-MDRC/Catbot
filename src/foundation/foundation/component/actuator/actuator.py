@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import dataclass, field
+from typing import TypedDict
 
 from state_management import (
     create_context,
@@ -45,8 +46,13 @@ class Actuator:
 ctx = create_context("actuator", (Actuator,))
 
 
+class _ActuatorConfig(TypedDict, total=False):
+    motor: str
+    profile: str
+
+
 @device_parser(ctx)
-def parse_actuator(data: dict) -> Actuator:
+def parse_actuator(data: _ActuatorConfig) -> Actuator:
     """Parse one logical actuator reference."""
     return Actuator(**data)
 

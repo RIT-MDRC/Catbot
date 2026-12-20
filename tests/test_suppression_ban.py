@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "check_suppression_ban", ROOT / "scripts/check_suppression_ban.py"
 )
+if SPEC is None or SPEC.loader is None:
+    raise ImportError("cannot load scripts/check_suppression_ban.py")
 ban = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ban)
 

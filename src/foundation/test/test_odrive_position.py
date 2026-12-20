@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 import pytest
+from cantools.database.namedsignalvalue import NamedSignalValue
 from textual.widgets import Static, TextArea
 from textual.widgets.text_area import Selection
 
@@ -95,7 +96,7 @@ def heartbeat(motor, state=MotorState.CLOSED_LOOP_CONTROL, error=0):
     read_heartbeat(
         motor,
         {
-            "Axis_State": SimpleNamespace(value=state),
+            "Axis_State": NamedSignalValue(int(state), state.name),
             "Axis_Error": error,
             "Motor_Error_Flag": 0,
             "Encoder_Error_Flag": 0,
@@ -679,15 +680,19 @@ def test_hold_current_position_requires_encoder_feedback() -> None:
 
 def test_feedback_handlers_retain_timestamps_and_detailed_errors() -> None:
     motor = make_motor()
-    heartbeat = {
-        "Axis_State": Mock(value=MotorState.IDLE),
-        "Axis_Error": 0x1C0,
-        "Motor_Error_Flag": 1,
-        "Encoder_Error_Flag": 1,
-        "Controller_Error_Flag": 1,
-    }
     with patch("component.motor.odrive_motor.time.monotonic", return_value=12.5):
-        read_heartbeat(motor, heartbeat)
+        read_heartbeat(
+            motor,
+            {
+                "Axis_State": NamedSignalValue(
+                    int(MotorState.IDLE), MotorState.IDLE.name
+                ),
+                "Axis_Error": 0x1C0,
+                "Motor_Error_Flag": 1,
+                "Encoder_Error_Flag": 1,
+                "Controller_Error_Flag": 1,
+            },
+        )
         update_estimates(motor, {"Pos_Estimate": 1.5, "Vel_Estimate": -0.25})
 
     report_motor_error(motor, {"Motor_Error": 8})
@@ -695,6 +700,10 @@ def test_feedback_handlers_retain_timestamps_and_detailed_errors() -> None:
     report_sensorless_error(motor, {"Sensorless_Error": 2})
     report_controller_error(motor, {"Controller_Error": 1})
 
+    assert motor.last_heartbeat_time is not None
+    assert motor.last_encoder_estimate_time is not None
+    assert motor.current_position is not None
+    assert motor.current_velocity is not None
     assert math.isclose(motor.last_heartbeat_time, 12.5)
     assert math.isclose(motor.last_encoder_estimate_time, 12.5)
     assert math.isclose(motor.current_position, 1.5)

@@ -1,0 +1,3 @@
+"""Minimal declarations for ROS 2 ``ament_flake8`` (absent outside ROS)."""
+
+def main_with_errors(argv: list[str] | None = ...) -> tuple[int, list[str]]: ...

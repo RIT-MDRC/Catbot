@@ -123,9 +123,9 @@ def test_unreachable_knee_feedback_is_invalid_and_recovers_on_reachable_sample()
     assert not valid
     assert math.isnan(position)
     assert math.isnan(velocity)
-    motor_actions.ctx.store[
-        "state_motor"
-    ].current_position = actuator_actions.position_to_motor_turns(actuator, 0)
+    state_motor = motor_actions.ctx.store["state_motor"]
+    assert isinstance(state_motor, SimpleNamespace)
+    state_motor.current_position = actuator_actions.position_to_motor_turns(actuator, 0)
     valid, position, velocity = kinematic_values(actuator, 10.0, 0.25)
     assert valid
     assert position == pytest.approx(0, abs=1e-8)

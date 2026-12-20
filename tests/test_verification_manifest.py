@@ -17,6 +17,8 @@ from nox.command import CommandFailed
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("verify", ROOT / "scripts/verify.py")
+if SPEC is None or SPEC.loader is None:
+    raise ImportError("cannot load scripts/verify.py")
 verify = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(verify)
 
@@ -45,6 +47,7 @@ def test_manifest_declares_required_steps():
         "ruff-check",
         "ruff-format",
         "suppression-ban",
+        "ty-check",
         "ros-build",
     ]
     assert step_by_name(manifest, "ros-build")["scope"] == "ci-only"

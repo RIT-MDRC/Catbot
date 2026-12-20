@@ -17,8 +17,8 @@ from state_management import (
 step_ctx = create_masked_context(output_device_ctx, "step_pin")
 direction_ctx = create_masked_context(output_device_ctx, "direction_pin")
 
-StepPin = Annotated[DigitalOutputDevice, Identifier(step_ctx)]
-DirectionPin = Annotated[DigitalOutputDevice, Identifier(direction_ctx)]
+StepPin = Annotated[DigitalOutputDevice | str, Identifier(step_ctx)]
+DirectionPin = Annotated[DigitalOutputDevice | str, Identifier(direction_ctx)]
 
 
 @device_action(step_ctx)
