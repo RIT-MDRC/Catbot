@@ -1,5 +1,6 @@
 import logging
 from dataclasses import dataclass
+from typing import TypedDict
 
 from state_management import (
     create_generic_context,
@@ -20,20 +21,27 @@ class MuscleObj:
 
     pressure: pressure_actions.Pressure
     valve: valve_actions.Valve
-    pressure_threshold: int = 0.3
+    pressure_threshold: float = 0.3
 
-    def __getitem__(self, key):
+    def __getitem__(self, key: str) -> object:
         return getattr(self, key)
 
-    def __setitem__(self, key, value):
+    def __setitem__(self, key: str, value: object) -> None:
         setattr(self, key, value)
 
 
 ctx = create_generic_context("muscle", (MuscleObj))
 
 
+class _MuscleConfig(TypedDict, total=False):
+    # Identifier strings for the pressure sensor and valve.
+    pressure: str
+    valve: str
+    pressure_threshold: float
+
+
 @device_parser(ctx)
-def parse_muscle(data: dict) -> MuscleObj:
+def parse_muscle(data: _MuscleConfig) -> MuscleObj:
     """Parse a muscle from a dictionary.
 
     Args:

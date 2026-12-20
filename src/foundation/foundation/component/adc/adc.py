@@ -1,5 +1,6 @@
 import logging
 from dataclasses import dataclass
+from typing import TypedDict, cast
 
 from component.smbus import smbus_actions
 from smbus2 import i2c_msg
@@ -18,19 +19,20 @@ MAX_CHANNEL = 7
 
 
 class ADCAnalogInputDevice:
+    adc: "ADC"
     address: int
 
-    def __init__(self, adc, address):
-        """Create a channel.
+    def __init__(self, adc: "ADC", address: int) -> None:
+        """Create a channel on an ADC.
 
-        Address: int = address of the device on the adc (not including
-        the adc address). adc: ADC = ADC object.
+        The address is the channel register value on the ADC, not
+        including the ADC's own I2C address.
         """
         self.adc = adc
         self.address = address
 
     @property
-    def value(self):
+    def value(self) -> int:
         return int.from_bytes(self.adc.read_data(self.address)[1], "big")
 
 
@@ -40,7 +42,7 @@ class ADC:
     """Analog to Digital Converter."""
 
     address: int
-    input_devices: dict
+    input_devices: dict[str, int]
     power_down: int
     _identifier: str
     i2c: smbus_actions.I2cBus
@@ -49,11 +51,10 @@ class ADC:
     def identifier(self) -> str:
         return self._identifier
 
-    def read_data(self, register: list) -> int:
-        """Get the degrees from the adc device.
+    def read_data(self, register: int) -> list[list[int]]:
+        """Read a channel register from the ADC.
 
-        :param register: list = register to read from
-        :return: int = value read
+        Returns the write and read message bytes, in that order.
         """
         write = i2c_msg.write(self.address, [register])
         read = i2c_msg.read(self.address, 2)
@@ -63,8 +64,18 @@ class ADC:
 ctx = create_context("adc", ADC)
 
 
+class _AdcConfig(TypedDict, total=False):
+    # address/power_down arrive as strings and are converted to int
+    # in place below; i2c is an identifier string.
+    address: str | int
+    input_devices: dict[str, int]
+    power_down: str | int
+    _identifier: str
+    i2c: str
+
+
 @device_parser(ctx)
-def parse_adc(config: dict):
+def parse_adc(config: _AdcConfig) -> ADC:
     """Parse a new adc device.
 
     Config:
@@ -83,22 +94,22 @@ def parse_adc(config: dict):
     NOTE: Documentation for the logic explained here
     https://drive.google.com/open?id=1gvnOic5LwNqlCqx-z4vHShFm0rJplFgQ&disco=AAABJ0xEwNY
     """
-    config["power_down"] = int(config["power_down"], 2)
+    config["power_down"] = int(cast("str", config["power_down"]), 2)
     if config["power_down"] not in [0, 1, 2, 3]:
         raise ValueError(
             "Power down must be 00, 01, 10, or 11. Got "
             + "{:02b}".format(config["power_down"])
         )
-    config["address"] = int(config["address"], 16)
+    config["address"] = int(cast("str", config["address"]), 16)
     adc = ADC(**config)
 
     power_down = config["power_down"]
 
     if ADCAnalogInputDevice not in analog_input_device_ctx.allowed_classes:
-        analog_input_device_ctx.allowed_classes = (
+        analog_input_device_ctx.allowed_classes = [
             ADCAnalogInputDevice,
             *analog_input_device_ctx.allowed_classes,
-        )
+        ]
 
     for name, addr in adc.input_devices.items():
         # 1 bit for Single-Ended/Differential Inputs and 3 channel bits

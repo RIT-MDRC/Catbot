@@ -1,10 +1,14 @@
-from typing import Any
+from collections.abc import Callable, Sequence
 
-class DeclareLaunchArgument:
-    def __init__(self, *args: Any, **kwargs: Any) -> None: ...
+from launch import LaunchDescriptionEntity
 
-class OpaqueFunction:
-    def __init__(self, *args: Any, **kwargs: Any) -> None: ...
+class DeclareLaunchArgument(LaunchDescriptionEntity):
+    def __init__(self, name: str, *, default_value: str = ...) -> None: ...
 
-class Shutdown:
-    def __init__(self, *args: Any, **kwargs: Any) -> None: ...
+class OpaqueFunction(LaunchDescriptionEntity):
+    def __init__(
+        self, *, function: Callable[[object], Sequence[LaunchDescriptionEntity]]
+    ) -> None: ...
+
+class Shutdown(LaunchDescriptionEntity):
+    def __init__(self, *, reason: str | None = ...) -> None: ...
