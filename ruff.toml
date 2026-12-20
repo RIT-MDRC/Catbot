@@ -22,6 +22,10 @@ select = [
     "magic-value-comparison", "too-many-nested-blocks",
     "too-many-return-statements", "too-many-branches", "too-many-arguments",
     "too-many-statements", "too-many-positional-arguments",
+    "unnecessary-multiline-docstring", "blank-line-before-function",
+    "blank-line-after-function", "incorrect-blank-line-after-class",
+    "under-indentation", "over-indentation", "surrounding-whitespace",
+    "blank-line-before-class", "multi-line-summary-first-line",
 ]
 ignore = ["raise-vanilla-args", "suspicious-subprocess-import"]
 
