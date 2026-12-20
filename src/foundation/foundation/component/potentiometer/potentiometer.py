@@ -31,7 +31,8 @@ ctx = create_context("potentiometer", Potentiometer)
 
 @device_parser(ctx)
 def parse_potentiometer(config: dict):
-    """Parse a new potentiometer.
+    """
+    Parse a new potentiometer.
 
     Config:
     {
@@ -68,7 +69,8 @@ def get_data(potentiometer: Potentiometer):
 
 @device_action(ctx)
 def get_degree(potentiometer: Potentiometer):
-    """Get the degree of the potentiometer. Map function for converting data to degree.
+    """
+    Get the degree of the potentiometer. Map function for converting data to degree.
     formula used: ((data - MIN_DATA) * ((MAX_DEGREE - MIN_DEGREE) / (MAX_DATA -
     MIN_DATA))) + MIN_DEGREE
 

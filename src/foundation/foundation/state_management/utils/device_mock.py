@@ -5,7 +5,8 @@ logger = logging.getLogger(__name__)
 
 
 def value_change(func: callable) -> callable:
-    """Decorator for value changed functions.
+    """
+    Decorator for value changed functions.
     Prints the value before and after the function is called for debugging purposes.
 
     :param func: the function to decorate
@@ -18,7 +19,9 @@ def value_change(func: callable) -> callable:
 
     @wraps(func)
     def wrapper(*args, **kwargs) -> None:
-        """Decorated function."""
+        """
+        Decorated function.
+        """
         logger.debug("%s called: %s %s", func.__qualname__, args[0].pin, args[0].value)
         func(*args, **kwargs)
         logger.debug(
@@ -144,7 +147,8 @@ class FakeSMBus:
         self.bus = bus
 
     def write_quick(self, i2c_addr, force=None):
-        """Perform quick transaction. Throws IOError if unsuccessful.
+        """
+        Perform quick transaction. Throws IOError if unsuccessful.
         :param i2c_addr: i2c address
         :type i2c_addr: int
         :param force:
@@ -152,7 +156,8 @@ class FakeSMBus:
         """
 
     def read_byte(self, i2c_addr, force=None):
-        """Read a single byte from a device.
+        """
+        Read a single byte from a device.
 
         :rtype: int
         :param i2c_addr: i2c address
@@ -163,7 +168,8 @@ class FakeSMBus:
         """
 
     def write_byte(self, i2c_addr, value, force=None):
-        """Write a single byte to a device.
+        """
+        Write a single byte to a device.
 
         :param i2c_addr: i2c address
         :type i2c_addr: int
@@ -174,7 +180,8 @@ class FakeSMBus:
         """
 
     def read_byte_data(self, i2c_addr, register, force=None):
-        """Read a single byte from a designated register.
+        """
+        Read a single byte from a designated register.
 
         :param i2c_addr: i2c address
         :type i2c_addr: int
@@ -187,7 +194,8 @@ class FakeSMBus:
         """
 
     def write_byte_data(self, i2c_addr, register, value, force=None):
-        """Write a byte to a given register.
+        """
+        Write a byte to a given register.
 
         :param i2c_addr: i2c address
         :type i2c_addr: int
@@ -201,7 +209,8 @@ class FakeSMBus:
         """
 
     def read_word_data(self, i2c_addr, register, force=None):
-        """Read a single word (2 bytes) from a given register.
+        """
+        Read a single word (2 bytes) from a given register.
 
         :param i2c_addr: i2c address
         :type i2c_addr: int
@@ -214,7 +223,8 @@ class FakeSMBus:
         """
 
     def write_word_data(self, i2c_addr, register, value, force=None):
-        """Write a single word (2 bytes) to a given register.
+        """
+        Write a single word (2 bytes) to a given register.
 
         :param i2c_addr: i2c address
         :type i2c_addr: int
@@ -228,7 +238,8 @@ class FakeSMBus:
         """
 
     def process_call(self, i2c_addr, register, value, force=None):
-        """Executes a SMBus Process Call, sending a 16-bit value and receiving a 16-bit
+        """
+        Executes a SMBus Process Call, sending a 16-bit value and receiving a 16-bit
         response
 
         :param i2c_addr: i2c address
@@ -243,7 +254,8 @@ class FakeSMBus:
         """
 
     def read_block_data(self, i2c_addr, register, force=None):
-        """Read a block of up to 32-bytes from a given register.
+        """
+        Read a block of up to 32-bytes from a given register.
 
         :param i2c_addr: i2c address
         :type i2c_addr: int
@@ -256,7 +268,8 @@ class FakeSMBus:
         """
 
     def write_block_data(self, i2c_addr, register, data, force=None):
-        """Write a block of byte data to a given register.
+        """
+        Write a block of byte data to a given register.
 
         :param i2c_addr: i2c address
         :type i2c_addr: int
@@ -270,7 +283,8 @@ class FakeSMBus:
         """
 
     def block_process_call(self, i2c_addr, register, data, force=None):
-        """Executes a SMBus Block Process Call, sending a variable-size data
+        """
+        Executes a SMBus Block Process Call, sending a variable-size data
         block and receiving another variable-size response
 
         :param i2c_addr: i2c address
@@ -286,7 +300,8 @@ class FakeSMBus:
         """
 
     def read_i2c_block_data(self, i2c_addr, register, length, force=None):
-        """Read a block of byte data from a given register.
+        """
+        Read a block of byte data from a given register.
 
         :param i2c_addr: i2c address
         :type i2c_addr: int
@@ -304,7 +319,8 @@ class FakeSMBus:
         )
 
     def write_i2c_block_data(self, i2c_addr, register, data, force=None):
-        """Write a block of byte data to a given register.
+        """
+        Write a block of byte data to a given register.
 
         :param i2c_addr: i2c address
         :type i2c_addr: int
@@ -319,7 +335,8 @@ class FakeSMBus:
         logger.debug("Writing %s to %s at register %s", data, i2c_addr, register)
 
     def i2c_rdwr(self, *i2c_msgs):
-        """Combine a series of i2c read and write operations in a single
+        """
+        Combine a series of i2c read and write operations in a single
         transaction (with repeated start bits but no stop bits in between).
 
         This method takes i2c_msg instances as input, which must be created

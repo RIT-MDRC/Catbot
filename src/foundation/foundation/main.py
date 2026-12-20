@@ -578,7 +578,9 @@ class BodyControlNode(Node):
         return results
 
     def publish_limits(self) -> None:
-        """Publish limits; 1 Hz sync catches non-parameter limit changes."""
+        """
+        Publish limits; 1 Hz sync catches non-parameter limit changes.
+        """
         BodyControlNode.sync_tuning_parameters(self)
         limits = {
             name: list(actuator_actions.get_logical_position_limits(name))
