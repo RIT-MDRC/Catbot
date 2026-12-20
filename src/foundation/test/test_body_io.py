@@ -60,7 +60,8 @@ def body_io(monkeypatch):
     spec = importlib.util.spec_from_file_location(
         "body_io_under_test", root / "main.py"
     )
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     snapshots = {
@@ -236,7 +237,7 @@ def test_error_publisher_uses_one_snapshot_for_readiness_and_reported_state(
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    ("field", "value"),
     [
         ("last_encoder_estimate_time", 9.0),
         ("last_heartbeat_time", 9.0),
@@ -277,10 +278,10 @@ def test_position_publisher_keeps_roster_and_logs_conversion_failure_once(
         module.BodyControlNode.publish_position_state(node)
     message = node.position_state_publisher.publish.call_args.args[0]
     assert [a.actuator_name for a in message.actuators] == ["a", "b"]
-    assert message.actuators[0].valid and message.actuators[0].position_degrees == 12.0
-    assert not message.actuators[1].valid and math.isnan(
-        message.actuators[1].position_degrees
-    )
+    assert message.actuators[0].valid
+    assert message.actuators[0].position_degrees == 12.0
+    assert not message.actuators[1].valid
+    assert math.isnan(message.actuators[1].position_degrees)
     assert math.isnan(message.actuators[1].velocity_degrees_per_second)
     node.get_logger().error.assert_called_once()
     assert '"b"' in node.get_logger().error.call_args.args[0]
@@ -338,7 +339,7 @@ def test_invalid_batch_sends_no_motor_commands(body_io, fault):
 
 
 @pytest.mark.parametrize(
-    "operation,state,action",
+    ("operation", "state", "action"),
     [
         ("state", 4, "set_axis_state"),
         ("hold", 0, "hold_current_position"),
@@ -407,7 +408,8 @@ def test_send_failures_are_reported_without_any_followup_sequence(body_io):
     module, _, _ = body_io
     module.motor_actions.set_axis_state.side_effect = [True, False]
     response = command(body_io, "state", state=4)
-    assert not response.success and "b" in response.message
+    assert not response.success
+    assert "b" in response.message
     assert module.motor_actions.set_axis_state.call_count == 2
     module.motor_actions.hold_current_position.assert_not_called()
     module.actuator_actions.configure_trajectory.assert_not_called()
@@ -557,7 +559,8 @@ def test_failed_hold_idles_only_affected_axis_and_attempts_other_holds(body_io):
         motor.current_state = module.MotorState.CLOSED_LOOP_CONTROL
     module.motor_actions.hold_after_fault.side_effect = [False, True]
     result = command(body_io, "fault_stop")
-    assert not result.success and "a" in result.message
+    assert not result.success
+    assert "a" in result.message
     assert module.motor_actions.hold_after_fault.call_args_list == [
         call("a"),
         call("b"),
@@ -777,8 +780,10 @@ def test_reboot_checks_disarm_and_attempts_each_selected_board(body_io, monkeypa
     axes["3"].current_state = module.MotorState.IDLE
     reboot(node, request, response)
     assert send.call_args_list == [call("a"), call("2")]
-    assert response.sent_boards == [2] and not response.success
-    assert node.motion_inhibited and node.emergency_disarm
+    assert response.sent_boards == [2]
+    assert not response.success
+    assert node.motion_inhibited
+    assert node.emergency_disarm
 
 
 def test_node_configuration_reaches_every_motor_and_readiness(body_io, monkeypatch):
@@ -961,7 +966,8 @@ def test_restore_failure_is_reported_and_retried(body_io, monkeypatch):
         module.actuator_actions, "configure_trajectory_default", restore
     )
     result = command(body_io, "emergency")
-    assert not result.success and result.message == "Profile limit restore failed: a"
+    assert not result.success
+    assert result.message == "Profile limit restore failed: a"
     assert node.tuning_reconciler.calibration_capped == {"a"}
     assert command(body_io, "emergency").success
     assert not node.tuning_reconciler.calibration_capped

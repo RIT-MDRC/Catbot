@@ -16,6 +16,7 @@ select = [
     "E", "W", "F", "SIM", "RET", "PIE", "C4", "ISC", "ICN", "PERF", "FURB", "A",
     "N", "PLC", "PLW", "SLF", "ERA", "TD", "FIX001", "FIX003", "FIX004",
     "T20", "PTH", "TC", "RSE",
+    "PT",
 ]
 ignore = ["TRY003"]
 
