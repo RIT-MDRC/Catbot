@@ -16,35 +16,35 @@ select = [
     "B", "BLE", "S", "TRY", "DTZ", "LOG", "G",
     "E", "W", "F", "SIM", "RET", "PIE", "C4", "ISC", "ICN", "PERF", "FURB", "A",
     "N", "PLC", "PLW", "SLF", "ERA", "TD",
-    "line-contains-fixme", "line-contains-xxx", "line-contains-hack",
+    "FIX001", "FIX003", "FIX004",
     "T20", "PTH", "TC", "RSE",
     "PT",
-    "magic-value-comparison", "too-many-nested-blocks",
-    "too-many-return-statements", "too-many-branches", "too-many-arguments",
-    "too-many-statements", "too-many-positional-arguments",
-    "unnecessary-multiline-docstring", "blank-line-before-function",
-    "blank-line-after-function", "incorrect-blank-line-after-class",
-    "under-indentation", "over-indentation", "surrounding-whitespace",
-    "blank-line-before-class", "multi-line-summary-first-line",
-    "missing-type-function-argument", "missing-type-args",
-    "missing-type-kwargs", "missing-return-type-undocumented-public-function",
-    "missing-return-type-private-function",
-    "missing-return-type-special-method", "missing-return-type-static-method",
-    "missing-return-type-class-method", "any-type",
+    "PLR2004", "PLR1702",
+    "PLR0911", "PLR0912", "PLR0913",
+    "PLR0915", "PLR0917",
+    "D200", "D201",
+    "D202", "D204",
+    "D207", "D208", "D210",
+    "D211", "D212",
+    "ANN001", "ANN002",
+    "ANN003", "ANN201",
+    "ANN202",
+    "ANN204", "ANN205",
+    "ANN206", "ANN401",
 ]
-ignore = ["raise-vanilla-args", "suspicious-subprocess-import"]
+ignore = ["TRY003", "S404", "RUF201"]
 
 [lint.pylint]
 max-nested-blocks = 4
 
 [lint.per-file-ignores]
-"tests/**" = ["assert", "module-import-not-at-top-of-file", "PLR", "ANN"]
-"**/test_*.py" = ["assert", "module-import-not-at-top-of-file", "PLR", "ANN"]
-"**/test/**" = ["assert", "module-import-not-at-top-of-file", "PLR", "ANN"]
+"tests/**" = ["S101", "E402", "PLR", "ANN"]
+"**/test_*.py" = ["S101", "E402", "PLR", "ANN"]
+"**/test/**" = ["S101", "E402", "PLR", "ANN"]
 "typings/**" = ["ANN"]
-"src/foundation/foundation/main.py" = ["blind-except"]
-"src/catbot_supervisor_pi/catbot_supervisor_pi/node.py" = ["blind-except"]
+"src/foundation/foundation/main.py" = ["BLE001"]
+"src/catbot_supervisor_pi/catbot_supervisor_pi/node.py" = ["BLE001"]
 
 "src/foundation/foundation/state_management/utils/device_mock.py" = [
-    "too-many-arguments", "too-many-positional-arguments",
+    "PLR0913", "PLR0917",
 ]
