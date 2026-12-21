@@ -28,9 +28,9 @@ from typing import TYPE_CHECKING, TypedDict, cast
 if TYPE_CHECKING:
     import nox
 
-ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT_DIR = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)
-DEFAULT_MANIFEST = ROOT / "verification-manifest.json"
+DEFAULT_MANIFEST = PROJECT_ROOT_DIR / "verification-manifest.json"
 SCOPES = ("local", "ci-only")
 MAX_COVERAGE_PERCENT = 100
 
@@ -137,7 +137,7 @@ def select_steps(
     return [step for step in steps if include_ci_only or step["scope"] != "ci-only"]
 
 
-def check_coverage_floor(step: Step, root: Path = ROOT) -> str | None:
+def check_coverage_floor(step: Step, root: Path = PROJECT_ROOT_DIR) -> str | None:
     """Return an error message when the declared floor is not met."""
     coverage = step.get("coverage")
     if not coverage:
@@ -162,7 +162,7 @@ def check_coverage_floor(step: Step, root: Path = ROOT) -> str | None:
     return None
 
 
-def run_step(step: Step, session: "nox.Session", root: Path = ROOT) -> int:
+def run_step(step: Step, session: "nox.Session", root: Path = PROJECT_ROOT_DIR) -> int:
     logger.info("== verification step: %s (%s)", step["name"], step["scope"])
     session.chdir(root)
     for command in step["commands"]:
@@ -179,7 +179,7 @@ def run_manifest(
     session: "nox.Session",
     names: Sequence[str] = (),
     include_ci_only: bool = False,
-    root: Path = ROOT,
+    root: Path = PROJECT_ROOT_DIR,
 ) -> int:
     steps = select_steps(manifest["steps"], names, include_ci_only)
     for step in steps:
@@ -245,7 +245,7 @@ def _run_nox(argv: list[str] | None) -> int | str | None:
     sys.argv = [
         "nox",
         "--noxfile",
-        str(ROOT / "noxfile.py"),
+        str(PROJECT_ROOT_DIR / "noxfile.py"),
         "--session",
         "verify",
         "--",

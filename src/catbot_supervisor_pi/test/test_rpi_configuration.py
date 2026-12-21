@@ -4,7 +4,6 @@ separate."""
 import json
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -19,6 +18,8 @@ from catbot_supervisor_pi.link_health import LinkHealthSnapshot
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import ScriptRunner, registry
 from catbot_supervisor_pi.step import JobStep, StepFuture, StepInterface
+
+from tests.paths import PROJECT_ROOT_DIR
 
 
 @dataclass
@@ -210,8 +211,8 @@ def test_protocol_override_resolves_dbc_relative_to_selected_file(tmp_path):
     # The bundled description protocol carries no DBC; Foundation
     # owns the CAN database and points the config at it.
     dbc = (
-        Path(__file__).parents[2]
-        / "foundation/foundation/component/motor/odrive-cansimple.dbc"
+        PROJECT_ROOT_DIR
+        / "src/foundation/foundation/component/motor/odrive-cansimple.dbc"
     )
     data["dbc_file"] = str(dbc)
     data["MotorState"]["HOMING"] = 42

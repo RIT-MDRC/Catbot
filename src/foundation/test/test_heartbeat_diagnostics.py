@@ -11,11 +11,13 @@ import can
 import pytest
 from component.can import can_bus
 
+from tests.paths import FOUNDATION_ROOT_DIR
+
 if TYPE_CHECKING:
     from can.bus import BusABC
     from can.notifier import Notifier
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "foundation"))
+sys.path.insert(0, str(FOUNDATION_ROOT_DIR))
 from component.can.can_bus import CanBus, get_receive_health, read_message
 from heartbeat_diagnostics import HeartbeatDiagnostics
 

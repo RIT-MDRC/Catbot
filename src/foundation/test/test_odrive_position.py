@@ -16,10 +16,11 @@ from cantools.database.namedsignalvalue import NamedSignalValue
 from textual.widgets import Static, TextArea
 from textual.widgets.text_area import Selection
 
-FOUNDATION_ROOT = Path(__file__).resolve().parents[1] / "foundation"
-SAMPLES_ROOT = FOUNDATION_ROOT / "samples"
-sys.path.insert(0, str(FOUNDATION_ROOT))
-sys.path.insert(0, str(SAMPLES_ROOT))
+from tests.paths import FOUNDATION_ROOT_DIR
+
+SAMPLES_DIR = FOUNDATION_ROOT_DIR / "samples"
+sys.path.insert(0, str(FOUNDATION_ROOT_DIR))
+sys.path.insert(0, str(SAMPLES_DIR))
 
 import odrive_position_test as motor_test_sample
 from component.actuator import actuator_actions, motion_profile_actions

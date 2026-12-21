@@ -2,13 +2,12 @@
 
 import importlib.util
 import logging
-from pathlib import Path
 
 import pytest
 
-logger = logging.getLogger(__name__)
+from tests.paths import PROJECT_ROOT_DIR
 
-ROOT = Path(__file__).resolve().parents[1]
+logger = logging.getLogger(__name__)
 
 
 @pytest.mark.parametrize(
@@ -18,7 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
     ],
 )
 def test_log_retention(tmp_path, monkeypatch, source, prefix):
-    spec = importlib.util.spec_from_file_location("retention_logger", ROOT / source)
+    spec = importlib.util.spec_from_file_location(
+        "retention_logger", PROJECT_ROOT_DIR / source
+    )
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {source}")
     module = importlib.util.module_from_spec(spec)

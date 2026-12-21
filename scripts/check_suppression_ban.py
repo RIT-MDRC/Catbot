@@ -30,6 +30,7 @@ _PATTERN_PARTS = (
 )
 logger = logging.getLogger(__name__)
 PATTERN = re.compile("|".join(_PATTERN_PARTS))
+PROJECT_ROOT_DIR = Path(__file__).resolve().parents[1]
 
 SCAN_DIRS = ("src", "tests", "scripts")
 EXCLUDED_PARTS = (
@@ -69,7 +70,7 @@ def find_suppressions(root: Path) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    root = Path(args[0]).resolve() if args else Path(__file__).resolve().parents[1]
+    root = Path(args[0]).resolve() if args else PROJECT_ROOT_DIR
     hits = find_suppressions(root)
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     if hits:

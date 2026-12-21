@@ -1,12 +1,14 @@
 """Run manifest verification in the existing locked uv environment."""
 
+import importlib
 import sys
 from pathlib import Path
 
 import nox
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
-import verify as runner
+PROJECT_ROOT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(PROJECT_ROOT_DIR / "scripts"))
+runner = importlib.import_module("verify")
 
 
 @nox.session(python=False)

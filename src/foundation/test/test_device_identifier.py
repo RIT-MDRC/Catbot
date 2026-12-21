@@ -3,11 +3,11 @@
 import os
 import sys
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Annotated
 
-FOUNDATION_ROOT = Path(__file__).resolve().parents[1] / "foundation"
-sys.path.insert(0, str(FOUNDATION_ROOT))
+from tests.paths import FOUNDATION_ROOT_DIR
+
+sys.path.insert(0, str(FOUNDATION_ROOT_DIR))
 os.environ.setdefault("ENV", "dev")
 
 from component.latch.latch import Latch, parse_latch

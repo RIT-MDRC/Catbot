@@ -7,7 +7,6 @@ import json
 import math
 import sys
 from concurrent.futures import Future as ConcurrentFuture
-from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
@@ -16,6 +15,8 @@ from catbot_supervisor.manual import ManualControl
 from catbot_supervisor_pi.link_health import AcceptedHeartbeat
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import ScriptRunner
+
+from tests.paths import SUPERVISOR_PI_ROOT_DIR
 
 
 class _StartupModule(ModuleType):
@@ -39,9 +40,8 @@ def adapters(monkeypatch):
     picked them up yet; they skip rather than deleting the only copy of
     that coverage.
     """
-    root = Path(__file__).parents[1] / "catbot_supervisor_pi"
     modules = {}
-    for file in (root / "node.py",):
+    for file in (SUPERVISOR_PI_ROOT_DIR / "node.py",):
         for statement in ast.walk(ast.parse(file.read_text())):
             if not isinstance(statement, ast.ImportFrom):
                 continue
@@ -72,7 +72,7 @@ def adapters(monkeypatch):
     result = []
     for name in ("node",):
         spec = importlib.util.spec_from_file_location(
-            "activation_" + name, root / (name + ".py")
+            "activation_" + name, SUPERVISOR_PI_ROOT_DIR / (name + ".py")
         )
         assert spec is not None
         assert spec.loader is not None

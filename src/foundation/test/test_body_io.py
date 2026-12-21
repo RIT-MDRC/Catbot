@@ -4,7 +4,6 @@ import importlib.util
 import json
 import math
 import sys
-from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, call
 
@@ -12,12 +11,12 @@ import pytest
 from mapping_fixture import profile_values
 
 from catbot_description import load_profile, profile_hash
+from tests.paths import FOUNDATION_ROOT_DIR
 
 
 @pytest.fixture
 def body_io(monkeypatch):
-    root = Path(__file__).parents[1] / "foundation"
-    monkeypatch.syspath_prepend(str(root))
+    monkeypatch.syspath_prepend(str(FOUNDATION_ROOT_DIR))
     modules = {
         "std_msgs.msg": {"String": SimpleNamespace},
         "rclpy": {},
@@ -58,7 +57,7 @@ def body_io(monkeypatch):
         module.__dict__.update(attrs)
         monkeypatch.setitem(sys.modules, name, module)
     spec = importlib.util.spec_from_file_location(
-        "body_io_under_test", root / "main.py"
+        "body_io_under_test", FOUNDATION_ROOT_DIR / "main.py"
     )
     assert spec is not None
     assert spec.loader is not None
