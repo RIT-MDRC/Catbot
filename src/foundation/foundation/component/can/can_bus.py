@@ -101,7 +101,7 @@ def read_message(can_bus: CanBus, msg: can.Message) -> None:
 
 ctx = create_generic_context("can_bus", [CanBus])
 
-CanBusDevice = Annotated[CanBus, Identifier(ctx)]
+CanBusDevice = Annotated[CanBus | str, Identifier(ctx)]
 
 
 class _CanBusConfig(TypedDict, total=False):

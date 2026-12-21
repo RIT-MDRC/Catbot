@@ -4,6 +4,7 @@ from time import sleep
 from typing import TypedDict
 
 from state_management import (
+    Context,
     create_generic_context,
     device,
     device_parser,
@@ -121,8 +122,8 @@ ctx = create_generic_context("latch", [Latch])
 
 class _LatchConfig(TypedDict, total=False):
     pins: dict[str, int]
-    # Identifier strings, or raw pin numbers the device decorator
-    # resolves to identifiers (see test_device_identifier).
+    # Identifier strings, or raw pin numbers parse_latch resolves
+    # to identifiers (see test_device_identifier).
     data: int | str
     enab: int | str
     addr_1: int | str
@@ -131,6 +132,21 @@ class _LatchConfig(TypedDict, total=False):
     queue: list[tuple[int, int]]
     lock: bool
     _identifier: str
+
+
+def _resolve_pin(value: int | str, pin_ctx: Context, identifier: str, key: str) -> str:
+    if isinstance(value, str):
+        return value
+    if pin_ctx.parse_device is None:
+        raise ValueError(
+            f"{pin_ctx}: {key} is an identifier attribute but no parser is "
+            "registered for this context. Please register a parser using "
+            "the @device_parser decorator."
+        )
+    pin = pin_ctx.parse_device(value, _identifier=identifier)
+    new_key = f"{identifier}.{key}"
+    register_device(pin_ctx, new_key, pin)
+    return new_key
 
 
 @device_parser(ctx)
@@ -143,7 +159,28 @@ def parse_latch(data: _LatchConfig) -> Latch:
     Returns:
         (Latch) the parsed latch
     """
-    latch = Latch(**data)
+    identifier = data.get("_identifier") or "latch"
+    latch = Latch(
+        pins=data["pins"],
+        data=_resolve_pin(
+            data["data"], latch_pin_actions.data_pin_ctx, identifier, "data"
+        ),
+        enab=_resolve_pin(
+            data["enab"], latch_pin_actions.enab_pin_ctx, identifier, "enab"
+        ),
+        addr_1=_resolve_pin(
+            data["addr_1"], latch_pin_actions.addr_pin_ctx, identifier, "addr_1"
+        ),
+        addr_2=_resolve_pin(
+            data["addr_2"], latch_pin_actions.addr_pin_ctx, identifier, "addr_2"
+        ),
+        addr_3=_resolve_pin(
+            data["addr_3"], latch_pin_actions.addr_pin_ctx, identifier, "addr_3"
+        ),
+        queue=data.get("queue", []),
+        lock=data.get("lock", False),
+        _identifier=identifier,
+    )
 
     if output_device_ctx is None:
         raise ValueError(

@@ -1,6 +1,6 @@
 """Pi operational limits, separate from Orin settings and hardware protocol data."""
 
-from dataclasses import dataclass, fields, replace
+from dataclasses import Field, dataclass, fields, replace
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
@@ -61,8 +61,14 @@ class OperationalSettings:
         )
 
 
+def _float_default(field: Field[object]) -> float:
+    if not isinstance(field.default, float):
+        raise TypeError(f"OperationalSettings.{field.name} default must be float")
+    return field.default
+
+
 OPERATIONAL_DEFAULTS: dict[str, float] = {
-    field.name: field.default for field in fields(OperationalSettings)
+    field.name: _float_default(field) for field in fields(OperationalSettings)
 }
 RPI_DEFAULTS = {
     **vars(Limits()),

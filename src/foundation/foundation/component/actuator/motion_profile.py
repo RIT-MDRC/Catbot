@@ -103,7 +103,7 @@ class ActuatorMotionProfile:
 
 ctx = create_context("actuator_motion_profile", (ActuatorMotionProfile,))
 
-MotionProfile = Annotated[ActuatorMotionProfile, Identifier(ctx)]
+MotionProfile = Annotated[ActuatorMotionProfile | str, Identifier(ctx)]
 
 
 @device_action(ctx)

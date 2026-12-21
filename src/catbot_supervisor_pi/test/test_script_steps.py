@@ -1,11 +1,15 @@
 """StepInterface strategies and ScriptFactory contract, via fake StepContext."""
 
 import math
+from collections.abc import Collection, Mapping
 from concurrent.futures import Future
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 import pytest
 from catbot_description.protocol import MotorState
+from catbot_supervisor_pi.homing import ErrorState, KinematicState, StateCycle
+from catbot_supervisor_pi.link_health import LinkHealthSnapshot
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import ScriptFactory, registry
 from catbot_supervisor_pi.step import (
@@ -14,6 +18,7 @@ from catbot_supervisor_pi.step import (
     MotorStep,
     OperatorStep,
     PositionStep,
+    StepFuture,
     StepInterface,
     WaitClearStep,
     WaitCycleStep,
@@ -28,28 +33,43 @@ from catbot_supervisor_pi.step import (
 )
 
 
-def _success():
-    future = Future()
+def _success() -> StepFuture:
+    future: Future[SimpleNamespace] = Future()
     future.set_result(SimpleNamespace(success=True))
     return future
 
 
-def _axis(state=1, ready=True, errors=0):
-    return SimpleNamespace(
-        heartbeat_available=True,
-        axis_state=state,
-        axis_error_flags=errors,
-        motor_error_flags=0,
-        encoder_error_flags=0,
-        sensorless_error_flags=0,
-        controller_error_flags=0,
-        ready=ready,
-    )
+@dataclass
+class FakeErrorState:
+    heartbeat_available: bool = True
+    axis_state: int = 1
+    ready: bool = True
+    axis_error_flags: int = 0
+    axis_error_messages: list[str] = field(default_factory=list)
+    motor_error_flags: int = 0
+    motor_error_messages: list[str] = field(default_factory=list)
+    encoder_error_flags: int = 0
+    encoder_error_messages: list[str] = field(default_factory=list)
+    sensorless_error_flags: int = 0
+    sensorless_error_messages: list[str] = field(default_factory=list)
+    controller_error_flags: int = 0
+    controller_error_messages: list[str] = field(default_factory=list)
+
+
+@dataclass
+class FakeKinematicState:
+    valid: bool = True
+    position_degrees: float = 0.0
+    velocity_degrees_per_second: float = 0.0
+
+
+def _axis(state: int = 1, ready: bool = True, errors: int = 0) -> FakeErrorState:
+    return FakeErrorState(axis_state=state, ready=ready, axis_error_flags=errors)
 
 
 class FakeStepContext:
-    def __init__(self):
-        self.actuator_names = ("a", "b")
+    def __init__(self) -> None:
+        self.actuator_names: tuple[str, ...] = ("a", "b")
         self.script_name = ""
         self.script_link_required = False
         self.positions_at = 10.0
@@ -59,61 +79,73 @@ class FakeStepContext:
         self.gate_result = True
         self.health = ""
         self.body = {"a": _axis(), "b": _axis()}
-        self.positions = {
-            name: SimpleNamespace(
-                valid=True, position_degrees=0.0, velocity_degrees_per_second=0.0
-            )
-            for name in self.actuator_names
-        }
-        self.snapshot = SimpleNamespace(
-            orin_fresh=True,
+        self.positions = {name: FakeKinematicState() for name in self.actuator_names}
+        self.orin_fresh = True
+        self.motor_ready = True
+        self.job_ready = True
+        self.calls: list[tuple[object, ...]] = []
+        self.cycle: StateCycle | None = None
+
+    def before_dispatch(self, step: StepInterface, now: float) -> None:
+        self.calls.append(("before_dispatch", step.kind, now))
+
+    def gate_check(self, require_action: bool, now: float) -> bool:
+        self.calls.append(("gate_check", require_action, now))
+        return self.gate_result
+
+    def health_reason(self, now: float) -> str:
+        self.calls.append(("health_reason", now))
+        return self.health
+
+    def link_health_snapshot(self, now: float) -> LinkHealthSnapshot:
+        self.calls.append(("link_health_snapshot", now))
+        return LinkHealthSnapshot(
+            orin_fresh=self.orin_fresh,
             orin_preflight_passed=True,
             orin_policy_ready=True,
             orin_policy_verified=True,
             orin_bundle_id="b" * 64,
             orin_policy_present=False,
             health_reason="",
+            heartbeat_age_seconds=0.0,
+            orin_action_sequence=0,
+            orin_policy_active=False,
+            orin_load_error="",
+            last_accepted_orin_policy_ready=True,
+            last_accepted_orin_policy_verified=True,
+            health_available=True,
+            health_age_seconds=0.0,
+            health_sample_monotonic_seconds=now,
+            health_sample=None,
         )
-        self.motor_ready = True
-        self.job_ready = True
-        self.calls = []
-        self.cycle = None
 
-    def before_dispatch(self, step, now):
-        self.calls.append(("before_dispatch", step.kind, now))
-
-    def gate_check(self, require_action, now):
-        self.calls.append(("gate_check", require_action, now))
-        return self.gate_result
-
-    def health_reason(self, now):
-        self.calls.append(("health_reason", now))
-        return self.health
-
-    def link_health_snapshot(self, now):
-        self.calls.append(("link_health_snapshot", now))
-        return self.snapshot
-
-    def body_fresh(self, now):
+    def body_fresh(self, now: float) -> bool:
         self.calls.append(("body_fresh", now))
         return True
 
-    def body_axes(self):
+    def body_axes(self) -> Mapping[str, ErrorState]:
         return self.body
 
-    def position_axes(self):
+    def position_axes(self) -> Mapping[str, KinematicState]:
         return self.positions
 
-    def position_tolerances(self):
+    def position_tolerances(self) -> tuple[float, float]:
         return (1.0, 1.0)
 
-    def motor_service_ready(self):
+    def motor_service_ready(self) -> bool:
         return self.motor_ready
 
-    def job_service_ready(self):
+    def job_service_ready(self) -> bool:
         return self.job_ready
 
-    def motor_command(self, names, operation, state, value, accel_value):
+    def motor_command(
+        self,
+        names: Collection[str],
+        operation: str,
+        state: int,
+        value: float,
+        accel_value: float,
+    ) -> StepFuture | None:
         self.calls.append((
             "motor_command",
             names,
@@ -124,25 +156,35 @@ class FakeStepContext:
         ))
         return _success()
 
-    def supervisor_job(self, name, start, operation):
+    def supervisor_job(
+        self, name: str, start: bool, operation: str
+    ) -> StepFuture | None:
         self.calls.append(("supervisor_job", name, start, operation))
         return _success()
 
-    def publish_position(self, names, positions, armed, now):
+    def publish_position(
+        self,
+        names: Collection[str],
+        positions: Collection[float],
+        armed: bool,
+        now: float,
+    ) -> StepFuture | None:
         self.calls.append(("publish_position", names, positions, armed, now))
         return _success()
 
-    def begin_state_cycle(self, names, state):
+    def begin_state_cycle(self, names: Collection[str], state: int) -> None:
         self.calls.append(("begin_state_cycle", names, state))
 
-    def current_state_cycle(self):
+    def current_state_cycle(self) -> StateCycle | None:
         return self.cycle
 
 
 def test_motor_step_dispatch_checks_gate_health_and_service():
     context = FakeStepContext()
     step = MotorStep("state", ("a",), MotorState.HOMING)
-    assert step.dispatch(context, 10.1).done()
+    future = step.dispatch(context, 10.1)
+    assert future is not None
+    assert future.done()
     assert ("begin_state_cycle", ("a",), MotorState.HOMING) in context.calls
     assert context.calls[-1][0] == "motor_command"
 
@@ -152,7 +194,9 @@ def test_motor_step_dispatch_checks_gate_health_and_service():
         MotorStep("state", ("a",), 8).dispatch(context, 10.1)
     # Exempt operations skip gate and health checks.
     context.health = "Pi hot"
-    assert MotorStep("idle").dispatch(context, 10.1).done()
+    idle_future = MotorStep("idle").dispatch(context, 10.1)
+    assert idle_future is not None
+    assert idle_future.done()
     context.gate_result = True
     with pytest.raises(RuntimeError, match="Pi health prevents"):
         MotorStep("state", ("a",), 8).dispatch(context, 10.1)
@@ -178,7 +222,9 @@ def test_position_step_dispatch_checks_axes_and_armed_state():
     }
     step = PositionStep(names=("a",), positions=(0.0,), armed=True)
     assert step.kind == "position_armed"
-    assert step.dispatch(context, 10.1).done()
+    future = step.dispatch(context, 10.1)
+    assert future is not None
+    assert future.done()
     assert context.calls[-1] == ("publish_position", ("a",), (0.0,), True, 10.1)
     context.body["a"].ready = False
     with pytest.raises(RuntimeError, match="closed loop"):
@@ -191,7 +237,9 @@ def test_position_step_dispatch_checks_axes_and_armed_state():
 
 def test_job_step_dispatch_and_timeout_policies():
     context = FakeStepContext()
-    assert JobStep("policy", "start").dispatch(context, 10.1).done()
+    future = JobStep("policy", "start").dispatch(context, 10.1)
+    assert future is not None
+    assert future.done()
     assert context.calls[-1] == ("supervisor_job", "policy", True, "start")
     assert JobStep("policy", "start").timeout_policy == "job_restart_timeout_seconds"
     assert JobStep("policy", "stop").timeout_policy == "policy_stop_timeout_seconds"
@@ -218,9 +266,11 @@ def test_wait_body_steps_satisfied_from_body_axes():
 
 def test_wait_cycle_step_requires_matching_completed_cycle():
     context = FakeStepContext()
-    context.cycle = SimpleNamespace(
-        names=("a",), state=MotorState.HOMING, complete=lambda body: True
-    )
+    cycle = StateCycle(("a",), MotorState.HOMING)
+    context.body["a"].axis_state = MotorState.HOMING
+    cycle.observe(context.body)
+    context.body["a"].axis_state = MotorState.IDLE
+    context.cycle = cycle
     step = WaitCycleStep(names=("a",), state=MotorState.HOMING)
     assert step.satisfied(context, 10.1)
     assert step.timeout_policy == "homing_timeout_seconds"
@@ -240,7 +290,7 @@ def test_wait_position_and_link_health_steps():
     assert WaitPolicyReadyStep().satisfied(context, 10.1)
     assert WaitPolicyStoppedStep().satisfied(context, 10.1)
     assert WaitHealthStep().satisfied(context, 10.1)
-    context.snapshot.orin_fresh = False
+    context.orin_fresh = False
     assert not WaitPolicyReadyStep().satisfied(context, 10.1)
     assert not WaitPolicyStoppedStep().satisfied(context, 10.1)
 

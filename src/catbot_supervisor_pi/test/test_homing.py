@@ -1,5 +1,6 @@
 import math
-from types import SimpleNamespace
+from dataclasses import dataclass, field
+from typing import TypeVar
 
 import pytest
 from catbot_supervisor.script_errors import ERROR_FIELDS
@@ -11,20 +12,58 @@ from catbot_supervisor_pi.homing import (
 )
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import calibrate_robot, home_robot, registry
-from catbot_supervisor_pi.step import MotorStep, PositionStep, WaitPositionStep
+from catbot_supervisor_pi.step import (
+    MotorStep,
+    PositionStep,
+    StepInterface,
+    WaitBodyStepInterface,
+    WaitPositionStep,
+)
+
+_StepT = TypeVar("_StepT", bound=StepInterface)
+
+
+def _as(step: StepInterface, step_type: type[_StepT]) -> _StepT:
+    assert isinstance(step, step_type)
+    return step
+
+
+def _names(step: StepInterface) -> tuple[str, ...]:
+    assert isinstance(step, (MotorStep, WaitBodyStepInterface))
+    return step.names
+
+
+@dataclass
+class FakeErrorState:
+    heartbeat_available: bool = True
+    axis_state: int = 1
+    ready: bool = True
+    axis_error_flags: int = 0
+    axis_error_messages: list[str] = field(default_factory=list)
+    motor_error_flags: int = 0
+    motor_error_messages: list[str] = field(default_factory=list)
+    encoder_error_flags: int = 0
+    encoder_error_messages: list[str] = field(default_factory=list)
+    sensorless_error_flags: int = 0
+    sensorless_error_messages: list[str] = field(default_factory=list)
+    controller_error_flags: int = 0
+    controller_error_messages: list[str] = field(default_factory=list)
+
+
+@dataclass
+class FakeKinematicState:
+    valid: bool
+    position_degrees: float
+    velocity_degrees_per_second: float
+
 
 NAMES = tuple(
     f"{leg}{joint}" for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
 )
 
 
-def healthy():
-    return {
-        n: SimpleNamespace(
-            heartbeat_available=True, axis_state=1, **dict.fromkeys(ERROR_FIELDS, 0)
-        )
-        for n in NAMES
-    }
+def healthy() -> dict[str, FakeErrorState]:
+    return {n: FakeErrorState() for n in NAMES}
 
 
 @pytest.mark.parametrize("field", ERROR_FIELDS)
@@ -142,9 +181,9 @@ def test_calibration_batches_and_orders_homing_with_group_barriers():
     steps = registry(settings)["calibrate"].build(NAMES)
     assert registry(settings)["full_calibrate"].build(NAMES) == steps
     assert steps[0].kind == "motor"
-    assert steps[0].operation == "trajectory_cap"
-    assert steps[0].names == NAMES
-    assert steps[0].value > 0
+    assert _as(steps[0], MotorStep).operation == "trajectory_cap"
+    assert _as(steps[0], MotorStep).names == NAMES
+    assert _as(steps[0], MotorStep).value > 0
     assert [s for s in steps if getattr(s, "operation", "") == "trajectory_cap"] == [
         steps[0]
     ]
@@ -153,9 +192,7 @@ def test_calibration_batches_and_orders_homing_with_group_barriers():
         s for s in steps if getattr(s, "operation", "") == "trajectory_default"
     ] == [steps[-1]]
     assert [
-        (s.names, s.state)
-        for s in steps
-        if s.kind == "motor" and getattr(s, "state", None) == 3
+        (s.names, s.state) for s in steps if isinstance(s, MotorStep) and s.state == 3
     ] == [(NAMES, 3)]
     groups = [
         ("flk", "frk", "blk", "brk", "flf", "frf", "blf", "brf"),
@@ -163,7 +200,7 @@ def test_calibration_batches_and_orders_homing_with_group_barriers():
         ("fla", "fra"),
     ]
     assert [
-        s.names for s in steps if s.kind == "motor" and getattr(s, "state", None) == 11
+        s.names for s in steps if isinstance(s, MotorStep) and s.state == 11
     ] == groups
     calibration_barrier = next(
         i
@@ -172,7 +209,14 @@ def test_calibration_batches_and_orders_homing_with_group_barriers():
     )
     first_home = next(i for i, s in enumerate(steps) if getattr(s, "state", None) == 11)
     early_arms = steps[calibration_barrier + 1 : first_home]
-    assert [(s.kind, s.names, getattr(s, "state", 0)) for s in early_arms] == [
+    assert [
+        (
+            s.kind,
+            _names(s),
+            getattr(s, "state", 0),
+        )
+        for s in early_arms
+    ] == [
         item
         for name in ("fla", "fra", "bla", "bra")
         for item in (("motor", (name,), 8), ("wait_ready", (name,), 0))
@@ -186,7 +230,7 @@ def test_calibration_batches_and_orders_homing_with_group_barriers():
             and getattr(s, "names", ()) == group
         )
         assert steps[start + 1].kind == "wait_cycle"
-        assert steps[start + 1].names == group
+        assert _as(steps[start + 1], WaitBodyStepInterface).names == group
         for name in group:
             arm = next(
                 i
@@ -198,14 +242,14 @@ def test_calibration_batches_and_orders_homing_with_group_barriers():
             )
             assert arm > start + 1
     move = next(i for i, s in enumerate(steps) if s.kind == "position")
-    assert steps[move].names == ("flf", "frf")
-    assert steps[move].positions == (12.0, 12.0)
+    assert _as(steps[move], PositionStep).names == ("flf", "frf")
+    assert _as(steps[move], PositionStep).positions == (12.0, 12.0)
     assert [s.kind for s in steps[move : move + 3]] == [
         "position",
         "wait_position",
         "motor",
     ]
-    assert steps[move + 2].names == ("fla", "fra")
+    assert _as(steps[move + 2], MotorStep).names == ("fla", "fra")
     assert steps[-3:-1] == [
         PositionStep(names=NAMES, positions=(0.0,) * len(NAMES)),
         WaitPositionStep(names=NAMES, positions=(0.0,) * len(NAMES), timeout=9.0),
@@ -243,9 +287,7 @@ def test_homing_stages_arm_each_axis_and_gate_abduction_on_operator():
         )
     ]
     first = ("flk", "frk", "blk", "brk", "flf", "frf", "blf", "brf")
-    assert [
-        s.names for s in steps if s.kind == "motor" and getattr(s, "state", None) == 11
-    ] == [
+    assert [s.names for s in steps if isinstance(s, MotorStep) and s.state == 11] == [
         first,
         ("fla",),
         ("fra",),
@@ -253,7 +295,7 @@ def test_homing_stages_arm_each_axis_and_gate_abduction_on_operator():
         ("bra",),
     ]
     barrier = next(i for i, s in enumerate(steps) if s.kind == "wait_cycle")
-    assert steps[barrier].names == first
+    assert _as(steps[barrier], WaitBodyStepInterface).names == first
     for name in first:
         arm = next(
             i
@@ -279,8 +321,8 @@ def test_homing_stages_arm_each_axis_and_gate_abduction_on_operator():
             ("wait_ready", "", 0),
         ]
     move = next(i for i, s in enumerate(steps) if s.kind == "position")
-    assert steps[move].names == ("flf", "frf")
-    assert steps[move].positions == (12.0, 12.0)
+    assert _as(steps[move], PositionStep).names == ("flf", "frf")
+    assert _as(steps[move], PositionStep).positions == (12.0, 12.0)
     assert [s.kind for s in steps[move : move + 6]] == [
         "position",
         "wait_position",
@@ -289,7 +331,7 @@ def test_homing_stages_arm_each_axis_and_gate_abduction_on_operator():
         "delay",
         "motor",
     ]
-    assert steps[move + 5].names == ("fla",)
+    assert _as(steps[move + 5], MotorStep).names == ("fla",)
     assert [s.timeout for s in steps if s.kind == "delay"] == [2.0] * 4
     assert all(math.isclose(s.timeout, 9.0) for s in steps if s.kind == "wait_position")
     for name in ("brf", "bra"):
@@ -321,7 +363,7 @@ def test_position_wait_requires_valid_settled_measured_feedback(
     position, velocity, valid, expected
 ):
     body = {
-        "flf": SimpleNamespace(
+        "flf": FakeKinematicState(
             position_degrees=position, velocity_degrees_per_second=velocity, valid=valid
         )
     }

@@ -15,9 +15,9 @@ enab_pin_ctx = create_masked_context(output_device_ctx, "enab_pin")
 data_pin_ctx = create_masked_context(output_device_ctx, "data_pin")
 addr_pin_ctx = create_masked_context(output_device_ctx, "addr_pin")
 
-DataPin = Annotated[DigitalOutputDevice, Identifier(data_pin_ctx)]
-EnabPin = Annotated[DigitalOutputDevice, Identifier(enab_pin_ctx)]
-AddrPin = Annotated[DigitalOutputDevice, Identifier(addr_pin_ctx)]
+DataPin = Annotated[DigitalOutputDevice | str, Identifier(data_pin_ctx)]
+EnabPin = Annotated[DigitalOutputDevice | str, Identifier(enab_pin_ctx)]
+AddrPin = Annotated[DigitalOutputDevice | str, Identifier(addr_pin_ctx)]
 
 
 @device_action(addr_pin_ctx)

@@ -8,18 +8,20 @@ live in catbot_supervisor_pi.scripts, which imports this module.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, ClassVar, Protocol
+from typing import ClassVar, Protocol
 
 from catbot_description.protocol import MotorState
 from catbot_supervisor.script_errors import clear_timeout_reason
 
-from catbot_supervisor_pi.homing import StateCycle, at_position
+from catbot_supervisor_pi.homing import (
+    ErrorState,
+    KinematicState,
+    StateCycle,
+    at_position,
+)
 from catbot_supervisor_pi.link_health import LinkHealthSnapshot
-
-if TYPE_CHECKING:
-    from catbot_interfaces.msg import ActuatorErrorState, ActuatorKinematicState
 
 BUNDLE_ID_HEX_LENGTH = 64
 
@@ -63,9 +65,9 @@ class StepContext(Protocol):
 
     def body_fresh(self, now: float) -> bool: ...
 
-    def body_axes(self) -> dict[str, "ActuatorErrorState"]: ...
+    def body_axes(self) -> Mapping[str, ErrorState]: ...
 
-    def position_axes(self) -> dict[str, "ActuatorKinematicState"]: ...
+    def position_axes(self) -> Mapping[str, KinematicState]: ...
 
     def position_tolerances(self) -> tuple[float, float]: ...
 
@@ -80,9 +82,11 @@ class StepContext(Protocol):
         state: int,
         value: float,
         accel_value: float,
-    ) -> StepFuture: ...
+    ) -> StepFuture | None: ...
 
-    def supervisor_job(self, name: str, start: bool, operation: str) -> StepFuture: ...
+    def supervisor_job(
+        self, name: str, start: bool, operation: str
+    ) -> StepFuture | None: ...
 
     def publish_position(
         self,
@@ -297,9 +301,7 @@ class WaitBodyStepInterface(WaitStepInterface):
         return self.body_satisfied(context, values)
 
     @abstractmethod
-    def body_satisfied(
-        self, context: StepContext, values: list["ActuatorErrorState"]
-    ) -> bool:
+    def body_satisfied(self, context: StepContext, values: list[ErrorState]) -> bool:
         """Return whether fresh body axes satisfy this wait step."""
 
 
@@ -312,9 +314,7 @@ class WaitStateStep(WaitBodyStepInterface):
     kind: ClassVar[str] = "wait_state"
     default_timeout_policy: ClassVar[str] = "state_transition_timeout_seconds"
 
-    def body_satisfied(
-        self, context: StepContext, values: list["ActuatorErrorState"]
-    ) -> bool:
+    def body_satisfied(self, context: StepContext, values: list[ErrorState]) -> bool:
         return all(
             axis.heartbeat_available and axis.axis_state == self.state
             for axis in values
@@ -328,9 +328,7 @@ class WaitClearStep(WaitBodyStepInterface):
     kind: ClassVar[str] = "wait_clear"
     default_timeout_policy: ClassVar[str] = "clear_errors_timeout_seconds"
 
-    def body_satisfied(
-        self, context: StepContext, values: list["ActuatorErrorState"]
-    ) -> bool:
+    def body_satisfied(self, context: StepContext, values: list[ErrorState]) -> bool:
         return all(
             axis.heartbeat_available and not axis.axis_error_flags for axis in values
         )
@@ -351,9 +349,7 @@ class WaitReadyStep(WaitBodyStepInterface):
     kind: ClassVar[str] = "wait_ready"
     default_timeout_policy: ClassVar[str] = "arm_timeout_seconds"
 
-    def body_satisfied(
-        self, context: StepContext, values: list["ActuatorErrorState"]
-    ) -> bool:
+    def body_satisfied(self, context: StepContext, values: list[ErrorState]) -> bool:
         return all(
             axis.ready
             and axis.axis_state == MotorState.CLOSED_LOOP_CONTROL
@@ -369,9 +365,7 @@ class WaitFaultStopStep(WaitBodyStepInterface):
 
     kind: ClassVar[str] = "wait_fault_stop"
 
-    def body_satisfied(
-        self, context: StepContext, values: list["ActuatorErrorState"]
-    ) -> bool:
+    def body_satisfied(self, context: StepContext, values: list[ErrorState]) -> bool:
         return all(
             axis.heartbeat_available
             and (
@@ -397,9 +391,7 @@ class WaitCycleStep(WaitBodyStepInterface):
             else "homing_timeout_seconds"
         )
 
-    def body_satisfied(
-        self, context: StepContext, values: list["ActuatorErrorState"]
-    ) -> bool:
+    def body_satisfied(self, context: StepContext, values: list[ErrorState]) -> bool:
         cycle = context.current_state_cycle()
         return (
             cycle is not None

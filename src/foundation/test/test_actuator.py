@@ -474,7 +474,7 @@ def test_configuration_parser_accepts_explicit_quantities():
                 "unit": "motor_turns_per_second_squared",
             },
         },
-        _identifier="profile",
+        "profile",
     )
     actuator, motor = make_actuator("parsed")
     actuator.profile = parsed
@@ -513,7 +513,7 @@ def test_configuration_parser_accepts_knee_ballscrew_profile():
                 "x_offset": {"value": 2.5, "unit": "centimeters"},
             },
         },
-        _identifier="knee",
+        "knee",
     )
     assert parsed.motor_turns_per_actuator_turn is None
     actuator, _ = make_knee_actuator()

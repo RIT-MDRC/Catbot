@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import TypedDict
 
 from state_management import (
     create_context,
@@ -19,9 +20,12 @@ class Motor:
 ctx = create_context("motor", (Motor,))
 
 
-@device_parser(ctx)
-def parse_motor(config: dict[str, object]) -> Motor:
+class _MotorConfig(TypedDict, total=False):
+    raw_motor: raw_motor_actions.RawMotorDevice
 
+
+@device_parser(ctx)
+def parse_motor(config: _MotorConfig) -> Motor:
     return Motor(**config)
 
 

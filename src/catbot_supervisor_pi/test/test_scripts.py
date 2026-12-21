@@ -1,8 +1,13 @@
 import math
+from collections.abc import Collection, Mapping
 from concurrent.futures import Future
+from dataclasses import dataclass, field
 from types import SimpleNamespace
+from typing import TypeVar
 
 import pytest
+from catbot_supervisor_pi.homing import ErrorState, KinematicState, StateCycle
+from catbot_supervisor_pi.link_health import LinkHealthSnapshot
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import (
     ScriptFactory,
@@ -19,51 +24,83 @@ from catbot_supervisor_pi.step import (
     MotorStep,
     OperatorStep,
     PositionStep,
+    StepFuture,
+    StepInterface,
     WaitPolicyReadyStep,
     WaitPositionStep,
     WaitReadyStep,
     WaitStateStep,
 )
 
+_StepT = TypeVar("_StepT", bound=StepInterface)
 
-def _success_future():
-    future = Future()
+
+def _as(step: StepInterface, step_type: type[_StepT]) -> _StepT:
+    assert isinstance(step, step_type)
+    return step
+
+
+def _success_future() -> StepFuture:
+    future: Future[SimpleNamespace] = Future()
     future.set_result(SimpleNamespace(success=True))
     return future
+
+
+@dataclass
+class FakeErrorState:
+    heartbeat_available: bool = True
+    axis_state: int = 1
+    ready: bool = True
+    axis_error_flags: int = 0
+    axis_error_messages: list[str] = field(default_factory=list)
+    motor_error_flags: int = 0
+    motor_error_messages: list[str] = field(default_factory=list)
+    encoder_error_flags: int = 0
+    encoder_error_messages: list[str] = field(default_factory=list)
+    sensorless_error_flags: int = 0
+    sensorless_error_messages: list[str] = field(default_factory=list)
+    controller_error_flags: int = 0
+    controller_error_messages: list[str] = field(default_factory=list)
 
 
 class FakeStepContext:
     """StepContext double recording hardware effects step strategies request."""
 
-    def __init__(self, *, motor_results=None, job_results=None, body=None):
-        self.actuator_names = ("a", "b")
+    def __init__(
+        self,
+        *,
+        motor_results: list[StepFuture | None] | None = None,
+        job_results: list[StepFuture | None] | None = None,
+        body: dict[str, FakeErrorState] | None = None,
+    ) -> None:
+        self.actuator_names: tuple[str, ...] = ("a", "b")
         self.script_name = ""
         self.script_link_required = False
         self.positions_at = 0.0
         self.script_position_at = float("inf")
         self.body_timeout = 0.5
         self.gate_reason = ""
-        self.dispatched = []
+        self.dispatched: list[StepInterface] = []
         self.motor_results = list(motor_results or [])
         self.job_results = list(job_results or [])
         self.body = body or {}
-        self.ready = {"value": False}
-        self.seen_now = []
+        self.ready: dict[str, bool] = {"value": False}
+        self.seen_now: list[tuple[object, ...]] = []
 
-    def before_dispatch(self, step, now):
+    def before_dispatch(self, step: StepInterface, now: float) -> None:
         self.seen_now.append(("before_dispatch", step.kind, now))
 
-    def gate_check(self, require_action, now):
+    def gate_check(self, require_action: bool, now: float) -> bool:
         self.seen_now.append(("gate_check", require_action, now))
         return True
 
-    def health_reason(self, now):
+    def health_reason(self, now: float) -> str:
         self.seen_now.append(("health_reason", now))
         return ""
 
-    def link_health_snapshot(self, now):
+    def link_health_snapshot(self, now: float) -> LinkHealthSnapshot:
         self.seen_now.append(("link_health_snapshot", now))
-        return SimpleNamespace(
+        return LinkHealthSnapshot(
             orin_fresh=True,
             orin_preflight_passed=True,
             orin_policy_ready=self.ready["value"],
@@ -71,28 +108,45 @@ class FakeStepContext:
             orin_bundle_id="b" * 64,
             orin_policy_present=False,
             health_reason="",
+            heartbeat_age_seconds=0.0,
+            orin_action_sequence=0,
+            orin_policy_active=False,
+            orin_load_error="",
+            last_accepted_orin_policy_ready=True,
+            last_accepted_orin_policy_verified=True,
+            health_available=True,
+            health_age_seconds=0.0,
+            health_sample_monotonic_seconds=now,
+            health_sample=None,
         )
 
-    def body_fresh(self, now):
+    def body_fresh(self, now: float) -> bool:
         self.seen_now.append(("body_fresh", now))
         return bool(self.body)
 
-    def body_axes(self):
+    def body_axes(self) -> Mapping[str, ErrorState]:
         return self.body
 
-    def position_axes(self):
+    def position_axes(self) -> Mapping[str, KinematicState]:
         return {}
 
-    def position_tolerances(self):
+    def position_tolerances(self) -> tuple[float, float]:
         return (1.0, 1.0)
 
-    def motor_service_ready(self):
+    def motor_service_ready(self) -> bool:
         return True
 
-    def job_service_ready(self):
+    def job_service_ready(self) -> bool:
         return True
 
-    def motor_command(self, names, operation, state, value, accel_value):
+    def motor_command(
+        self,
+        names: Collection[str],
+        operation: str,
+        state: int,
+        value: float,
+        accel_value: float,
+    ) -> StepFuture | None:
         self.dispatched.append(
             MotorStep(operation, tuple(names), state, value, accel_value)
         )
@@ -100,33 +154,36 @@ class FakeStepContext:
             return self.motor_results.pop(0)
         return _success_future()
 
-    def supervisor_job(self, name, start, operation):
+    def supervisor_job(
+        self, name: str, start: bool, operation: str
+    ) -> StepFuture | None:
         self.dispatched.append(JobStep(name, operation))
         if self.job_results:
             return self.job_results.pop(0)
         return _success_future()
 
-    def publish_position(self, names, positions, armed, now):
+    def publish_position(
+        self,
+        names: Collection[str],
+        positions: Collection[float],
+        armed: bool,
+        now: float,
+    ) -> StepFuture | None:
         self.seen_now.append(("publish_position", now))
         self.dispatched.append(
             PositionStep(names=tuple(names), positions=tuple(positions), armed=armed)
         )
         return _success_future()
 
-    def begin_state_cycle(self, names, state):
+    def begin_state_cycle(self, names: Collection[str], state: int) -> None:
         pass
 
-    def current_state_cycle(self):
+    def current_state_cycle(self) -> StateCycle | None:
         return None
 
 
-def _axis(state=1):
-    return SimpleNamespace(
-        heartbeat_available=True,
-        axis_state=state,
-        axis_error_flags=0,
-        ready=True,
-    )
+def _axis(state: int = 1) -> FakeErrorState:
+    return FakeErrorState(axis_state=state)
 
 
 def test_arm_only_requests_closed_loop_and_waits_for_readiness():
@@ -170,8 +227,8 @@ def test_builtin_arming_never_reconfigures_or_overwrites_motor_targets(name):
         # its first step (speed-capped, before any motion) and restores the
         # profile defaults as its last step; arming itself never does.
         assert reconfiguring == [steps[0], steps[-1]]
-        assert steps[0].operation == "trajectory_cap"
-        assert steps[-1].operation == "trajectory_default"
+        assert _as(steps[0], MotorStep).operation == "trajectory_cap"
+        assert _as(steps[-1], MotorStep).operation == "trajectory_default"
     else:
         # Includes startup/restart_policy: starting policy must not reset
         # operator speed/acceleration to profile defaults.
@@ -185,7 +242,8 @@ def test_calibration_speed_cap_comes_from_operational_settings():
     )
     settings = OperationalSettings(calibration_speed_cap_motor_turns_s=7.5)
     steps = registry(settings)["calibrate"].build(names)
-    assert steps[0].operation == "trajectory_cap"
+    assert isinstance(steps[0], MotorStep)
+    assert _as(steps[0], MotorStep).operation == "trajectory_cap"
     assert math.isclose(steps[0].value, 7.5)
     with pytest.raises(
         ValueError,
@@ -205,7 +263,8 @@ def test_calibration_accel_cap_comes_from_operational_settings():
     )
     for script in ("calibrate", "full_calibrate"):
         steps = registry(settings)[script].build(names)
-        assert steps[0].operation == "trajectory_cap"
+        assert isinstance(steps[0], MotorStep)
+        assert _as(steps[0], MotorStep).operation == "trajectory_cap"
         assert math.isclose(steps[0].value, 7.5)
         assert math.isclose(steps[0].accel_value, 12.5)
     with pytest.raises(
@@ -272,9 +331,9 @@ def test_script_timeouts_fail_instead_of_claiming_success(kind):
     runner.tick(2)
     assert not runner.active
     assert "timed out" in runner.error
-    assert [step.operation for step in context.dispatched] == (
-        ["idle"] if kind == "service" else []
-    )
+    assert [
+        step.operation for step in context.dispatched if isinstance(step, MotorStep)
+    ] == (["idle"] if kind == "service" else [])
 
 
 @pytest.mark.parametrize("failure", ["response", "exception"])
@@ -329,23 +388,21 @@ def test_script_registry_and_axis_order_are_extensible(monkeypatch):
     )
     scripts = registry()
     assert isinstance(scripts["custom"], ScriptFactory)
-    assert scripts["custom"].build(())[0].job_name == "record"
+    assert _as(scripts["custom"].build(())[0], JobStep).job_name == "record"
     steps = maintenance(("a", "b"), 4)
-    assert steps[0].operation == "idle"
+    assert _as(steps[0], MotorStep).operation == "idle"
     calibration = [
         step
         for step in steps
-        if getattr(step, "operation", "") == "state"
-        and getattr(step, "state", None) == 4
+        if isinstance(step, MotorStep) and step.operation == "state" and step.state == 4
     ]
     assert [step.names for step in calibration] == [("a",), ("b",)]
     assert all(
         step.names
         for step in steps
-        if getattr(step, "operation", "") == "state"
-        and getattr(step, "state", None) == 8
+        if isinstance(step, MotorStep) and step.operation == "state" and step.state == 8
     )
-    assert scripts["emergency"].build(())[0].operation == "emergency"
+    assert _as(scripts["emergency"].build(())[0], MotorStep).operation == "emergency"
 
 
 def test_plugins_cannot_replace_emergency(monkeypatch):
@@ -364,6 +421,7 @@ def test_operator_confirmation_is_specific_and_consumed_once():
     with pytest.raises(ValueError, match="No matching operator prompt"):
         runner.respond("early", 0)
     runner.tick(0)
+    assert runner.prompt is not None
     token = runner.prompt["id"]
     runner.tick(0.1)
     assert context.dispatched == []
@@ -382,6 +440,7 @@ def test_prompt_timeout_and_preemption_reject_old_confirmation():
     prompt = OperatorStep("Check setup", timeout=1)
     runner.start([prompt])
     runner.tick(0)
+    assert runner.prompt is not None
     token = runner.prompt["id"]
     with pytest.raises(ValueError, match="expired"):
         runner.respond(token, 1)
@@ -390,6 +449,7 @@ def test_prompt_timeout_and_preemption_reject_old_confirmation():
     assert runner.prompt is None
     runner.start([prompt])
     runner.tick(2)
+    assert runner.prompt is not None
     assert runner.prompt["id"] != token
     runner.start(registry()["emergency"].build(()))
     with pytest.raises(ValueError, match="No matching operator prompt"):
@@ -407,7 +467,7 @@ def test_sample_requires_confirmation_before_each_axis_operation(script, state):
         for i, s in enumerate(steps)
         if getattr(s, "operation", "") == "state" and getattr(s, "state", None) == state
     ]
-    assert [steps[i].names for i in operations] == [("a",), ("b",)]
+    assert [_as(steps[i], MotorStep).names for i in operations] == [("a",), ("b",)]
     assert all(steps[i - 1].kind == "wait_operator" for i in operations)
     assert len([s for s in steps if s.kind == "wait_operator"]) == 2
 
@@ -446,7 +506,11 @@ def test_enable_policy_steps_never_restart_a_present_policy():
     ]
 
 
-def _enable_runner(policy_present, ready, dispatched):
+def _enable_runner(
+    policy_present: bool,
+    ready: dict[str, bool],
+    dispatched: list[StepInterface],
+) -> ScriptRunner:
 
     context = FakeStepContext()
     context.ready = ready
@@ -466,7 +530,9 @@ def test_enable_sequence_waits_for_readiness_then_completes():
     ready, dispatched = {"value": False}, []
     runner = _enable_runner(False, ready, dispatched)
     runner.tick(0.0)
-    assert [(step.kind, step.job_name) for step in dispatched] == [
+    assert [
+        (step.kind, step.job_name) for step in dispatched if isinstance(step, JobStep)
+    ] == [
         ("job_start", "policy"),
     ]
     runner.tick(0.02)
@@ -541,7 +607,7 @@ def test_zero_scripts_target_selected_motor_and_wait_for_settled_feedback():
         ),
         WaitPositionStep(names=names, positions=(0.0,) * len(names), timeout=9.0),
     ]
-    assert scripts["zero_bra"].build(names)[1].names == ("bra",)
+    assert _as(scripts["zero_bra"].build(names)[1], PositionStep).names == ("bra",)
     with pytest.raises(
         ValueError,
         match="distinct configured actuator names",
@@ -564,7 +630,7 @@ def test_policy_process_starts_only_after_every_axis_is_armed(name, job):
     armed = {
         axis
         for step in steps[:start]
-        if step.kind == "wait_ready"
+        if isinstance(step, WaitReadyStep)
         for axis in step.names
     }
     assert armed == set(names)
@@ -578,18 +644,27 @@ def test_clear_errors_clears_policy_latch_after_stopping_and_hardware_maintenanc
     assert all(step.kind != "job_start" for step in steps)
 
 
-def _cleanup_runner(dispatched, fail_operations=()):
+def _cleanup_runner(
+    dispatched: list[StepInterface],
+    fail_operations: Collection[str] = (),
+) -> ScriptRunner:
     context = FakeStepContext(body={"a": _axis(state=1)})
     context.actuator_names = ("a",)
     context.dispatched = dispatched
     original_motor_command = context.motor_command
 
-    def motor_command(names, operation, state, value, accel_value):
+    def motor_command(
+        names: Collection[str],
+        operation: str,
+        state: int,
+        value: float,
+        accel_value: float,
+    ) -> StepFuture | None:
         if operation in fail_operations:
             dispatched.append(
                 MotorStep(operation, tuple(names), state, value, accel_value)
             )
-            future = Future()
+            future: Future[SimpleNamespace] = Future()
             future.set_result(
                 SimpleNamespace(success=False, message=f"{operation} failed")
             )
@@ -611,7 +686,7 @@ def test_cleanup_runs_after_failure_and_preserves_original_error():
     ])
     for tick in range(5):
         runner.tick(tick * 0.02)
-    assert [step.operation for step in dispatched] == [
+    assert [step.operation for step in dispatched if isinstance(step, MotorStep)] == [
         "trajectory_cap",
         "state",
         "trajectory_default",
@@ -630,7 +705,9 @@ def test_cleanup_runs_after_timeout_and_on_success():
     runner.tick(0)
     runner.tick(1.0)
     runner.tick(1.02)
-    assert [step.operation for step in dispatched] == ["trajectory_default"]
+    assert [step.operation for step in dispatched if isinstance(step, MotorStep)] == [
+        "trajectory_default"
+    ]
     assert "timed out" in runner.error
 
     dispatched.clear()
@@ -641,7 +718,7 @@ def test_cleanup_runs_after_timeout_and_on_success():
     ])
     runner.tick(0)
     runner.tick(0.02)
-    assert [step.operation for step in dispatched] == [
+    assert [step.operation for step in dispatched if isinstance(step, MotorStep)] == [
         "state",
         "trajectory_default",
     ]
@@ -663,7 +740,7 @@ def test_cleanup_is_carried_after_preempting_script(preempt):
     runner.start(registry()[preempt].build(("a",)))
     for tick in range(2, 12):
         runner.tick(tick * 0.02)
-    operations = [step.operation for step in dispatched]
+    operations = [step.operation for step in dispatched if isinstance(step, MotorStep)]
     assert operations[0] == "trajectory_cap"
     assert operations[-1] == "trajectory_default"
     assert not runner.active

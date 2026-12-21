@@ -38,7 +38,7 @@ class RawMotor:
 
 ctx = create_context("raw_motor", (RawMotor,))
 
-RawMotorDevice = Annotated[RawMotor, Identifier(ctx)]
+RawMotorDevice = Annotated[RawMotor | str, Identifier(ctx)]
 
 
 @device_parser(ctx)

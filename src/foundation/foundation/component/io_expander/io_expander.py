@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import board
@@ -28,8 +29,8 @@ class IOExpanderInputDevice:
     pin_num: int
     name: str
 
-    when_activated: callable = None
-    when_deactivated: callable = None
+    when_activated: Callable[[], None] | None = None
+    when_deactivated: Callable[[], None] | None = None
 
     @property
     def value(self) -> bool:
@@ -72,7 +73,7 @@ class IOExpander:
     address: int  # hex address type is string in pinconfig.json
     input_channels: dict[str, int]  # {name: pin number}
     interrupt_pin: interrupt_pin_action.InterruptPin
-    input_devices: list[IOExpanderInputDevice] = field(default_factory=list)
+    input_devices: list[IOExpanderInputDevice | None] = field(default_factory=list)
 
     # max amount of channels allowed on each ioexpander
     total_channels: int = 8
@@ -102,6 +103,7 @@ def parse_io_expander(config: dict) -> IOExpander:
     mcp.io_control = 0x44  # Interrupt as open drain and mirrored
     mcp.clear_ints()  # Interrupts need to be cleared initially
     config["mcp"] = mcp
+    config["address"] = hex_addr
 
     expander = IOExpander(**config)
     expander.input_devices = [None] * expander.total_channels

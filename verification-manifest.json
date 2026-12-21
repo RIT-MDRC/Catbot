@@ -147,6 +147,21 @@
       ]
     },
     {
+      "name": "ty-check",
+      "scope": "local",
+      "commands": [
+        [
+          "uv",
+          "run",
+          "--locked",
+          "--group",
+          "dev",
+          "ty",
+          "check"
+        ]
+      ]
+    },
+    {
       "name": "ros-build",
       "scope": "ci-only",
       "commands": [

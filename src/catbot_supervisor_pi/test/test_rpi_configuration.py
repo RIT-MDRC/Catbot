@@ -2,16 +2,149 @@
 separate."""
 
 import json
-from dataclasses import replace
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from catbot_description.protocol import PROTOCOL_FILE, load_protocol
-from catbot_supervisor_pi.homing import at_position
+from catbot_supervisor_pi.homing import (
+    ErrorState,
+    KinematicState,
+    StateCycle,
+    at_position,
+)
+from catbot_supervisor_pi.link_health import LinkHealthSnapshot
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import ScriptRunner, registry
-from catbot_supervisor_pi.step import JobStep
+from catbot_supervisor_pi.step import JobStep, StepFuture, StepInterface
+
+
+@dataclass
+class FakeErrorState:
+    heartbeat_available: bool = True
+    axis_state: int = 1
+    ready: bool = True
+    axis_error_flags: int = 0
+    axis_error_messages: list[str] = field(default_factory=list)
+    motor_error_flags: int = 0
+    motor_error_messages: list[str] = field(default_factory=list)
+    encoder_error_flags: int = 0
+    encoder_error_messages: list[str] = field(default_factory=list)
+    sensorless_error_flags: int = 0
+    sensorless_error_messages: list[str] = field(default_factory=list)
+    controller_error_flags: int = 0
+    controller_error_messages: list[str] = field(default_factory=list)
+
+
+@dataclass
+class FakeKinematicState:
+    valid: bool = True
+    position_degrees: float = 0.0
+    velocity_degrees_per_second: float = 0.0
+
+
+class FakeStepContext:
+    """StepContext double with fixed body feedback; records motor commands."""
+
+    def __init__(
+        self,
+        *,
+        actuator_names: tuple[str, ...],
+        body: dict[str, FakeErrorState] | None = None,
+        fresh: bool = True,
+        motor_command: Mock | None = None,
+    ) -> None:
+        self.actuator_names = actuator_names
+        self.script_name = ""
+        self.script_link_required = False
+        self.positions_at = 0.0
+        self.script_position_at = float("inf")
+        self.body_timeout = 0.5
+        self.gate_reason = ""
+        self.body = body or {}
+        self.fresh = fresh
+        self.motor_command_mock = motor_command if motor_command is not None else Mock()
+
+    def before_dispatch(self, step: StepInterface, now: float) -> None:
+        pass
+
+    def gate_check(self, require_action: bool, now: float) -> bool:
+        return True
+
+    def health_reason(self, now: float) -> str:
+        return ""
+
+    def link_health_snapshot(self, now: float) -> LinkHealthSnapshot:
+        return LinkHealthSnapshot(
+            orin_fresh=True,
+            orin_preflight_passed=True,
+            orin_policy_ready=True,
+            orin_policy_verified=True,
+            orin_bundle_id="b" * 64,
+            orin_policy_present=False,
+            health_reason="",
+            heartbeat_age_seconds=0.0,
+            orin_action_sequence=0,
+            orin_policy_active=False,
+            orin_load_error="",
+            last_accepted_orin_policy_ready=True,
+            last_accepted_orin_policy_verified=True,
+            health_available=True,
+            health_age_seconds=0.0,
+            health_sample_monotonic_seconds=now,
+            health_sample=None,
+        )
+
+    def body_fresh(self, now: float) -> bool:
+        return self.fresh
+
+    def body_axes(self) -> Mapping[str, ErrorState]:
+        return self.body
+
+    def position_axes(self) -> Mapping[str, KinematicState]:
+        return {}
+
+    def position_tolerances(self) -> tuple[float, float]:
+        return (1.0, 1.0)
+
+    def motor_service_ready(self) -> bool:
+        return True
+
+    def job_service_ready(self) -> bool:
+        return True
+
+    def motor_command(
+        self,
+        names: Collection[str],
+        operation: str,
+        state: int,
+        value: float,
+        accel_value: float,
+    ) -> StepFuture | None:
+        return self.motor_command_mock(names, operation, state, value, accel_value)
+
+    def supervisor_job(
+        self, name: str, start: bool, operation: str
+    ) -> StepFuture | None:
+        return None
+
+    def publish_position(
+        self,
+        names: Collection[str],
+        positions: Collection[float],
+        armed: bool,
+        now: float,
+    ) -> StepFuture | None:
+        return None
+
+    def begin_state_cycle(self, names: Collection[str], state: int) -> None:
+        pass
+
+    def current_state_cycle(self) -> StateCycle | None:
+        return None
+
 
 NAMES = tuple(
     leg + joint for leg in ("fl", "fr", "bl", "br") for joint in ("a", "f", "k")
@@ -22,13 +155,7 @@ def test_clear_timeout_override_changes_when_script_fails():
     settings = OperationalSettings(clear_errors_timeout_seconds=0.8)
     steps = registry(settings)["clear_errors"].build(NAMES)
     step = next(step for step in steps if step.kind == "wait_clear")
-    runner = ScriptRunner(
-        SimpleNamespace(
-            actuator_names=NAMES,
-            body_fresh=lambda now: False,
-            body_axes=dict,
-        )
-    )
+    runner = ScriptRunner(FakeStepContext(actuator_names=NAMES, fresh=False))
     runner.start([step])
     runner.tick(1.0)
     runner.tick(1.79)
@@ -65,7 +192,7 @@ def test_invalid_enable_blend_rejected(value):
 
 def test_configurable_settle_tolerances():
     body = {
-        "a": SimpleNamespace(
+        "a": FakeKinematicState(
             valid=True, position_degrees=0.7, velocity_degrees_per_second=0.6
         )
     }

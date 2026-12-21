@@ -139,7 +139,7 @@ def test_existing_can_callback_reports_processing_delay_without_swallowing_error
     clock = iter((10, 10.02, 10.03))
     monkeypatch.setattr(can_bus.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(can_bus.time, "time", lambda: 100)
-    message = SimpleNamespace(arbitration_id=7 << 5 | 1, timestamp=99.5)
+    message = can.Message(arbitration_id=7 << 5 | 1, timestamp=99.5, data=b"")
     with pytest.raises(ValueError, match="bad frame"):
         read_message(bus, message)
     health = get_receive_health(bus)

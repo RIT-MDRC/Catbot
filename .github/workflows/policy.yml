@@ -48,6 +48,8 @@ jobs:
         run: uv run --locked --group dev ruff format --check .
       - name: Inline suppression ban
         run: python3 scripts/check_suppression_ban.py
+      - name: ty check
+        run: uv run --locked --group dev ty check
   ros:
     runs-on: ubuntu-22.04
     container: ros:humble-ros-base-jammy
