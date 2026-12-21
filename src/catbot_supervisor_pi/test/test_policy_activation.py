@@ -7,7 +7,6 @@ import json
 import math
 import sys
 from concurrent.futures import Future as ConcurrentFuture
-from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
@@ -17,7 +16,7 @@ from catbot_supervisor_pi.link_health import AcceptedHeartbeat
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import ScriptRunner
 
-SUPERVISOR_PI_ROOT_DIR = Path(__file__).resolve().parents[1] / "catbot_supervisor_pi"
+from tests.paths import SUPERVISOR_PI_ROOT_DIR
 
 
 class _StartupModule(ModuleType):

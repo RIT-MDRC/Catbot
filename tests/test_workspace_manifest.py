@@ -12,14 +12,13 @@ import ast
 import copy
 import json
 import re
-from pathlib import Path
 
 import pytest
 from catbot_supervisor_pi.rpi_configuration import RPI_DEFAULTS
 from defusedxml import ElementTree
 from foundation.configuration import FOUNDATION_DEFAULTS
 
-PROJECT_ROOT_DIR = Path(__file__).resolve().parents[1]
+from tests.paths import PROJECT_ROOT_DIR
 
 
 def load_manifest():

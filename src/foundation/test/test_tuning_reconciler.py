@@ -2,13 +2,13 @@
 
 import math
 import sys
-from pathlib import Path
 
 import pytest
 from component.actuator import actuator_actions
 from foundation.configuration import FOUNDATION_DEFAULTS
 
-FOUNDATION_ROOT_DIR = Path(__file__).resolve().parents[1] / "foundation"
+from tests.paths import FOUNDATION_ROOT_DIR
+
 sys.path.insert(0, str(FOUNDATION_ROOT_DIR))
 
 from tuning_reconciler import (

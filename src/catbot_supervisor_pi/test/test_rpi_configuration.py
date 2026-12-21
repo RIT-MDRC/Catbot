@@ -4,7 +4,6 @@ separate."""
 import json
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -20,7 +19,7 @@ from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import ScriptRunner, registry
 from catbot_supervisor_pi.step import JobStep, StepFuture, StepInterface
 
-PROJECT_ROOT_DIR = Path(__file__).resolve().parents[3]
+from tests.paths import PROJECT_ROOT_DIR
 
 
 @dataclass

@@ -16,7 +16,8 @@ from cantools.database.namedsignalvalue import NamedSignalValue
 from textual.widgets import Static, TextArea
 from textual.widgets.text_area import Selection
 
-FOUNDATION_ROOT_DIR = Path(__file__).resolve().parents[1] / "foundation"
+from tests.paths import FOUNDATION_ROOT_DIR
+
 SAMPLES_DIR = FOUNDATION_ROOT_DIR / "samples"
 sys.path.insert(0, str(FOUNDATION_ROOT_DIR))
 sys.path.insert(0, str(SAMPLES_DIR))

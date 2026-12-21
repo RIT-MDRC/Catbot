@@ -5,9 +5,9 @@ on a planted suppression in a scratch tree.
 """
 
 import importlib.util
-from pathlib import Path
 
-PROJECT_ROOT_DIR = Path(__file__).resolve().parents[1]
+from tests.paths import PROJECT_ROOT_DIR
+
 SPEC = importlib.util.spec_from_file_location(
     "check_suppression_ban", PROJECT_ROOT_DIR / "scripts/check_suppression_ban.py"
 )

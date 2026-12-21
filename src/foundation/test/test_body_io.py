@@ -4,7 +4,6 @@ import importlib.util
 import json
 import math
 import sys
-from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, call
 
@@ -12,8 +11,7 @@ import pytest
 from mapping_fixture import profile_values
 
 from catbot_description import load_profile, profile_hash
-
-FOUNDATION_ROOT_DIR = Path(__file__).resolve().parents[1] / "foundation"
+from tests.paths import FOUNDATION_ROOT_DIR
 
 
 @pytest.fixture

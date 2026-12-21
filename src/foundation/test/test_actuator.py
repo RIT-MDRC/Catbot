@@ -2,13 +2,13 @@
 
 import math
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-FOUNDATION_ROOT_DIR = Path(__file__).resolve().parents[1] / "foundation"
+from tests.paths import FOUNDATION_ROOT_DIR
+
 sys.path.insert(0, str(FOUNDATION_ROOT_DIR))
 
 from component.actuator import actuator_actions, motion_profile_actions

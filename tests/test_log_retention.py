@@ -2,13 +2,12 @@
 
 import importlib.util
 import logging
-from pathlib import Path
 
 import pytest
 
-logger = logging.getLogger(__name__)
+from tests.paths import PROJECT_ROOT_DIR
 
-PROJECT_ROOT_DIR = Path(__file__).resolve().parents[1]
+logger = logging.getLogger(__name__)
 
 
 @pytest.mark.parametrize(

@@ -9,13 +9,13 @@ inventory and the workflow wiring, and prove failures propagate.
 import importlib.util
 import json
 import sys
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 from nox.command import CommandFailed
 
-PROJECT_ROOT_DIR = Path(__file__).resolve().parents[1]
+from tests.paths import PROJECT_ROOT_DIR
+
 SPEC = importlib.util.spec_from_file_location(
     "verify", PROJECT_ROOT_DIR / "scripts/verify.py"
 )

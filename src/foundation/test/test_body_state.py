@@ -2,13 +2,13 @@
 
 import math
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
-FOUNDATION_ROOT_DIR = Path(__file__).resolve().parents[1] / "foundation"
+from tests.paths import FOUNDATION_ROOT_DIR
+
 sys.path.insert(0, str(FOUNDATION_ROOT_DIR))
 
 from body_state import (
