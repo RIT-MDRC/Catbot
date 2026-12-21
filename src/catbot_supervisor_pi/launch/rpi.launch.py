@@ -5,6 +5,7 @@ import os
 from importlib.util import find_spec
 from pathlib import Path
 
+from catbot_description.validation import json_list, json_object, json_string
 from catbot_supervisor_pi.rpi_configuration import RPI_DEFAULTS
 from foundation.configuration import FOUNDATION_DEFAULTS
 from launch import LaunchDescription
@@ -16,13 +17,22 @@ from launch_ros.parameter_descriptions import ParameterValue
 from catbot_description import default_mapping_path, foundation_config, resolve_mapping
 
 
+def _axis_id(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an integer")
+    return value
+
+
 def nodes(context: object) -> list[Node]:
     mapping_file = LaunchConfiguration("mapping_file").perform(context)
     description = LaunchConfiguration("robot_description").perform(context)
     mapping, profile = resolve_mapping(
         mapping_file="" if description else mapping_file, resolved=description
     )
-    names = mapping["actuator_names"]
+    names = [
+        json_string(name, "actuator_names")
+        for name in json_list(mapping["actuator_names"], "actuator_names")
+    ]
     spec = find_spec("foundation")
     if spec is None or spec.origin is None:
         raise RuntimeError("Build and source Foundation before launching")
@@ -38,10 +48,14 @@ def nodes(context: object) -> list[Node]:
         if profile is not None
         else json.loads(hardware_path.read_text())
     )
-    axis_ids = [hardware["odrive_motor"][name]["axis_id"] for name in names]
+    motors = json_object(hardware["odrive_motor"], "odrive_motor")
+    motor_configs = [json_object(motors[name], "odrive_motor") for name in names]
+    axis_ids = [_axis_id(motor["axis_id"], "axis_id") for motor in motor_configs]
     board_axes = [
-        hardware["odrive_motor"][name].get("controller_reboot_axis", axis & ~1)
-        for name, axis in zip(names, axis_ids, strict=True)
+        _axis_id(
+            motor.get("controller_reboot_axis", axis & ~1), "controller_reboot_axis"
+        )
+        for motor, axis in zip(motor_configs, axis_ids, strict=True)
     ]
     protocol_config = LaunchConfiguration("protocol_config_file").perform(
         context

@@ -9,12 +9,10 @@ or script behavior.
 """
 
 import math
-from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import cast
 
-from catbot_supervisor.health import health_reason
+from catbot_supervisor.health import HealthSample, health_reason
 
 
 @dataclass(frozen=True)
@@ -82,7 +80,7 @@ class LinkHealthStatus:
         self._orin_policy_verified = False
         self._orin_bundle_id = ""
         self._orin_load_error = ""
-        self._health_sample = None
+        self._health_sample: HealthSample | None = None
 
     def record_accepted_heartbeat(
         self, now: float, heartbeat: AcceptedHeartbeat
@@ -98,9 +96,9 @@ class LinkHealthStatus:
         self._orin_bundle_id = heartbeat.bundle_id
         self._orin_load_error = heartbeat.load_error
 
-    def record_health_sample(self, sample: Mapping[str, object] | None) -> None:
+    def record_health_sample(self, sample: HealthSample | None) -> None:
         """Store the latest Pi health sample dict from PiHealth.sample."""
-        self._health_sample = None if sample is None else dict(sample)
+        self._health_sample = None if sample is None else sample.copy()
 
     def snapshot(self, now: float) -> LinkHealthSnapshot:
         """Return LinkHealthSnapshot with stale Orin/health state masked."""
@@ -131,10 +129,7 @@ class LinkHealthStatus:
             health_reason=health_reason_text,
             health_age_seconds=health_age,
             health_sample_monotonic_seconds=(
-                cast(
-                    "float",
-                    self._health_sample.get("sample_monotonic_seconds", 0.0),
-                )
+                self._health_sample.get("sample_monotonic_seconds", 0.0)
                 if self._health_sample is not None
                 else 0.0
             ),
@@ -143,9 +138,7 @@ class LinkHealthStatus:
             ),
         )
 
-    def _health_at(
-        self, now: float
-    ) -> tuple[str, float | None, dict[str, object] | None]:
+    def _health_at(self, now: float) -> tuple[str, float | None, HealthSample | None]:
         """Health verdict from a current sample only; stale never passes.
 
         The sampler runs every health_period_seconds; three periods
@@ -168,4 +161,4 @@ class LinkHealthStatus:
         reason = health_reason(
             sample, self._min_headroom_percent, self._max_temperature_c
         )
-        return reason, age, dict(sample)
+        return reason, age, sample.copy()

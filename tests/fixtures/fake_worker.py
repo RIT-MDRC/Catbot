@@ -118,10 +118,10 @@ else:
         )
         contract = _json_object(ready["contract"])
         contract["robot_profile_sha256"] = profile_hash(description)
-        contract["mapping"] = to_mapping(description)
+        contract["mapping"] = _json_value(to_mapping(description))
         for key in ("geometry", "model", "world"):
             if key in description:
-                contract[key] = description[key]
+                contract[key] = _json_value(description[key])
         if description.get("geometry") or description.get("model"):
             contract["version"] = 2
             contract["source_model_sha256"] = contract["model_sha256"]
