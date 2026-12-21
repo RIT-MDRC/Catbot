@@ -43,6 +43,7 @@ from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 from state_management import configure_device
+from state_management._device import JsonValue
 from std_msgs.msg import String
 from tuning_reconciler import (
     RestoreTrajectoryDefault,
@@ -68,6 +69,33 @@ JOINT_GROUPS = {
     "flexion": ("flf", "frf", "blf", "brf"),
     "knee": ("flk", "frk", "blk", "brk"),
 }
+
+
+def _json_value(value: object, name: str) -> JsonValue:
+    if isinstance(value, dict):
+        result: dict[str, JsonValue] = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError(f"{name} keys must be strings")
+            result[key] = _json_value(item, name)
+        return result
+    if isinstance(value, list):
+        return [_json_value(item, name) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    raise TypeError(f"{name} must contain JSON values")
+
+
+def _device_configs(
+    hardware: Mapping[str, object],
+) -> dict[str, dict[str, JsonValue]]:
+    configs: dict[str, dict[str, JsonValue]] = {}
+    for name, config in hardware.items():
+        value = _json_value(config, name)
+        if not isinstance(value, dict):
+            raise TypeError(f"{name} must be an object")
+        configs[name] = value
+    return configs
 
 
 class BodyControlNode(Node):
@@ -199,7 +227,7 @@ class BodyControlNode(Node):
             if config_path:
                 with Path(config_path).expanduser().open() as source:
                     base = json.load(source)
-            hardware = foundation_config(base, profile)
+            hardware = _device_configs(foundation_config(base, profile))
             configure_device(file_kv_generator=lambda _: hardware.items())
             self.description_pub = self.create_publisher(
                 String,

@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 from catbot_description.protocol import PROTOCOL_FILE, load_protocol
+from catbot_description.validation import json_object
 from catbot_supervisor_pi.homing import (
     ErrorState,
     KinematicState,
@@ -218,7 +219,8 @@ def test_protocol_override_resolves_dbc_relative_to_selected_file(tmp_path):
     data["MotorState"]["HOMING"] = 42
     path = tmp_path / "protocol.json"
     path.write_text(json.dumps(data))
-    assert load_protocol(path)["MotorState"]["HOMING"] == 42
+    motor_state = json_object(load_protocol(path)["MotorState"], "MotorState")
+    assert motor_state["HOMING"] == 42
     data["MotorState"]["IDLE"] = 42
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="duplicate"):
