@@ -17,6 +17,8 @@ from catbot_supervisor_pi.link_health import AcceptedHeartbeat
 from catbot_supervisor_pi.rpi_configuration import OperationalSettings
 from catbot_supervisor_pi.scripts import ScriptRunner
 
+SUPERVISOR_PI_ROOT_DIR = Path(__file__).resolve().parents[1] / "catbot_supervisor_pi"
+
 
 class _StartupModule(ModuleType):
     startup_pose_reason: Mock
@@ -39,9 +41,8 @@ def adapters(monkeypatch):
     picked them up yet; they skip rather than deleting the only copy of
     that coverage.
     """
-    root = Path(__file__).parents[1] / "catbot_supervisor_pi"
     modules = {}
-    for file in (root / "node.py",):
+    for file in (SUPERVISOR_PI_ROOT_DIR / "node.py",):
         for statement in ast.walk(ast.parse(file.read_text())):
             if not isinstance(statement, ast.ImportFrom):
                 continue
@@ -72,7 +73,7 @@ def adapters(monkeypatch):
     result = []
     for name in ("node",):
         spec = importlib.util.spec_from_file_location(
-            "activation_" + name, root / (name + ".py")
+            "activation_" + name, SUPERVISOR_PI_ROOT_DIR / (name + ".py")
         )
         assert spec is not None
         assert spec.loader is not None

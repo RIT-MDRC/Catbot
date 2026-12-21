@@ -1,10 +1,10 @@
 import math
-import os
 import sys
 import time
+from pathlib import Path
 
-# Add project root to sys.path
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+FOUNDATION_ROOT_DIR = Path(__file__).resolve().parents[1]
+sys.path.append(str(FOUNDATION_ROOT_DIR))
 
 import asyncio
 from dataclasses import dataclass

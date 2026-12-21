@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 import pytest
 
-FOUNDATION_ROOT = Path(__file__).resolve().parents[1] / "foundation"
-sys.path.insert(0, str(FOUNDATION_ROOT))
+FOUNDATION_ROOT_DIR = Path(__file__).resolve().parents[1] / "foundation"
+sys.path.insert(0, str(FOUNDATION_ROOT_DIR))
 
 from body_control import (
     actuators_by_axis_id,

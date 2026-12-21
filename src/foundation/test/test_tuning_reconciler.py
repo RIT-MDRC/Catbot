@@ -8,8 +8,8 @@ import pytest
 from component.actuator import actuator_actions
 from foundation.configuration import FOUNDATION_DEFAULTS
 
-FOUNDATION_ROOT = Path(__file__).resolve().parents[1] / "foundation"
-sys.path.insert(0, str(FOUNDATION_ROOT))
+FOUNDATION_ROOT_DIR = Path(__file__).resolve().parents[1] / "foundation"
+sys.path.insert(0, str(FOUNDATION_ROOT_DIR))
 
 from tuning_reconciler import (
     RestoreTrajectoryDefault,
@@ -170,7 +170,7 @@ def test_gain_tuning_surface_is_absent_but_low_level_api_remains():
 
     assert "gain_update_period_seconds" not in FOUNDATION_DEFAULTS
     assert "gain_scale_step" not in FOUNDATION_DEFAULTS
-    main_source = (FOUNDATION_ROOT / "main.py").read_text()
+    main_source = (FOUNDATION_ROOT_DIR / "main.py").read_text()
     for removed in (
         "policy_gain_scale",
         "gain_scale",

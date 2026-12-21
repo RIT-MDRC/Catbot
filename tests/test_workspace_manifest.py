@@ -19,11 +19,11 @@ from catbot_supervisor_pi.rpi_configuration import RPI_DEFAULTS
 from defusedxml import ElementTree
 from foundation.configuration import FOUNDATION_DEFAULTS
 
-ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT_DIR = Path(__file__).resolve().parents[1]
 
 
 def load_manifest():
-    return json.loads((ROOT / "workspace-manifest.json").read_text())
+    return json.loads((PROJECT_ROOT_DIR / "workspace-manifest.json").read_text())
 
 
 def package_names(manifest):
@@ -32,7 +32,7 @@ def package_names(manifest):
     ]
 
 
-def validate_manifest(manifest, root=ROOT):
+def validate_manifest(manifest, root=PROJECT_ROOT_DIR):
     assert manifest["schema_version"] == 1
     names = package_names(manifest)
     assert len(names) == len(set(names)), "duplicate package in manifest"
@@ -90,7 +90,9 @@ def validate_workflow(manifest, workflow, verification=None):
     # list lives in verification-manifest.json, not the workflow.
     assert "scripts/verify.py" in workflow, "unit job must call scripts/verify.py"
     if verification is None:
-        verification = json.loads((ROOT / "verification-manifest.json").read_text())
+        verification = json.loads(
+            (PROJECT_ROOT_DIR / "verification-manifest.json").read_text()
+        )
     tokens = {
         part
         for step in verification["steps"]
@@ -199,28 +201,28 @@ def test_manifest_matches_pi_workspace_tree():
 def test_readme_package_lists_match_manifest():
     validate_readme_package_lists(
         load_manifest(),
-        (ROOT / "cli/README.md").read_text(),
-        (ROOT / "src/catbot_supervisor_pi/README.md").read_text(),
+        (PROJECT_ROOT_DIR / "cli/README.md").read_text(),
+        (PROJECT_ROOT_DIR / "src/catbot_supervisor_pi/README.md").read_text(),
     )
 
 
 def test_workflow_test_list_matches_manifest():
     validate_workflow(
-        load_manifest(), (ROOT / ".github/workflows/policy.yml").read_text()
+        load_manifest(), (PROJECT_ROOT_DIR / ".github/workflows/policy.yml").read_text()
     )
 
 
 def test_build_and_cli_consumers_read_manifest():
     validate_consumers(
-        (ROOT / "build.sh").read_text(),
-        (ROOT / "cli/ros-build.js").read_text(),
-        (ROOT / "cli/package.test.js").read_text(),
+        (PROJECT_ROOT_DIR / "build.sh").read_text(),
+        (PROJECT_ROOT_DIR / "cli/ros-build.js").read_text(),
+        (PROJECT_ROOT_DIR / "cli/package.test.js").read_text(),
     )
 
 
 def test_configuration_does_not_duplicate_default_values():
     validate_configuration_no_default_values(
-        (ROOT / "src/catbot_supervisor_pi/CONFIGURATION.md").read_text(),
+        (PROJECT_ROOT_DIR / "src/catbot_supervisor_pi/CONFIGURATION.md").read_text(),
         {**RPI_DEFAULTS, **FOUNDATION_DEFAULTS},
     )
 
@@ -228,7 +230,7 @@ def test_configuration_does_not_duplicate_default_values():
 def test_launch_arguments_come_from_default_owners():
     manifest = load_manifest()
     launch_file = manifest["launch_entry_points"][0]["launch_file"]
-    validate_launch_defaults((ROOT / launch_file).read_text(), manifest)
+    validate_launch_defaults((PROJECT_ROOT_DIR / launch_file).read_text(), manifest)
 
 
 def test_manifest_negative_controls():
@@ -252,12 +254,14 @@ def test_manifest_negative_controls():
     with pytest.raises(AssertionError):
         validate_readme_package_lists(
             renamed,
-            (ROOT / "cli/README.md").read_text(),
-            (ROOT / "src/catbot_supervisor_pi/README.md").read_text(),
+            (PROJECT_ROOT_DIR / "cli/README.md").read_text(),
+            (PROJECT_ROOT_DIR / "src/catbot_supervisor_pi/README.md").read_text(),
         )
 
-    workflow = (ROOT / ".github/workflows/policy.yml").read_text()
-    verification = json.loads((ROOT / "verification-manifest.json").read_text())
+    workflow = (PROJECT_ROOT_DIR / ".github/workflows/policy.yml").read_text()
+    verification = json.loads(
+        (PROJECT_ROOT_DIR / "verification-manifest.json").read_text()
+    )
     for step in verification["steps"]:
         step["commands"] = [
             [
@@ -275,7 +279,9 @@ def test_manifest_negative_controls():
 
 
 def test_defaults_negative_controls():
-    configuration = (ROOT / "src/catbot_supervisor_pi/CONFIGURATION.md").read_text()
+    configuration = (
+        PROJECT_ROOT_DIR / "src/catbot_supervisor_pi/CONFIGURATION.md"
+    ).read_text()
     default_names = {**RPI_DEFAULTS, **FOUNDATION_DEFAULTS}
 
     table = (
@@ -294,7 +300,9 @@ def test_defaults_negative_controls():
     with pytest.raises(AssertionError):
         validate_configuration_no_default_values(parenthesized, default_names)
 
-    launch = (ROOT / "src/catbot_supervisor_pi/launch/rpi.launch.py").read_text()
+    launch = (
+        PROJECT_ROOT_DIR / "src/catbot_supervisor_pi/launch/rpi.launch.py"
+    ).read_text()
     with pytest.raises(AssertionError):
         validate_launch_defaults(
             launch.replace("**FOUNDATION_DEFAULTS", "**{}"), load_manifest()

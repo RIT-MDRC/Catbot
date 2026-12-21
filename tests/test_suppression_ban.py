@@ -7,9 +7,9 @@ on a planted suppression in a scratch tree.
 import importlib.util
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT_DIR = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
-    "check_suppression_ban", ROOT / "scripts/check_suppression_ban.py"
+    "check_suppression_ban", PROJECT_ROOT_DIR / "scripts/check_suppression_ban.py"
 )
 if SPEC is None or SPEC.loader is None:
     raise ImportError("cannot load scripts/check_suppression_ban.py")
@@ -23,8 +23,8 @@ PLANTED_RUFF_NQ = "# " + "ruff" + ": " + "no" + "qa\n"
 
 
 def test_real_tree_is_clean():
-    assert ban.find_suppressions(ROOT) == []
-    assert ban.main([str(ROOT)]) == 0
+    assert ban.find_suppressions(PROJECT_ROOT_DIR) == []
+    assert ban.main([str(PROJECT_ROOT_DIR)]) == 0
 
 
 def test_planted_suppression_fails(tmp_path):

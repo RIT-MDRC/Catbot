@@ -8,8 +8,8 @@ from unittest.mock import Mock
 
 import pytest
 
-FOUNDATION_ROOT = Path(__file__).resolve().parents[1] / "foundation"
-sys.path.insert(0, str(FOUNDATION_ROOT))
+FOUNDATION_ROOT_DIR = Path(__file__).resolve().parents[1] / "foundation"
+sys.path.insert(0, str(FOUNDATION_ROOT_DIR))
 
 from body_state import (
     flag_messages,

@@ -15,8 +15,10 @@ from unittest.mock import Mock
 import pytest
 from nox.command import CommandFailed
 
-ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("verify", ROOT / "scripts/verify.py")
+PROJECT_ROOT_DIR = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "verify", PROJECT_ROOT_DIR / "scripts/verify.py"
+)
 if SPEC is None or SPEC.loader is None:
     raise ImportError("cannot load scripts/verify.py")
 verify = importlib.util.module_from_spec(SPEC)
@@ -24,7 +26,7 @@ SPEC.loader.exec_module(verify)
 
 
 def load_verification():
-    return verify.load_manifest(ROOT / "verification-manifest.json")
+    return verify.load_manifest(PROJECT_ROOT_DIR / "verification-manifest.json")
 
 
 def step_by_name(manifest, name):
@@ -63,7 +65,7 @@ def test_manifest_declares_required_steps():
 
 
 def test_unit_step_matches_workspace_manifest_inventory():
-    workspace = json.loads((ROOT / "workspace-manifest.json").read_text())
+    workspace = json.loads((PROJECT_ROOT_DIR / "workspace-manifest.json").read_text())
     verification = load_verification()
     declared = set()
     for name in ("workspace-manifest-drift", "unit-tests"):
@@ -80,12 +82,12 @@ def test_unit_step_matches_workspace_manifest_inventory():
 
 
 def test_workflow_unit_job_calls_runner_and_ros_job_keeps_colcon():
-    workflow = (ROOT / ".github/workflows/policy.yml").read_text()
+    workflow = (PROJECT_ROOT_DIR / ".github/workflows/policy.yml").read_text()
     assert "scripts/verify.py" in workflow
     assert "bash scripts/verify-ros-build.sh" in workflow
     assert (
         "colcon build --base-paths src"
-        in (ROOT / "scripts/verify-ros-build.sh").read_text()
+        in (PROJECT_ROOT_DIR / "scripts/verify-ros-build.sh").read_text()
     )
     # The workflow must not re-declare the unit test list the
     # verification manifest owns.

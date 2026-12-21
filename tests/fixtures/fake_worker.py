@@ -9,6 +9,8 @@ import sys
 import time
 from pathlib import Path
 
+PROJECT_ROOT_DIR = Path(__file__).resolve().parents[2]
+
 JsonValue = str | int | float | bool | None | list["JsonValue"] | dict[str, "JsonValue"]
 
 
@@ -106,7 +108,7 @@ else:
             0,
             os.environ.get(
                 "CATBOT_DESCRIPTION_PACKAGE_ROOT",
-                str(Path(__file__).resolve().parents[2] / "src/catbot_description"),
+                str(PROJECT_ROOT_DIR / "src/catbot_description"),
             ),
         )
         from catbot_description import load_profile, profile_hash, to_mapping
