@@ -1,0 +1,9 @@
+<package format="3">
+  <name>catbot_rust_probe</name>
+  <version>0.1.0</version>
+  <description>Temporary Pi ROS 2 experiment</description>
+  <maintainer email="maintainers@example.org">Catbot</maintainer>
+  <license>Apache-2.0</license>
+  <depend>catbot_interfaces</depend>
+  <export><build_type>ament_cargo</build_type></export>
+</package>

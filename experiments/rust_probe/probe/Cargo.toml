@@ -1,0 +1,8 @@
+[package]
+name = "catbot_rust_probe"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rclrs = "=0.8.0"
+ros-env = "0.3"
