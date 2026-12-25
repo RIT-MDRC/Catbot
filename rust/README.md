@@ -48,8 +48,7 @@ plugins when implementing the supervisor registry, log rotation with its
 writer, and ODrive configuration, offsets and Python rollback when the
 first direct device adapter lands. Record the asset, revision, comparison
 and outcome at that point. Offline fixtures alone cannot certify these.
-Require behavior, parity and negative controls now. Establish numerical
-coverage floors after measuring representative Rust branches.
+Require behavior, parity and negative controls now.
 
 
 ## Mandatory dependency audit
@@ -59,3 +58,18 @@ with cargo-deny 0.22.3. CI fails on vulnerabilities, yanked versions,
 unapproved licenses or sources, duplicate versions, wildcard registry
 dependencies and Tokio. Local path dependencies are permitted. Review
 new exceptions in the common policy together with the affected lockfiles.
+
+## Coverage
+
+From rust/ with cargo-llvm-cov 0.9.4 and llvm-tools-preview installed:
+
+```sh
+cargo llvm-cov --locked --package pi_contract \
+  --ignore-filename-regex '/(tests|benchmarks|target)/' \
+  --fail-under-lines 95 --fail-under-functions 100 --fail-under-regions 90 \
+  --show-missing-lines
+```
+
+CI checks production code in this crate independently. Preserve parity,
+boundary and rejection cases. Review missed lines and regions before
+changing behavior. Coverage does not establish hardware correctness.

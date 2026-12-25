@@ -122,3 +122,33 @@ print(json.dumps([c,p,profile_hardware(c,p)]))
     assert_eq!(pi_contract::profile_hardware(&config, &profile)?, expected);
     Ok(())
 }
+
+#[test]
+fn invalid_motor_identity_cannot_select_an_axis() {
+    use serde_json::json;
+
+    let config = json!({"can_bus":{"can0":{}}});
+    for motor in [
+        json!({"bus":"can0","axisID":3,"axis_id":4}),
+        json!({"bus":"can0"}),
+        json!({"bus":"can0","axisID":-1}),
+        json!({"bus":"can0","axisID":true}),
+    ] {
+        let profile = json!({
+            "transmissions":{"rotary":{}},
+            "joints":{"knee":{"mc":motor,"actuator_name":"left","transmission":"rotary",
+                              "limits_deg":[-10,10]}}
+        });
+        let error = pi_contract::profile_hardware(&config, &profile);
+        assert!(
+            matches!(error,Err(pi_contract::description::Error::Invalid(field)) if field=="odrive_motor axis")
+        );
+    }
+}
+
+#[test]
+fn reject_truncated_or_non_object_log_records() {
+    for line in [r#"{"version":1,"axes":["#, "null", "[]", "{}{}"] {
+        assert!(pi_contract::decode_record(line).is_err());
+    }
+}
