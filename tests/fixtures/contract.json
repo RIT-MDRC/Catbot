@@ -821,5 +821,982 @@
       "geoms": []
     },
     "poses": []
+  },
+  "pi_ros": {
+    "wire": {
+      "endpoints": {
+        "rpi_supervisor": {
+          "/body/control/motor": [
+            "client",
+            "catbot_interfaces/srv/MotorCommand",
+            "services_default"
+          ],
+          "/body/control/move/position": [
+            "publisher",
+            "catbot_interfaces/msg/ActuatorPositionCommand",
+            [
+              1,
+              "RELIABLE",
+              "VOLATILE"
+            ]
+          ],
+          "/body/control/position": [
+            "publisher",
+            "catbot_interfaces/msg/ActuatorPositionCommand",
+            [
+              1,
+              "RELIABLE",
+              "VOLATILE"
+            ]
+          ],
+          "/body/control/reboot_controllers": [
+            "client",
+            "catbot_interfaces/srv/RebootControllers",
+            "services_default"
+          ],
+          "/body/state/error": [
+            "subscription",
+            "catbot_interfaces/msg/BodyErrorState",
+            [
+              1,
+              "RELIABLE",
+              "TRANSIENT_LOCAL"
+            ]
+          ],
+          "/body/state/limits": [
+            "subscription",
+            "std_msgs/msg/String",
+            [
+              1,
+              "RELIABLE",
+              "VOLATILE"
+            ]
+          ],
+          "/body/state/position": [
+            "subscription",
+            "catbot_interfaces/msg/BodyKinematicState",
+            [
+              1,
+              "BEST_EFFORT",
+              "VOLATILE"
+            ]
+          ],
+          "/orin/policy/action": [
+            "subscription",
+            "catbot_interfaces/msg/PolicyAction",
+            [
+              1,
+              "RELIABLE",
+              "VOLATILE"
+            ]
+          ],
+          "/orin/supervisor/clock_probe": [
+            "subscription",
+            "catbot_interfaces/msg/ClockProbe",
+            [
+              1,
+              "RELIABLE",
+              "VOLATILE"
+            ]
+          ],
+          "/orin/supervisor/heartbeat": [
+            "subscription",
+            "catbot_interfaces/msg/OrinHeartbeat",
+            [
+              1,
+              "RELIABLE",
+              "VOLATILE"
+            ]
+          ],
+          "/orin/supervisor/job": [
+            "client",
+            "catbot_interfaces/srv/SupervisorJob",
+            "services_default"
+          ],
+          "/orin/supervisor/probe": [
+            "publisher",
+            "std_msgs/msg/UInt64",
+            [
+              1,
+              "RELIABLE",
+              "VOLATILE"
+            ]
+          ],
+          "/rpi/supervisor/action_ack": [
+            "publisher",
+            "catbot_interfaces/msg/PolicyActionAck",
+            [
+              1,
+              "RELIABLE",
+              "VOLATILE"
+            ]
+          ],
+          "/rpi/supervisor/clock_reply": [
+            "publisher",
+            "catbot_interfaces/msg/ClockReply",
+            [
+              1,
+              "RELIABLE",
+              "VOLATILE"
+            ]
+          ],
+          "/rpi/supervisor/emergency": [
+            "service",
+            "std_srvs/srv/Trigger",
+            "services_default"
+          ],
+          "/rpi/supervisor/idle": [
+            "service",
+            "std_srvs/srv/Trigger",
+            "services_default"
+          ],
+          "/rpi/supervisor/manual_position": [
+            "service",
+            "catbot_interfaces/srv/ManualPosition",
+            "services_default"
+          ],
+          "/rpi/supervisor/policy_stop": [
+            "service",
+            "std_srvs/srv/Trigger",
+            "services_default"
+          ],
+          "/rpi/supervisor/reboot_controllers": [
+            "service",
+            "catbot_interfaces/srv/RebootControllers",
+            "services_default"
+          ],
+          "/rpi/supervisor/recover": [
+            "service",
+            "std_srvs/srv/Trigger",
+            "services_default"
+          ],
+          "/rpi/supervisor/respond": [
+            "service",
+            "catbot_interfaces/srv/RunScript",
+            "services_default"
+          ],
+          "/rpi/supervisor/run": [
+            "service",
+            "std_srvs/srv/Trigger",
+            "services_default"
+          ],
+          "/rpi/supervisor/script": [
+            "service",
+            "catbot_interfaces/srv/RunScript",
+            "services_default"
+          ],
+          "/rpi/supervisor/status": [
+            "publisher",
+            "catbot_interfaces/msg/SupervisorStatus",
+            [
+              1,
+              "RELIABLE",
+              "TRANSIENT_LOCAL"
+            ]
+          ]
+        },
+        "foundation_node": {
+          "/body/control/motor": [
+            "service",
+            "catbot_interfaces/srv/MotorCommand",
+            "services_default"
+          ],
+          "/body/control/move/position": [
+            "subscription",
+            "catbot_interfaces/msg/ActuatorPositionCommand",
+            [
+              1,
+              "RELIABLE",
+              "VOLATILE"
+            ]
+          ],
+          "/body/control/position": [
+            "subscription",
+            "catbot_interfaces/msg/ActuatorPositionCommand",
+            [
+              1,
+              "RELIABLE",
+              "VOLATILE"
+            ]
+          ],
+          "/body/control/reboot_controllers": [
+            "service",
+            "catbot_interfaces/srv/RebootControllers",
+            "services_default"
+          ],
+          "/body/description": [
+            "publisher",
+            "std_msgs/msg/String",
+            [
+              1,
+              "RELIABLE",
+              "TRANSIENT_LOCAL"
+            ]
+          ],
+          "/body/state/error": [
+            "publisher",
+            "catbot_interfaces/msg/BodyErrorState",
+            [
+              1,
+              "RELIABLE",
+              "TRANSIENT_LOCAL"
+            ]
+          ],
+          "/body/state/limits": [
+            "publisher",
+            "std_msgs/msg/String",
+            [
+              1,
+              "RELIABLE",
+              "VOLATILE"
+            ]
+          ],
+          "/body/state/position": [
+            "publisher",
+            "catbot_interfaces/msg/BodyKinematicState",
+            [
+              1,
+              "BEST_EFFORT",
+              "VOLATILE"
+            ]
+          ]
+        }
+      },
+      "parameter_declarations": {
+        "rpi_supervisor": [
+          [
+            "'actuator_axis_ids'",
+            "list(range(len(self.names)))"
+          ],
+          [
+            "'actuator_names'",
+            "['']"
+          ],
+          [
+            "'body_timeout'",
+            "0.5"
+          ],
+          [
+            "'controller_reboot_axes'",
+            "[axis & ~1 for axis in self.axis_ids]"
+          ],
+          [
+            "'controller_reconnect_timeout'",
+            "10.0"
+          ],
+          [
+            "'foundation_pid'",
+            "0"
+          ],
+          [
+            "'freshness_latch_seconds'",
+            "1.0"
+          ],
+          [
+            "'heartbeat_recovery_seconds'",
+            "1.0"
+          ],
+          [
+            "'manual_drag_timeout'",
+            "0.5"
+          ],
+          [
+            "'max_temperature_c'",
+            "80.0"
+          ],
+          [
+            "'min_cpu_headroom_percent'",
+            "10.0"
+          ],
+          [
+            "'network_interface'",
+            "'eth0'"
+          ],
+          [
+            "name",
+            "default"
+          ],
+          [
+            "name",
+            "default"
+          ],
+          [
+            "name",
+            "value"
+          ]
+        ],
+        "foundation_node": [
+          [
+            "'hardware_config_file'",
+            "''"
+          ],
+          [
+            "'heartbeat_diagnostic_log'",
+            "'~/.local/state/catbot/heartbeat/heartbeat.jsonl'"
+          ],
+          [
+            "'robot_description'",
+            "''"
+          ],
+          [
+            "name",
+            "default"
+          ],
+          [
+            "name",
+            "float(value)"
+          ]
+        ]
+      },
+      "status_literals": {
+        "rpi_supervisor": [
+          "",
+          " complete; local hold, policy forwarding disabled",
+          "baseline_source",
+          "hold_healthy",
+          "id",
+          "idle_all",
+          "interface",
+          "interface_state",
+          "policy enable failed; forwarding closed, holding locally",
+          "policy stop requested; holding locally",
+          "preparing policy enable; forwarding disabled",
+          "shutdown complete",
+          "shutdown requested",
+          "text"
+        ],
+        "foundation_node": [],
+        "gate": [
+          "Orin RTT or jitter exceeds limit",
+          "Orin action stream stale",
+          "Orin heartbeat lost",
+          "Orin probe echo lost",
+          "Orin reported degraded",
+          "Orin reported degraded: ",
+          "Orin session changed; explicit recovery required",
+          "action out of sequence",
+          "action session mismatch",
+          "action timestamp regressed",
+          "boot",
+          "healthy",
+          "invalid action sequence",
+          "malformed policy action",
+          "missing Orin session",
+          "recovered; explicit startup required",
+          "replayed Orin heartbeat",
+          "stale action or unsynchronized ROS clocks",
+          "waiting for first Orin heartbeat",
+          "waiting for first Orin probe echo"
+        ]
+      },
+      "definitions": {
+        "msg/ActuatorErrorState": [
+          "string actuator_name",
+          "uint8 axis_id",
+          "bool heartbeat_available",
+          "bool ready",
+          "uint8 axis_state",
+          "uint64 axis_error_flags",
+          "string[] axis_error_messages",
+          "uint64 motor_error_flags",
+          "string[] motor_error_messages",
+          "uint64 encoder_error_flags",
+          "string[] encoder_error_messages",
+          "uint64 sensorless_error_flags",
+          "string[] sensorless_error_messages",
+          "uint64 controller_error_flags",
+          "string[] controller_error_messages",
+          "float64 heartbeat_monotonic_seconds"
+        ],
+        "msg/ActuatorKinematicState": [
+          "string actuator_name",
+          "uint8 axis_id",
+          "bool valid",
+          "float64 position_degrees",
+          "float64 velocity_degrees_per_second"
+        ],
+        "msg/ActuatorPositionCommand": [
+          "string[] actuator_names",
+          "float64[] positions_degrees"
+        ],
+        "msg/BodyErrorState": [
+          "builtin_interfaces/Time stamp",
+          "ActuatorErrorState[] actuators"
+        ],
+        "msg/BodyKinematicState": [
+          "builtin_interfaces/Time stamp",
+          "ActuatorKinematicState[] actuators"
+        ],
+        "msg/ClockProbe": [
+          "uint64 id",
+          "builtin_interfaces/Time stamp"
+        ],
+        "msg/ClockReply": [
+          "uint64 id",
+          "builtin_interfaces/Time origin_stamp",
+          "builtin_interfaces/Time received_stamp",
+          "builtin_interfaces/Time reply_stamp"
+        ],
+        "msg/GroundTrackerStatus": [
+          "builtin_interfaces/Time stamp",
+          "bool enabled",
+          "string state",
+          "float32 confidence_percent",
+          "float32 correction_cm",
+          "string error",
+          "string detail",
+          "bool using_previous_correction",
+          "bool operator_cmd_overridden",
+          "float32 source_age_seconds",
+          "float32 obstruction_seconds"
+        ],
+        "msg/OrinHeartbeat": [
+          "builtin_interfaces/Time stamp",
+          "string session",
+          "uint64 sequence",
+          "uint64 action_sequence",
+          "uint64 probe_id",
+          "bool policy_active",
+          "bool degraded",
+          "string reason",
+          "bool policy_ready",
+          "bool policy_verified",
+          "string bundle_id",
+          "string load_error",
+          "bool preflight_passed",
+          "string preflight_reason",
+          "bool policy_present"
+        ],
+        "msg/OrinTelemetry": [
+          "builtin_interfaces/Time stamp",
+          "float64 cpu_percent",
+          "float64 gpu_percent",
+          "float64 temperature_c",
+          "uint64 memory_used_bytes",
+          "uint64 memory_total_bytes",
+          "uint64 disk_free_bytes",
+          "uint64 disk_total_bytes",
+          "bool resources_valid",
+          "bool gpu_available",
+          "string run_id",
+          "string git_commit",
+          "string scenario",
+          "string bundle_id",
+          "string detail",
+          "bool clock_available",
+          "float64 clock_offset_ms",
+          "float64 clock_uncertainty_ms",
+          "float64 clock_bound_ms"
+        ],
+        "msg/PolicyAction": [
+          "builtin_interfaces/Time stamp",
+          "string session",
+          "uint64 sequence",
+          "catbot_interfaces/ActuatorPositionCommand command",
+          "bool startup_hold"
+        ],
+        "msg/PolicyActionAck": [
+          "string session",
+          "uint64 sequence",
+          "bool forwarded"
+        ],
+        "msg/PolicyFeedback": [
+          "builtin_interfaces/Time stamp",
+          "float64[5] base_height_quaternion",
+          "float64[3] heading_linear_velocity",
+          "float64[3] base_angular_velocity",
+          "float64[12] joint_positions",
+          "float64[12] joint_velocities",
+          "float64[4] normalized_air_time",
+          "bool[4] previous_contact",
+          "bool[4] has_stance",
+          "float64[12] motion_travel",
+          "float64 motion_progress"
+        ],
+        "msg/PolicyMetrics": [
+          "builtin_interfaces/Time stamp",
+          "string device",
+          "float64 window_seconds",
+          "float64 control_interval_ms",
+          "float64 published_hz",
+          "uint64 sample_count",
+          "float64 inference_p50_ms",
+          "float64 inference_p95_ms",
+          "float64 inference_p99_ms",
+          "float64 round_trip_p50_ms",
+          "float64 round_trip_p95_ms",
+          "float64 round_trip_p99_ms",
+          "float64 feedback_age_p50_ms",
+          "float64 feedback_age_p95_ms",
+          "float64 feedback_age_p99_ms",
+          "float64 gate_p50_ms",
+          "float64 gate_p95_ms",
+          "float64 gate_p99_ms",
+          "uint64 missed_timer_intervals",
+          "uint64 busy_ticks",
+          "uint64 discarded_results",
+          "float64 adapter_cpu_percent_one_core",
+          "uint64 adapter_peak_rss_kib",
+          "float64 worker_cpu_percent_one_core",
+          "float64 worker_peak_rss_kib"
+        ],
+        "msg/PolicyReady": [
+          "builtin_interfaces/Time stamp",
+          "string session",
+          "string bundle_id",
+          "bool verified",
+          "bool ready",
+          "string detail"
+        ],
+        "msg/SupervisorHealth": [
+          "bool available",
+          "float64 sample_monotonic_seconds",
+          "uint32 cpu_count",
+          "string interface",
+          "string interface_state",
+          "bool temperature_available",
+          "float64 temperature_c",
+          "bool system_cpu_headroom_available",
+          "float64 system_cpu_headroom_percent",
+          "bool foundation_cpu_available",
+          "float64 foundation_cpu_percent_one_core",
+          "float64 policy_only_baseline_percent_one_core",
+          "string baseline_source",
+          "uint32 foundation_pid",
+          "string[] errors"
+        ],
+        "msg/SupervisorOperatorPrompt": [
+          "string id",
+          "string text"
+        ],
+        "msg/SupervisorStatus": [
+          "builtin_interfaces/Time stamp",
+          "string mode",
+          "string reason",
+          "string stop_behavior",
+          "string script",
+          "uint32 script_step",
+          "string script_error",
+          "SupervisorOperatorPrompt operator_prompt",
+          "string[] available_scripts",
+          "string session",
+          "uint64 action_sequence",
+          "uint64 heartbeat_sequence",
+          "uint64 orin_action_sequence",
+          "bool orin_policy_active",
+          "bool orin_preflight_passed",
+          "bool orin_policy_ready",
+          "bool orin_policy_verified",
+          "string orin_bundle_id",
+          "bool rtt_available",
+          "float64 rtt_ms",
+          "float64 jitter_ms",
+          "SupervisorHealth health",
+          "uint8[] missing_controller_heartbeat_axes",
+          "bool hardware_ready",
+          "string hardware_readiness_reason",
+          "string policy_startup_error",
+          "catbot_interfaces/ActuatorKinematicState[] actuator_positions"
+        ],
+        "srv/GetSupervisorStatus": [
+          "string name",
+          "---",
+          "bool success",
+          "string message",
+          "string status_json"
+        ],
+        "srv/ManualPosition": [
+          "string client_id",
+          "uint64 sequence",
+          "string actuator_name",
+          "float64 position_degrees",
+          "bool streaming",
+          "---",
+          "bool success",
+          "string message"
+        ],
+        "srv/MotorCommand": [
+          "string[] actuator_names",
+          "string operation",
+          "uint8 state",
+          "float64 value",
+          "float64 accel_value",
+          "---",
+          "bool success",
+          "string message"
+        ],
+        "srv/RebootControllers": [
+          "string[] actuator_names",
+          "bool all_controllers",
+          "---",
+          "bool success",
+          "string message",
+          "uint8[] sent_boards",
+          "uint8[] reconnected_boards"
+        ],
+        "srv/RunScript": [
+          "string name",
+          "---",
+          "bool success",
+          "string message"
+        ],
+        "srv/SupervisorJob": [
+          "string name",
+          "bool start",
+          "string operation",
+          "---",
+          "bool success",
+          "string message"
+        ]
+      },
+      "modes": [
+        "boot",
+        "idle",
+        "ready",
+        "holding",
+        "running",
+        "degraded",
+        "emergency",
+        "shutdown"
+      ],
+      "rpi_parameters": {
+        "action_age": 0.5,
+        "heartbeat_age": 1.0,
+        "max_rtt": 0.15,
+        "max_jitter": 0.05,
+        "future_tolerance": 0.05,
+        "tick_period_seconds": 0.02,
+        "probe_period_seconds": 0.1,
+        "health_period_seconds": 1.0,
+        "recovery_timeout_seconds": 3.0,
+        "emergency_retry_seconds": 1.0,
+        "remote_stop_retry_seconds": 1.0,
+        "compute_warning_interval_seconds": 30.0,
+        "shutdown_timeout_seconds": 3.0,
+        "position_tolerance_degrees": 1.0,
+        "velocity_tolerance_degrees_s": 1.0,
+        "script_step_timeout_seconds": 3.0,
+        "clear_errors_timeout_seconds": 3.0,
+        "state_transition_timeout_seconds": 3.0,
+        "arm_timeout_seconds": 3.0,
+        "zero_ready_timeout_seconds": 5.0,
+        "position_move_timeout_seconds": 15.0,
+        "homing_timeout_seconds": 30.0,
+        "calibration_timeout_seconds": 60.0,
+        "operator_timeout_seconds": 120.0,
+        "homing_delay_seconds": 15.0,
+        "policy_startup_timeout_seconds": 120.0,
+        "policy_link_timeout_seconds": 60.0,
+        "policy_job_timeout_seconds": 30.0,
+        "policy_stop_timeout_seconds": 8.0,
+        "health_wait_timeout_seconds": 5.0,
+        "job_restart_timeout_seconds": 8.0,
+        "front_flexion_clearance_degrees": 30.0,
+        "calibration_speed_cap_motor_turns_s": 10.0,
+        "policy_enable_blend_seconds": 0.5,
+        "calibration_accel_cap_motor_turns_s2": 20.0,
+        "manual_move_timeout_seconds": 15.0,
+        "manual_limits_timeout_seconds": 3.0,
+        "body_timeout": 0.5,
+        "min_cpu_headroom_percent": 10.0,
+        "max_temperature_c": 80.0,
+        "heartbeat_recovery_seconds": 1.0,
+        "freshness_latch_seconds": 1.0,
+        "controller_reconnect_timeout": 10.0,
+        "manual_drag_timeout": 0.5,
+        "network_interface": "eth0",
+        "foundation_pid": 0,
+        "actuator_names": [
+          ""
+        ],
+        "actuator_axis_ids": "range(len(actuator_names))",
+        "controller_reboot_axes": "axis & ~1 for each configured axis"
+      },
+      "foundation_parameters": {
+        "heartbeat_timeout_seconds": 0.5,
+        "encoder_log_period_seconds": 1.0,
+        "encoder_timeout_seconds": 0.25,
+        "motor_arm_timeout_seconds": 0.5,
+        "position_state_period_seconds": 0.02,
+        "state_check_period_seconds": 0.05,
+        "error_request_period_seconds": 1.0,
+        "limits_publish_period_seconds": 1.0,
+        "hardware_config_file": "",
+        "robot_description": "",
+        "heartbeat_diagnostic_log": "~/.local/state/catbot/heartbeat/heartbeat.jsonl",
+        "{axis_or_group}.speed_motor_turns_s": "retained profile speed",
+        "{axis_or_group}.accel_motor_turns_s2": "retained profile acceleration"
+      }
+    },
+    "traces": [
+      {
+        "name": "link loss and recovery",
+        "inputs": [
+          [
+            "check",
+            [
+              0
+            ]
+          ],
+          [
+            "probe",
+            [
+              0
+            ]
+          ],
+          [
+            "heartbeat",
+            [
+              "session",
+              1,
+              false,
+              1,
+              0.001
+            ]
+          ],
+          [
+            "check",
+            [
+              0.01
+            ]
+          ],
+          [
+            "check",
+            [
+              3
+            ]
+          ],
+          [
+            "emergency",
+            [
+              "operator emergency"
+            ]
+          ],
+          [
+            "recover",
+            []
+          ]
+        ],
+        "outputs": [
+          [
+            false,
+            "boot",
+            "waiting for first Orin heartbeat",
+            "waiting for first Orin heartbeat"
+          ],
+          [
+            1,
+            "boot",
+            "waiting for first Orin heartbeat",
+            "waiting for first Orin heartbeat"
+          ],
+          [
+            true,
+            "boot",
+            "healthy",
+            "waiting for first Orin heartbeat"
+          ],
+          [
+            false,
+            "boot",
+            "Orin action stream stale",
+            "Orin action stream stale"
+          ],
+          [
+            false,
+            "boot",
+            "Orin heartbeat lost",
+            "Orin heartbeat lost"
+          ],
+          [
+            null,
+            "emergency",
+            "operator emergency",
+            "Orin heartbeat lost"
+          ],
+          [
+            null,
+            "idle",
+            "recovered; explicit startup required",
+            ""
+          ]
+        ]
+      },
+      {
+        "name": "replay and degraded peer",
+        "inputs": [
+          [
+            "probe",
+            [
+              0
+            ]
+          ],
+          [
+            "heartbeat",
+            [
+              "session",
+              1,
+              true,
+              1,
+              0.001,
+              "fault"
+            ]
+          ],
+          [
+            "heartbeat",
+            [
+              "session",
+              1,
+              false,
+              1,
+              0.002
+            ]
+          ]
+        ],
+        "outputs": [
+          [
+            1,
+            "boot",
+            "boot",
+            ""
+          ],
+          [
+            false,
+            "boot",
+            "Orin reported degraded: fault",
+            "Orin reported degraded: fault"
+          ],
+          [
+            false,
+            "boot",
+            "replayed Orin heartbeat",
+            "replayed Orin heartbeat"
+          ]
+        ]
+      },
+      {
+        "name": "action freshness and replay",
+        "inputs": [
+          [
+            "probe",
+            [
+              0
+            ]
+          ],
+          [
+            "heartbeat",
+            [
+              "session",
+              1,
+              false,
+              1,
+              0.001
+            ]
+          ],
+          [
+            "action",
+            [
+              "session",
+              1,
+              10,
+              10,
+              0.002,
+              [
+                "joint"
+              ],
+              [
+                1
+              ]
+            ]
+          ],
+          [
+            "action",
+            [
+              "session",
+              1,
+              10,
+              10,
+              0.003,
+              [
+                "joint"
+              ],
+              [
+                1
+              ]
+            ]
+          ],
+          [
+            "action",
+            [
+              "other",
+              2,
+              10,
+              10,
+              0.004,
+              [
+                "joint"
+              ],
+              [
+                1
+              ]
+            ]
+          ],
+          [
+            "action",
+            [
+              "session",
+              2,
+              9,
+              10,
+              0.005,
+              [
+                "joint"
+              ],
+              [
+                1
+              ]
+            ]
+          ]
+        ],
+        "outputs": [
+          [
+            1,
+            "boot",
+            "boot",
+            ""
+          ],
+          [
+            true,
+            "boot",
+            "healthy",
+            ""
+          ],
+          [
+            false,
+            "boot",
+            "healthy",
+            ""
+          ],
+          [
+            false,
+            "boot",
+            "action out of sequence",
+            "action out of sequence"
+          ],
+          [
+            false,
+            "boot",
+            "action session mismatch",
+            "action session mismatch"
+          ],
+          [
+            false,
+            "boot",
+            "stale action or unsynchronized ROS clocks",
+            "stale action or unsynchronized ROS clocks"
+          ]
+        ]
+      }
+    ]
   }
 }

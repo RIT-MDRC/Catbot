@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["contract"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.89"
+
+[workspace.dependencies]
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+catbot_description = { path = "../external/catbot-common/rust/description" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+manual_let_else = "warn"
+implicit_clone = "warn"

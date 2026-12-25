@@ -79,6 +79,7 @@
     "src/foundation/test/test_tuning_reconciler.py",
     "src/catbot_supervisor_pi/test",
     "tests/test_log_retention.py",
+    "tests/test_pi_contract.py",
     "tests/test_workspace_manifest.py",
     "tests/test_verification_manifest.py"
   ]

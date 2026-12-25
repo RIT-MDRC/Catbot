@@ -869,9 +869,14 @@ def test_profile_is_configured_before_its_hash_is_published(
     assert set(configured[0]["actuator"]) == {
         joint["actuator_name"] for joint in profile["joints"].values()
     }
-    assert configured[0]["odrive_motor"] == {
-        joint["actuator_name"]: joint["mc"] for joint in profile["joints"].values()
-    }
+    # The profile uses axisID. The ODrive parser indexes axis_id directly.
+    motors = configured[0]["odrive_motor"]
+    assert set(motors) == set(configured[0]["actuator"])
+    for joint in profile["joints"].values():
+        motor = motors[joint["actuator_name"]].copy()
+        assert "axisID" not in motor
+        motor["axisID"] = motor.pop("axis_id")
+        assert motor == joint["mc"]
     publisher_args = node.create_publisher.call_args.args
     assert publisher_args[1] == "/body/description"
     assert publisher_args[2].durability == "retained"

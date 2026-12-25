@@ -72,3 +72,26 @@ jobs:
         shell: bash
         run: |
           bash scripts/verify-ros-build.sh
+  rust-contract:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize pinned description
+        run: git submodule update --init external/catbot-common
+      - name: Locked native ARM64 build and contract replay
+        working-directory: rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          rustup show active-toolchain
+          cargo fmt --all -- --check
+          if git grep -nE '#!?[[:space:]]*\[[[:space:]]*(allow|expect|cfg_attr)[[:space:]]*\(' -- '*.rs'; then
+            echo "Unreviewed Rust lint override"
+            exit 1
+          fi
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+          RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+          cargo build --workspace --release --locked

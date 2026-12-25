@@ -53,7 +53,7 @@ from tuning_reconciler import (
     TuningReconciler,
 )
 
-from catbot_description import foundation_config, profile_hash, resolve_profile
+from catbot_description import profile_hash, resolve_profile
 from catbot_interfaces.msg import (
     ActuatorErrorState,
     ActuatorKinematicState,
@@ -62,7 +62,7 @@ from catbot_interfaces.msg import (
     BodyKinematicState,
 )
 from catbot_interfaces.srv import MotorCommand, RebootControllers
-from foundation.configuration import FOUNDATION_DEFAULTS
+from foundation.configuration import FOUNDATION_DEFAULTS, profile_hardware
 
 JOINT_GROUPS = {
     "abduction": ("fla", "fra", "bla", "bra"),
@@ -227,7 +227,7 @@ class BodyControlNode(Node):
             if config_path:
                 with Path(config_path).expanduser().open() as source:
                     base = json.load(source)
-            hardware = _device_configs(foundation_config(base, profile))
+            hardware = _device_configs(profile_hardware(base, profile))
             configure_device(file_kv_generator=lambda _: hardware.items())
             self.description_pub = self.create_publisher(
                 String,

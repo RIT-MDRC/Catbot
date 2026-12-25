@@ -7,14 +7,14 @@ from pathlib import Path
 
 from catbot_description.validation import json_list, json_object, json_string
 from catbot_supervisor_pi.rpi_configuration import RPI_DEFAULTS
-from foundation.configuration import FOUNDATION_DEFAULTS
+from foundation.configuration import FOUNDATION_DEFAULTS, profile_hardware
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction, Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
-from catbot_description import default_mapping_path, foundation_config, resolve_mapping
+from catbot_description import default_mapping_path, resolve_mapping
 
 
 def _axis_id(value: object, name: str) -> int:
@@ -42,7 +42,7 @@ def nodes(context: object) -> list[Node]:
     ).expanduser()
     custom_hardware = LaunchConfiguration("hardware_config_file").perform(context)
     hardware = (
-        foundation_config(
+        profile_hardware(
             json.loads(hardware_path.read_text()) if custom_hardware else {}, profile
         )
         if profile is not None
