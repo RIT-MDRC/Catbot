@@ -44,7 +44,7 @@ fn heartbeat_jsonl_python_rust_python() -> Result<(), Box<dyn Error>> {
         .current_dir(FOUNDATION)
         .args([
             "-c",
-            r#"
+            r"
 import tempfile, pathlib, types
 from heartbeat_diagnostics import HeartbeatDiagnostics
 with tempfile.TemporaryDirectory() as root:
@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as root:
     finally:
         journal.close()
     print(path.read_text(), end='')
-"#,
+",
         ])
         .output()?;
     assert!(
@@ -74,12 +74,12 @@ with tempfile.TemporaryDirectory() as root:
     let mut reader = Command::new("python3")
         .args([
             "-c",
-            r#"
+            r"
 import json, sys
 lines = sys.stdin.readlines()
 assert len(lines) == 4
 assert list(map(json.loads, lines[:2])) == list(map(json.loads, lines[2:]))
-"#,
+",
         ])
         .stdin(Stdio::piped())
         .spawn()?;

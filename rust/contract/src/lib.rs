@@ -2,6 +2,8 @@
 pub use catbot_description as description;
 
 /// Decode a heartbeat log line without losing fields from newer writers.
+/// # Errors
+/// Fails when the line is not a JSON object.
 pub fn decode_record(
     line: &str,
 ) -> Result<serde_json::Map<String, serde_json::Value>, serde_json::Error> {
@@ -9,6 +11,8 @@ pub fn decode_record(
 }
 
 /// Match Foundation's legacy motor parser without modifying shared profile data.
+/// # Errors
+/// Rejects invalid hardware projections and missing or ambiguous axis identifiers.
 pub fn profile_hardware(
     config: &serde_json::Value,
     profile: &serde_json::Value,
