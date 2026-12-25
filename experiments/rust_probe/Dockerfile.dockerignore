@@ -1,0 +1,7 @@
+**
+!external/catbot-common/src/catbot_interfaces/**
+!experiments/rust_probe/*.py
+!experiments/rust_probe/run.sh
+!experiments/rust_probe/probe/Cargo.*
+!experiments/rust_probe/probe/package.xml
+!experiments/rust_probe/probe/src/**

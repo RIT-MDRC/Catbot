@@ -26,10 +26,32 @@ DEFINITIONS = {
         "calls."
     ),
     "scope": (
-        "Pi-local synthetic ROS loop only. No CAN, physical latency, "
+        "Host-local synthetic ROS loop only. No CAN, physical latency, "
         "production baseline or Orin inference."
     ),
 }
+
+
+def next_deadline(due: int, sent: int) -> int:
+    """Keep the nominal phase, but skip slots less than half a period away."""
+    return due + (1 + (sent - due + PERIOD_NS // 2 - 1) // PERIOD_NS) * PERIOD_NS
+
+
+def trace_delivery(data: dict, lines: list[str]) -> dict:
+    published = {"ack": set(), "tick": set()}
+    for line in lines:
+        key, _, value = line.partition(" ")
+        if key in published:
+            published[key].add(int(value))
+    missing = data["sent"].keys() - data["action"].keys()
+    observed = {seq for seq, _ in data["ticks"]}
+    gaps = set(range(min(observed), max(observed))) - observed if observed else set()
+    return {
+        "no_ack_published": sorted(missing - published["ack"]),
+        "ack_published_unseen": sorted(missing & published["ack"]),
+        "tick_published_unseen": sorted(gaps & published["tick"]),
+        "no_tick_published": sorted(gaps - published["tick"]),
+    }
 
 
 def distribution(samples: list[int]) -> dict:
@@ -76,6 +98,9 @@ def summarize(data: dict) -> dict:
         and all(checks.values()),
         "ready_ms": data["ready_ms"],
         "tick_count": len(ticks),
+        "missing_ticks": sum(max(0, b[0] - a[0] - 1) for a, b in pairwise(ticks)),
+        "actions_sent": len(data["sent"]),
+        "missing_acks": len(data["sent"].keys() - data["action"].keys()),
         "missed_slots": sum(max(0, t // PERIOD_NS - 1) for t in intervals),
         "cpu_percent": data["cpu_percent"],
         "peak_rss_mib": max(data["rss_mib"], default=None),

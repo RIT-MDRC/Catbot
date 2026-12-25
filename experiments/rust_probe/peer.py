@@ -6,6 +6,7 @@ from typing import Protocol
 
 import rclpy
 from rcl_interfaces.msg import SetParametersResult
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
@@ -62,6 +63,8 @@ def main() -> None:
             PolicyActionAck(session=msg.session, sequence=msg.sequence, forwarded=valid)
         )
 
+        sys.stdout.write(f"ack {msg.sequence}\n")
+
     node.create_subscription(PolicyAction, PREFIX + "action", action, 1)
     start = time.monotonic_ns()
     count = 0
@@ -71,6 +74,7 @@ def main() -> None:
         count += 1
         name = str(count)
         ticks.publish(PolicyAction(sequence=time.monotonic_ns() - start, session=name))
+        sys.stdout.write(f"tick {count}\n")
         if count % EVERY == 0:
 
             def done(future: Reply) -> None:
@@ -78,15 +82,17 @@ def main() -> None:
                 if response is None or not response.success or response.message != name:
                     raise RuntimeError("wrong peer response")
                 sys.stdout.write(f"verified {name}\n")
-                sys.stdout.flush()
 
             client.call_async(RunScript.Request(name=name)).add_done_callback(done)
 
     node.create_timer(PERIOD, tick)
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
     try:
         while node.get_parameter("level").value != STOP:
-            rclpy.spin_once(node)
+            executor.spin_once()
     finally:
+        executor.shutdown()
         node.destroy_node()
         rclpy.shutdown()
 
