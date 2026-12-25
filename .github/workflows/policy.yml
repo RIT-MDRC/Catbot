@@ -100,3 +100,16 @@ jobs:
           python3 -m unittest discover -s benchmarks/ros
           python3 -m unittest discover -s benchmarks/description
           ITERATIONS=5 ROUNDS=2 ./benchmarks/description/run.sh
+  rust-dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize pinned description and audit policy
+        run: git submodule update --init external/catbot-common
+      - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Check locked advisories, licenses, bans and sources
+        working-directory: rust
+        run: cargo deny --locked check --config ../external/catbot-common/rust/deny.toml advisories licenses bans sources

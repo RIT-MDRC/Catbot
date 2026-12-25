@@ -50,3 +50,12 @@ first direct device adapter lands. Record the asset, revision, comparison
 and outcome at that point. Offline fixtures alone cannot certify these.
 Require behavior, parity and negative controls now. Establish numerical
 coverage floors after measuring representative Rust branches.
+
+
+## Mandatory dependency audit
+
+From this workspace run `cargo deny --locked check --config ../external/catbot-common/rust/deny.toml advisories licenses bans sources`
+with cargo-deny 0.22.3. CI fails on vulnerabilities, yanked versions,
+unapproved licenses or sources, duplicate versions, wildcard registry
+dependencies and Tokio. Local path dependencies are permitted. Review
+new exceptions in the common policy together with the affected lockfiles.
