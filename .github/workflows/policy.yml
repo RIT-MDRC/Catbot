@@ -112,4 +112,4 @@ jobs:
           tool: cargo-deny@0.22.3
       - name: Check locked advisories, licenses, bans and sources
         working-directory: rust
-        run: cargo deny --locked check --config ../external/catbot-common/rust/deny.toml advisories licenses bans sources
+        run: cargo deny --locked --config ../external/catbot-common/rust/deny.toml check advisories licenses bans sources

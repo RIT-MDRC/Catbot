@@ -54,7 +54,7 @@ coverage floors after measuring representative Rust branches.
 
 ## Mandatory dependency audit
 
-From this workspace run `cargo deny --locked check --config ../external/catbot-common/rust/deny.toml advisories licenses bans sources`
+From this workspace run `cargo deny --locked --config ../external/catbot-common/rust/deny.toml check advisories licenses bans sources`
 with cargo-deny 0.22.3. CI fails on vulnerabilities, yanked versions,
 unapproved licenses or sources, duplicate versions, wildcard registry
 dependencies and Tokio. Local path dependencies are permitted. Review
