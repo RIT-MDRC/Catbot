@@ -22,6 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 forwarded: valid,
             })
             .expect("ack");
+            println!("ack {}", m.sequence);
         },
     )?;
     let status = node.create_publisher::<PolicyActionAck>(
@@ -75,6 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ..Default::default()
             })
             .expect("tick");
+        println!("tick {count}");
         if count % 10 == 0 {
             let name = count.to_string();
             drop(

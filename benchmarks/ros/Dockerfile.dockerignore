@@ -1,0 +1,7 @@
+**
+!external/catbot-common/src/catbot_interfaces/**
+!benchmarks/ros/*.py
+!benchmarks/ros/run.sh
+!benchmarks/ros/probe/Cargo.*
+!benchmarks/ros/probe/package.xml
+!benchmarks/ros/probe/src/**

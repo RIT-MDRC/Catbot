@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import uuid
 from collections.abc import Callable
 from importlib import import_module
@@ -12,7 +13,7 @@ from pathlib import Path
 from time import monotonic_ns as now
 
 import rclpy
-from metrics import DEFINITIONS, PERIOD_NS, summarize
+from metrics import DEFINITIONS, PERIOD_NS, next_deadline, summarize, trace_delivery
 from peer import (
     BEST,
     EVERY,
@@ -24,13 +25,22 @@ from peer import (
     RunScript,
     echo,
 )
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
+from rclpy.qos import QoSProfile
 
 SetParameters = import_module("rcl_interfaces.srv").SetParameters
 get_message = import_module("rosidl_runtime_py.utilities").get_message
 Parameter = get_message("rcl_interfaces/msg/Parameter")
 ParameterValue = get_message("rcl_interfaces/msg/ParameterValue")
 ParameterType = get_message("rcl_interfaces/msg/ParameterType")
+
+
+class Driver(Node):
+    def __init__(self) -> None:
+        super().__init__("probe_driver")
+        self.runner = SingleThreadedExecutor()
+        self.runner.add_node(self)
 
 
 def resources(pid: int) -> tuple[float, float]:
@@ -43,7 +53,7 @@ def resources(pid: int) -> tuple[float, float]:
 
 
 def configure(
-    node: Node,
+    node: Driver,
     child: subprocess.Popen,
     locals_ready: Callable[[], bool],
     data: dict,
@@ -56,7 +66,7 @@ def configure(
         while not predicate():
             if child.poll() is not None or now() > deadline:
                 raise RuntimeError("child exited or ROS timeout")
-            rclpy.spin_once(node, timeout_sec=0.02)
+            node.runner.spin_once(timeout_sec=0.02)
 
     wait(lambda: params.service_is_ready() and locals_ready())
 
@@ -95,10 +105,10 @@ def configure(
 
 
 def window(
-    node: Node,
+    node: Driver,
     data: dict,
     duration: int,
-    send: Callable[[int], None],
+    send: Callable[[int], int],
     active: bool,
 ) -> None:
     seq = 0 if active else 1_000_000_000
@@ -108,19 +118,19 @@ def window(
     end = start + duration * 10**9
     while (current := now()) < end:
         if current >= due:
-            send(seq)
+            sent = send(seq)
             if active and seq % EVERY == 0:
                 data["rss_mib"].append(resources(data["pid"])[1])
             seq += 1
-            due += PERIOD_NS * max(1, 1 + (current - due) // PERIOD_NS)
-        rclpy.spin_once(node, timeout_sec=max(0, min(end, due) - now()) / 1e9)
+            due = next_deadline(due, sent)
+        node.runner.spin_once(timeout_sec=max(0, min(end, due) - now()) / 1e9)
     data["cpu_percent"] = (
         100 * (resources(data["pid"])[0] - cpu) / ((now() - start) / 1e9)
     )
 
 
 def exercise(
-    node: Node, child: subprocess.Popen, data: dict, args: argparse.Namespace
+    node: Driver, child: subprocess.Popen, data: dict, args: argparse.Namespace
 ) -> None:
     session = uuid.uuid4().hex
     active = False
@@ -142,8 +152,9 @@ def exercise(
             data["action"][seq] = now() - data["sent"][seq]
 
     node.create_service(RunScript, PREFIX + "peer", peer)
-    node.create_subscription(PolicyAction, PREFIX + "tick", tick, BEST)
-    node.create_subscription(PolicyActionAck, PREFIX + "ack", ack, 1)
+    ticks = QoSProfile(depth=args.receive_depth, reliability=BEST.reliability)
+    node.create_subscription(PolicyAction, PREFIX + "tick", tick, ticks)
+    node.create_subscription(PolicyActionAck, PREFIX + "ack", ack, args.receive_depth)
     pub = node.create_publisher(PolicyAction, PREFIX + "action", 1)
     client = node.create_client(RunScript, PREFIX + "echo")
 
@@ -162,12 +173,13 @@ def exercise(
         levels=levels,
     )
 
-    def send(seq: int) -> None:
+    def send(seq: int) -> int:
         msg = PolicyAction(sequence=seq, session=session)
         msg.command.actuator_names = [f"axis{i}" for i in range(12)]
         msg.command.positions_degrees = [float(seq)] * 12
+        sent = now()
         if active:
-            data["sent"][seq] = now()
+            data["sent"][seq] = sent
         pub.publish(msg)
         if seq % EVERY == 0:
             measured = active
@@ -183,6 +195,7 @@ def exercise(
                     data["service"][seq] = now() - data["calls"][seq]
 
             future.add_done_callback(received)
+        return sent
 
     window(node, data, args.warmup, send, False)
     active = True
@@ -192,11 +205,11 @@ def exercise(
 
 
 def finish(
-    node: Node, child: subprocess.Popen, set_level: Callable[[int], bool], data: dict
+    node: Driver, child: subprocess.Popen, set_level: Callable[[int], bool], data: dict
 ) -> None:
     drain = now() + 500_000_000
     while now() < drain:
-        rclpy.spin_once(node, timeout_sec=0.01)
+        node.runner.spin_once(timeout_sec=0.01)
     # Stop via the validated parameter. A normal exit is also required.
     stopped = set_level(2)
     data["exit_code"] = child.wait(timeout=5)
@@ -208,10 +221,10 @@ def run(label: str, args: argparse.Namespace, report: dict) -> None:
     data.update({k: {} for k in ("action", "service", "sent", "calls", "checks")})
     data["expected"] = args.seconds * 10**9 // PERIOD_NS
     report[label] = data
-    node = Node("probe_driver")
+    node = Driver()
     log = Path("results") / (label + ".log")
     try:
-        with log.open("w") as output:
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as output:
             data["launch_ns"] = now()
             process = (
                 subprocess.Popen(["/usr/bin/python3", "peer.py"], stdout=output)
@@ -229,6 +242,9 @@ def run(label: str, args: argparse.Namespace, report: dict) -> None:
                     exercise(node, child, data, args)
                 finally:
                     child.kill()
+                    output.seek(0)
+                    log.write_text(output.read(), encoding="utf-8")
+        data["delivery"] = trace_delivery(data, log.read_text().splitlines())
         data["verified"] = [
             int(line.split()[1])
             for line in log.read_text(encoding="utf-8").splitlines()
@@ -236,6 +252,7 @@ def run(label: str, args: argparse.Namespace, report: dict) -> None:
         ]
         data["summary"] = summarize(data)
     finally:
+        node.runner.shutdown()
         node.destroy_node()
 
 
@@ -243,6 +260,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--warmup", type=int, default=5)
+    parser.add_argument("--receive-depth", type=int, choices=(1, 10), default=1)
     args = parser.parse_args()
     if args.seconds < 1 or args.warmup < 0:
         parser.error("seconds >=1 and warmup >=0 required")

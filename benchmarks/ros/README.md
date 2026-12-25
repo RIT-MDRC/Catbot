@@ -1,4 +1,21 @@
-# Phase 0 Pi-only ROS probe
+# Phase 0 ROS probe
+
+## Local ARM64 Linux test
+
+Start Docker Desktop and initialize the Catbot common submodule. From the
+Catbot root run:
+
+```bash
+./benchmarks/ros/local.sh --warmup 5 --seconds 60
+```
+
+The build downloads dependencies and compiles the real interfaces and Rust
+node in ROS Humble on Ubuntu 22.04. The test runs with only loopback networking
+and writes to `benchmarks/ros/results/local/`. Require exit 0 and
+`report.json` with `pass: true`. Each invocation replaces the local report.
+Timing reflects the Docker VM. Pi performance, Orin and CAN remain separate.
+
+## Native Pi test
 
 Run from a clean Ubuntu ROS 2 Humble shell on the Pi with the Catbot common
 submodule initialized. Use system Python 3.10 with rclpy, rosidl_runtime_py,
@@ -11,7 +28,7 @@ network access. Run one experiment at a time.
 From the Catbot root:
 
 ```bash
-./experiments/rust_probe/run.sh --warmup 5 --seconds 60
+./benchmarks/ros/run.sh --warmup 5 --seconds 60
 ```
 
 The script builds interface generators and Catbot interfaces in this directory,
@@ -36,3 +53,20 @@ This tests the ROS mechanisms needed for the port. Production PolicyAction-to-CA
 latency, real supervisor and Foundation timing, and cross compilation are outside
 this experiment. Offline verdict tests run from here with
 `python3 -m unittest test_metrics`. They do not write benchmark results.
+
+### Diagnosing gaps
+
+The driver keeps a 20 ms schedule and skips a slot if it would follow a late
+send by less than 10 ms. The original 90% send floor and zero-gap checks still
+apply. Both nodes log sequence IDs after successful publish calls. The driver
+captures stdout in a temporary file and copies it to results after each run.
+In a completed report, `delivery` lists missing sequences by last evidence.
+A published but unseen message could have been lost in transport, overwritten
+in a depth-one queue, or missed by the driver. A missing ACK publication
+does not establish that the sender failed to send. Timer gaps cover only the
+interval between the first and last observed ticks.
+
+For a diagnostic control, append `--receive-depth 10` to the local command.
+Only the driver's ACK and tick subscriptions change. Both node publishers
+and action subscriptions still use depth one. Compare `settings.receive_depth`
+before comparing reports. Save the default report before running the control.
