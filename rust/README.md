@@ -17,10 +17,13 @@ Foundation tuning is per actuator and group, and its log path is declared
 separately from read-only hardware and timing parameters.
 
 Replay traces list calls in order with explicit monotonic seconds and
-[result, mode, reason, last_rejection] after each call. Python replays
-these today. Phase 2 must apply identical inputs to its gate and compare
-every event before ROS shadow testing. Fail on a missing, extra, reordered
-or unequal event. Shadow nodes may only publish in an isolated namespace.
+[result, mode, reason, last_rejection] after each call. The Python contract test and
+`cargo test --locked -p pi_supervisor` replay the same ordered events and
+compare each field. The Rust gate takes monotonic seconds from its caller.
+Only a true action result permits forwarding. The caller remains responsible
+for verifying hardware readiness before calling ready. This library has no
+ROS adapter yet and does not change the running Python supervisor.
+Shadow nodes may only publish in an isolated namespace.
 The common parity suite separately compares Python and Rust description
 results including canonical digest, actuator order and device order.
 
