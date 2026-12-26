@@ -21,8 +21,11 @@ Replay traces list calls in order with explicit monotonic seconds and
 `cargo test --locked -p pi_supervisor` replay the same ordered events and
 compare each field. The Rust gate takes monotonic seconds from its caller.
 Only a true action result permits forwarding. The caller remains responsible
-for verifying hardware readiness before calling ready. This library has no
-ROS adapter yet and does not change the running Python supervisor.
+for verifying hardware readiness before calling ready. The higher-level
+`policy::Supervisor` checks fresh Foundation feedback at the final forwarding
+boundary and ties startup to a verified new session and measured pose.
+The [ROS shadow](../benchmarks/ros/README.md#phase-2-supervisor-shadow)
+uses this library without changing the running Python supervisor.
 Shadow nodes may only publish in an isolated namespace.
 The common parity suite separately compares Python and Rust description
 results including canonical digest, actuator order and device order.

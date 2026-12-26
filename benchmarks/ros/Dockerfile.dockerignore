@@ -5,3 +5,7 @@
 !benchmarks/ros/probe/Cargo.*
 !benchmarks/ros/probe/package.xml
 !benchmarks/ros/probe/src/**
+
+!rust/Cargo.toml
+!rust/supervisor/Cargo.toml
+!rust/supervisor/src/**

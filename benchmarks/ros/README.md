@@ -70,3 +70,25 @@ For a diagnostic control, append `--receive-depth 10` to the local command.
 Only the driver's ACK and tick subscriptions change. Both node publishers
 and action subscriptions still use depth one. Compare `settings.receive_depth`
 before comparing reports. Save the default report before running the control.
+
+## Phase 2 supervisor shadow
+
+Run `./benchmarks/ros/shadow.sh` from the repository root with ARM64 Docker.
+The isolated Humble fixture supplies one synthetic axis, two peer sessions,
+a measured-pose hold, a running action and an emergency. It checks every
+acknowledgement, both position outputs and the final emergency mode. The
+fixture requires loopback-only ROS in a Docker container without network
+routes. Never run the synthetic publishers on the robot.
+
+The `supervisor_shadow` binary uses the probe's separate ROS build and lock.
+Set `CATBOT_SHADOW_AXES` to the comma-separated actuator roster. A single
+rclrs worker handles callbacks and a 20 ms timer. It reads body feedback,
+Python health samples, probe IDs, Orin heartbeats and actions. It compares
+ordered Python and Rust acknowledgements on stderr with a bounded backlog.
+Outputs and trigger services use the `/shadow` prefix. Explicitly mirror
+run, idle, policy_stop and emergency requests there. The shadow assumes
+job acceptance locally and never contacts motor or job services.
+
+This test exercises transport and the policy path with synthetic inputs.
+Full status, parameters, scripts, manual control and recovery services still
+need live-adapter parity. The smoke test does not measure Pi performance.
