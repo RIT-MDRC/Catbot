@@ -14,6 +14,7 @@ pub enum Operation {
     Cycle(u8),
     Ready,
     Clear,
+    FaultStop,
     Position { degrees: f64, armed: bool },
     Settled(f64),
     Cap { speed: f64, acceleration: f64 },
@@ -46,6 +47,49 @@ impl Plan {
             axes: axes.iter().map(|s| (*s).to_owned()).collect(),
             timeout,
         });
+    }
+    pub(crate) fn configure(mut self, s: &crate::settings::Settings) -> Self {
+        for step in &mut self.0 {
+            step.timeout = match &mut step.op {
+                Operation::WaitState(1) if !step.axes.is_empty() => s.homing_timeout_seconds,
+                Operation::WaitState(_) => s.state_transition_timeout_seconds,
+                Operation::Ready if step.timeout > 3. => s.zero_ready_timeout_seconds,
+                Operation::Ready => s.arm_timeout_seconds,
+                Operation::Clear => s.clear_errors_timeout_seconds,
+                Operation::Cycle(3) => s.calibration_timeout_seconds,
+                Operation::Cycle(_) => s.homing_timeout_seconds,
+                Operation::Prompt(_) => s.operator_timeout_seconds,
+                Operation::Job("start" | "restart") => s.job_restart_timeout_seconds,
+                Operation::Job("stop") | Operation::Stopped => s.policy_stop_timeout_seconds,
+                Operation::Health => s.health_wait_timeout_seconds,
+                Operation::Link | Operation::PolicyReady | Operation::Preflight => {
+                    s.policy_startup_timeout_seconds
+                }
+                Operation::Cap {
+                    speed,
+                    acceleration,
+                } => {
+                    *speed = s.calibration_speed_cap_motor_turns_s;
+                    *acceleration = s.calibration_accel_cap_motor_turns_s2;
+                    s.script_step_timeout_seconds
+                }
+                Operation::Position { degrees, .. } => {
+                    if *degrees != 0. {
+                        *degrees = s.front_flexion_clearance_degrees;
+                    }
+                    s.script_step_timeout_seconds
+                }
+                Operation::Settled(degrees) => {
+                    if *degrees != 0. {
+                        *degrees = s.front_flexion_clearance_degrees;
+                    }
+                    s.position_move_timeout_seconds
+                }
+                Operation::Delay => s.homing_delay_seconds,
+                _ => s.script_step_timeout_seconds,
+            }
+        }
+        self
     }
     fn idle(&mut self) {
         self.push(Operation::Motor("idle"), &[], 3.);
@@ -241,6 +285,8 @@ pub struct Dispatch {
 pub struct Runner {
     queue: VecDeque<Step>,
     id: u64,
+    index: u32,
+    deferred: bool,
     deadline: Option<f64>,
     error: Option<String>,
     started: BTreeSet<String>,
@@ -255,7 +301,13 @@ impl Runner {
         self.started.clear();
         self.error = None;
     }
+    #[must_use]
+    pub const fn index(&self) -> u32 {
+        self.index
+    }
     pub fn start(&mut self, plan: Plan) {
+        self.index = 0;
+        self.deferred = false;
         let carried = self
             .queue
             .drain(..)
@@ -286,6 +338,11 @@ impl Runner {
             self.error.as_deref()
         }
     }
+    pub(crate) fn defer(&mut self, id: u64) {
+        if id == self.id && self.deadline.is_some() {
+            self.deferred = true;
+        }
+    }
     pub fn tick(&mut self, now: f64) -> Option<Dispatch> {
         let step = self.queue.front()?;
         if let Some(end) = self.deadline {
@@ -295,9 +352,15 @@ impl Runner {
                 } else {
                     self.fail(format!("Script step timed out: {}", step.op.label()));
                 }
+            } else if std::mem::take(&mut self.deferred) {
+                return Some(Dispatch {
+                    id: self.id,
+                    step: step.clone(),
+                });
             }
             return None;
         }
+        self.deferred = false;
         if matches!(step.op, Operation::State(_)) {
             self.started.clear();
         }
@@ -313,6 +376,7 @@ impl Runner {
     }
     fn advance(&mut self) {
         self.queue.pop_front();
+        self.index = self.index.saturating_add(1);
         self.deadline = None;
     }
     fn fail(&mut self, reason: String) {
@@ -341,6 +405,7 @@ impl Runner {
                         | Operation::Settled(_)
                         | Operation::WaitState(_)
                         | Operation::Clear
+                        | Operation::FaultStop
                         | Operation::Ready
                         | Operation::Health
                         | Operation::Stopped
@@ -394,6 +459,9 @@ impl Runner {
                             .get(n)
                             .is_some_and(|a| a.heartbeat && a.state == state)
                     })
+            }
+            Operation::FaultStop => {
+                body_ok(|a| a.heartbeat && (a.state == 1 || (a.state == 8 && a.ready)))
             }
             Operation::Clear => body_ok(|a| a.heartbeat && a.errors[0].0 == 0),
             Operation::Ready => body_ok(|a| a.heartbeat && a.state == 8 && a.ready && !a.faulted()),
@@ -475,13 +543,15 @@ impl Operation {
             Self::WaitState(_) => "wait_state ".into(),
             Self::Cycle(_) => "wait_cycle ".into(),
             Self::Ready => "wait_ready ".into(),
+            Self::FaultStop => "wait_fault_stop ".into(),
             Self::Clear => "wait_clear ".into(),
+            Self::Position { armed: true, .. } => "position_armed ".into(),
             Self::Position { .. } => "position ".into(),
             Self::Settled(_) => "wait_position ".into(),
             Self::Cap { .. } => "motor trajectory_cap".into(),
             Self::Restore => "motor trajectory_default".into(),
             Self::Delay => "delay ".into(),
-            Self::Prompt(_) => "operator ".into(),
+            Self::Prompt(text) => format!("wait_operator {text}"),
             Self::Health => "wait_health ".into(),
             Self::Stopped => "wait_policy_stopped ".into(),
             Self::Preflight => "wait_preflight ".into(),
@@ -496,4 +566,41 @@ pub(crate) fn emergency_plan() -> Plan {
     p.push(Operation::Motor("emergency"), &[], 3.);
     p.push(Operation::WaitState(1), &[], 3.);
     p
+}
+
+pub(crate) fn stop_plan(hold: bool) -> Plan {
+    if !hold {
+        return emergency_plan();
+    }
+    let mut p = Plan::default();
+    p.push(Operation::Motor("fault_stop"), &[], 3.);
+    p.push(Operation::FaultStop, &[], 3.);
+    p
+}
+pub(crate) fn boot_plan() -> Plan {
+    let mut p = Plan::default();
+    p.idle();
+    p
+}
+#[must_use]
+pub fn registry() -> Vec<String> {
+    let mut names: Vec<_> = [
+        "startup",
+        "shutdown",
+        "restart_policy",
+        "home",
+        "calibrate",
+        "full_calibrate",
+        "clear_errors",
+        "sample_home",
+        "sample_calibrate",
+        "home_robot",
+        "zero_all",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    names.extend(LEGS.iter().chain(ABD).map(|axis| format!("zero_{axis}")));
+    names.sort();
+    names
 }

@@ -92,3 +92,19 @@ job acceptance locally and never contacts motor or job services.
 This test exercises transport and the policy path with synthetic inputs.
 Full status, parameters, scripts, manual control and recovery services still
 need live-adapter parity. The smoke test does not measure Pi performance.
+
+## Paired supervisor test
+
+Run `./benchmarks/ros/parity.sh` from the repository root with ARM64
+Docker support. This builds the shadow image and the actual ROS adapter.
+Reuse those images with `PARITY_SAMPLES=1000 ./benchmarks/ros/parity.sh --no-build`
+only when the compiled sources are unchanged.
+
+The isolated container runs Python and a remapped Rust supervisor under
+/shadow with separate synthetic devices and fixed sysfs readings. It checks
+the ROS graph, parameters, policy acknowledgements, homing, manual control,
+emergency, reboot, loss and resumption of Foundation feedback, recovery and
+shutdown. A mismatch fails the run. Each successful run writes
+`results/parity.*/parity.json`. Timing measures status timestamp jitter
+and action-to-ack round trips in the container. These are diagnostic
+measurements. Physical Pi timing and a real device restart remain separate.

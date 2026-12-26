@@ -295,14 +295,14 @@ fn stale_or_wrong_state_cannot_complete_a_wait() -> Result<(), String> {
     assert!(s.script_tick(0.2, &f).is_none());
     let mut stopped = local(0.);
     stopped.body.get_mut("flk").ok_or("axis")?.state = 1;
-    assert!(s.script_tick(0.7, &stopped).is_none());
-    assert!(s.script_tick(0.8, &stopped).is_none());
+    assert_eq!(
+        s.script_tick(0.7, &stopped).ok_or("missing stop")?.step.op,
+        Operation::Motor("emergency")
+    );
+    assert_eq!(s.gate().mode(), Mode::Emergency);
     stopped.body_at = Some(0.9);
     assert!(s.script_tick(0.9, &stopped).is_none());
-    assert_eq!(
-        s.script_tick(1., &stopped).ok_or("clear")?.step.op,
-        Operation::Motor("clear_errors")
-    );
+    assert_eq!(s.gate().mode(), Mode::Emergency);
     Ok(())
 }
 
@@ -327,5 +327,40 @@ fn delayed_and_disconnected_restart_callbacks_are_nonblocking() -> Result<(), St
     ));
     assert_eq!(other.gate().mode(), Mode::Holding);
     assert_eq!(other.startup_error(), "Orin job service unavailable");
+    Ok(())
+}
+
+#[test]
+fn service_discovery_retries_keep_original_budget() -> Result<(), String> {
+    use pi_supervisor::settings::Settings;
+    for ready in [false, true] {
+        let mut s = Supervisor::boot(
+            vec!["flk".into()],
+            Settings {
+                script_step_timeout_seconds: 1.,
+                ..Settings::default()
+            },
+            100,
+        )?;
+        let mut f = local(0.);
+        f.body.get_mut("flk").ok_or("missing")?.state = 1;
+        let first = s.script_tick(0., &f).ok_or("boot idle")?;
+        assert_eq!(first.step.op, Operation::Motor("idle"));
+        s.defer_dispatch(first.id);
+        let retry = s.script_tick(0.9, &f).ok_or("retry")?;
+        assert_eq!(retry.id, first.id);
+        if ready {
+            assert!(s.script_reply(retry.id, 0.91, Ok(())));
+            f.body_at = Some(0.95);
+            s.script_tick(0.96, &f);
+            s.script_tick(1., &f);
+            assert_eq!(s.gate().mode(), Mode::Idle);
+        } else {
+            s.defer_dispatch(retry.id);
+            s.script_tick(1., &f);
+            assert_eq!(s.gate().mode(), Mode::Emergency);
+            assert!(!s.script_reply(retry.id, 1.01, Ok(())));
+        }
+    }
     Ok(())
 }

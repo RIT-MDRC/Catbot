@@ -43,6 +43,11 @@ impl Default for Manual {
     }
 }
 impl Manual {
+    pub(crate) fn configure(&mut self, s: &crate::settings::Settings) {
+        self.drag = s.manual_drag_timeout;
+        self.move_timeout = s.manual_move_timeout_seconds;
+        self.limits_timeout = s.manual_limits_timeout_seconds;
+    }
     /// # Errors
     /// Rejects invalid live updates without changing the current timeout.
     pub fn set_drag_timeout(&mut self, value: f64) -> Result<(), &'static str> {

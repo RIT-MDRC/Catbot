@@ -3,9 +3,28 @@
 Use this workspace for Pi crates. The dependency path follows the Catbot
 gitlink. Run Cargo from this directory. The common workspace only owns
 description logic. Both roots carry COLCON_IGNORE and sit outside src.
-Existing Python and Orin builds therefore need no Rust tools. Future
-ament_cargo node adapters belong in src and must use the Pi workspace
-and its lockfile. Keep launch files in Python. No Rust node ships here.
+Existing Python and Orin builds therefore need no Rust tools. The opt-in
+[supervisor adapter](ros/) has its own locked Cargo workspace because
+ros-env generates bindings from the sourced ROS overlay. The adapter
+depends on the same local pi_supervisor library tested here.
+
+For Humble, source the ROS installation and the overlay containing
+rosidl_generator_rs and generated catbot_interfaces. With colcon-cargo,
+colcon-ros-cargo and cargo-ament-build installed, run from the repo root
+
+```sh
+colcon build --base-paths rust/ros --cargo-args " --release" " --locked"
+source install/setup.bash
+```
+
+The Pi launch file defaults to supervisor_backend:=python. Select
+supervisor_backend:=rust only in a prepared test environment. Stop the
+active launch before relaunching with Python for rollback. Never run
+two supervisors on the robot command namespace. The adapter still
+requires Pi timing validation and dependency review before deployment.
+The shared cargo-deny policy flags transitive Tokio, duplicate versions
+and ISC licenses in the ROS lockfile. Control uses standard threads
+and bounded channels.
 
 The authoritative fixture is ../tests/fixtures/contract.json under pi_ros.
 Each endpoint is [role, package/type, QoS]. Topic QoS is KEEP_LAST with

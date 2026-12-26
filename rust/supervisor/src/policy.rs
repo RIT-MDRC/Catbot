@@ -60,6 +60,9 @@ pub struct Supervisor {
     manual: Manual,
     runner: crate::scripts::Runner,
     script: String,
+    settings: crate::settings::Settings,
+    hold: bool,
+    epoch: u64,
 }
 impl Supervisor {
     /// # Errors
@@ -94,6 +97,9 @@ impl Supervisor {
             manual: Manual::default(),
             runner: crate::scripts::Runner::default(),
             script: String::new(),
+            settings: crate::settings::Settings::default(),
+            hold: false,
+            epoch: 0,
         })
     }
     #[must_use]
@@ -161,14 +167,90 @@ impl Supervisor {
         }
     }
     pub fn emergency(&mut self, reason: &str) {
+        self.trip(reason, false);
+    }
+    fn trip(&mut self, reason: &str, hold: bool) {
+        self.hold = hold && (self.gate.mode != Mode::Emergency || self.hold);
+        self.epoch += 1;
         if self.pending.take().is_some() {
             reason.clone_into(&mut self.startup_error);
         }
         self.manual.cancel();
-        self.runner.start(crate::scripts::emergency_plan());
-        "emergency".clone_into(&mut self.script);
+        self.retry_stop();
         self.recovery.start(reason);
         self.gate.emergency(reason);
+    }
+    pub fn retry_stop(&mut self) {
+        if self.gate.mode == Mode::Shutdown {
+            self.hold = false;
+        }
+        self.runner
+            .start(crate::scripts::stop_plan(self.hold).configure(&self.settings));
+        "emergency".clone_into(&mut self.script);
+    }
+    /// # Errors
+    /// Rejects missing or invalid thresholds before creating any ROS endpoints.
+    pub fn boot(
+        names: Vec<String>,
+        s: crate::settings::Settings,
+        probe_seed: u64,
+    ) -> Result<Self, &'static str> {
+        let mut this = Self::new(
+            names,
+            Limits {
+                action_age: s.action_age,
+                heartbeat_age: s.heartbeat_age,
+                max_rtt: s.max_rtt,
+                max_jitter: s.max_jitter,
+                freshness_window: s.freshness_latch_seconds,
+            },
+            Thresholds {
+                health_period: s.health_period_seconds,
+                max_temperature: s.max_temperature_c,
+                body_timeout: s.body_timeout,
+                position_tolerance: s.position_tolerance_degrees,
+                velocity_tolerance: s.velocity_tolerance_degrees_s,
+            },
+        )?;
+        this.gate.mode = Mode::Boot;
+        this.gate.probe_id = probe_seed;
+        this.manual.configure(&s);
+        this.runner.start(crate::scripts::boot_plan().configure(&s));
+        this.script = "boot".into();
+        this.settings = s;
+        Ok(this)
+    }
+    #[must_use]
+    pub const fn epoch(&self) -> u64 {
+        self.epoch
+    }
+    #[must_use]
+    pub const fn holding_healthy(&self) -> bool {
+        self.hold
+    }
+    #[must_use]
+    pub const fn enabling(&self) -> bool {
+        self.pending.is_some()
+    }
+    #[must_use]
+    pub fn script_status(&self) -> (&str, u32, &str) {
+        (
+            &self.script,
+            self.runner.index(),
+            self.runner.error().unwrap_or_default(),
+        )
+    }
+    #[must_use]
+    pub fn link_metrics(&self) -> (Option<f64>, f64) {
+        (
+            self.gate.peer.echo.map(|(_, rtt)| rtt),
+            self.gate.peer.jitter,
+        )
+    }
+    /// # Errors
+    /// Reports the first current hardware readiness fault.
+    pub fn readiness(&self, now: f64, f: &Feedback) -> Result<(), Fault> {
+        f.local(&self.names, now, self.thresholds, true)
     }
     /// Call only after the matching Foundation recovery has completed.
     pub fn recovered(&mut self) -> bool {
@@ -176,6 +258,7 @@ impl Supervisor {
             return false;
         }
         self.script.clear();
+        self.hold = false;
         self.runner.cancel();
         self.report = Report::default();
         self.recovery = HeartbeatRecovery::default();
@@ -191,7 +274,9 @@ impl Supervisor {
         let stopped = self.gate.mode == Mode::Emergency
             && service_ready_and_idle
             && f.local(&self.names, now, self.thresholds, false).is_ok()
-            && f.body.values().all(|a| a.state == 1);
+            && f.body
+                .values()
+                .all(|a| a.state == 1 || (self.hold && a.state == 8 && a.ready));
         let link = stopped && self.gate.check(now, false);
         self.recovery.eligible(
             now,
@@ -226,8 +311,12 @@ impl Supervisor {
         self.pending = Some(Pending {
             previous: self.gate.peer.session.clone(),
             stage: Stage::Link,
-            deadline: now + 60.,
-            end: now + 120.,
+            deadline: now
+                + self
+                    .settings
+                    .policy_link_timeout_seconds
+                    .min(self.settings.policy_startup_timeout_seconds),
+            end: now + self.settings.policy_startup_timeout_seconds,
             detail: String::new(),
         });
         self.gate.mode = Mode::Boot;
@@ -260,7 +349,9 @@ impl Supervisor {
     }
     /// Returns a single dispatch token. Completion must echo this token.
     pub fn tick(&mut self, now: f64, f: &Feedback, jobs_ready: bool) -> Option<Restart> {
-        self.manual.tick(now, f, self.thresholds);
+        for name in self.manual.tick(now, f, self.thresholds) {
+            eprintln!("Manual move timed out: {name}");
+        }
         if self.expired(now) {
             return None;
         }
@@ -300,12 +391,18 @@ impl Supervisor {
             } else {
                 p.stage = Stage::Job;
                 p.detail.clear();
-                p.deadline = p.end.min(now + 30.);
+                p.deadline = p.end.min(now + self.settings.policy_job_timeout_seconds);
                 return Some(Restart(self.generation));
             };
         } else if matches!(self.gate.mode, Mode::Ready | Mode::Running | Mode::Holding) {
             if let Err(e) = f.local(&self.names, now, self.thresholds, true) {
-                self.emergency(&e.status());
+                // The Python holding path checks homing feedback before readiness.
+                let reason = if self.gate.mode == Mode::Holding && e == Fault::StaleBody {
+                    "Homing requires fresh Foundation state".into()
+                } else {
+                    e.status()
+                };
+                self.trip(&reason, f.system(now, self.thresholds).is_ok());
             } else if self.gate.mode != Mode::Holding {
                 self.gate.check(now, true);
                 self.promote_degraded();
@@ -378,7 +475,7 @@ impl Supervisor {
             return false;
         }
         if let Err(e) = f.local(&self.names, now, self.thresholds, true) {
-            self.emergency(&e.status());
+            self.trip(&e.status(), f.system(now, self.thresholds).is_ok());
             return false;
         }
         if activate {
@@ -461,15 +558,35 @@ impl Supervisor {
             }
             self.gate.mode = Mode::Boot;
         }
-        self.runner.start(steps);
+        self.runner.start(steps.configure(&self.settings));
         name.clone_into(&mut self.script);
         Ok(())
+    }
+    /// Record short calibration and homing transitions between control ticks.
+    pub fn observe_body(&mut self, now: f64, f: &Feedback) {
+        self.runner.observe(now, f, self.thresholds);
     }
     /// Poll once per tick. Service completions must echo the dispatch ID.
     pub fn script_tick(&mut self, now: f64, f: &Feedback) -> Option<crate::scripts::Dispatch> {
         use crate::scripts::Operation;
+        let local_script = !matches!(
+            self.script.as_str(),
+            "" | "boot" | "emergency" | "shutdown" | "startup" | "restart_policy"
+        );
+        if let Some(reason) = (local_script || (self.gate.mode == Mode::Emergency && self.hold))
+            .then(|| f.system(now, self.thresholds).err())
+            .flatten()
+        {
+            self.emergency(&reason.status());
+        }
         if self.script.is_empty() {
             return None;
+        }
+        if let Some(e) = matches!(self.script.as_str(), "home_robot" | "zero_all")
+            .then(|| f.local(&self.names, now, self.thresholds, false).err())
+            .flatten()
+        {
+            self.trip(&e.status(), f.system(now, self.thresholds).is_ok());
         }
         self.runner.observe(now, f, self.thresholds);
         let dispatch = self.runner.tick(now);
@@ -510,11 +627,13 @@ impl Supervisor {
             if self.gate.mode != Mode::Emergency {
                 self.emergency(&e);
             }
+        } else if name == "boot" {
+            self.gate.mode = Mode::Idle;
         } else if name == "shutdown" {
             self.gate.reason = "shutdown complete".into();
         } else if name != "emergency" {
             if let Err(e) = f.local(&self.names, now, self.thresholds, true) {
-                self.emergency(&e.status());
+                self.trip(&e.status(), f.system(now, self.thresholds).is_ok());
             } else if matches!(name.as_str(), "startup" | "restart_policy") {
                 if self.gate.check(now, true) {
                     self.gate.mode = Mode::Ready;
@@ -528,6 +647,10 @@ impl Supervisor {
             }
         }
         None
+    }
+    /// Retry service discovery without extending the original deadline.
+    pub fn defer_dispatch(&mut self, id: u64) {
+        self.runner.defer(id);
     }
     pub fn script_reply(&mut self, id: u64, now: f64, result: Result<(), String>) -> bool {
         self.runner.complete(id, now, result)
