@@ -1,7 +1,8 @@
 """Definitions and verdicts shared by the report and offline checks."""
 
 import math
-from itertools import pairwise
+from itertools import pairwise, starmap
+from statistics import median
 
 PERIOD_NS = 20_000_000
 SUPERVISOR_WARMUP = 250
@@ -136,4 +137,32 @@ def supervisor_comparison(baseline: dict, candidate: dict) -> dict:
         "checks": checks,
         "python_probe": {key: reference[key] for key in keys},
         "rust_supervisor": {key: candidate[key] for key in keys},
+    }
+
+
+def repeated_comparison(trials: list[tuple[dict, dict]]) -> dict:
+    """Use median p99 across runs, preserving every individual verdict."""
+    if not trials:
+        raise ValueError("No timing trials")
+    runs = list(starmap(supervisor_comparison, trials))
+    metrics = ("jitter_ms_p99", "action_rtt_ms_p99")
+    sides = ("python_probe", "rust_supervisor")
+    medians = {
+        side: {key: median(run[side][key] for run in runs) for key in metrics}
+        for side in sides
+    }
+    valid = all(
+        all(run["checks"][key] for key in ("baseline", "backend", "delivery"))
+        and all(0 <= run[side][key] < math.inf for side in sides for key in metrics)
+        for run in runs
+    )
+    return {
+        "pass": valid
+        and all(
+            medians["rust_supervisor"][key] <= medians["python_probe"][key]
+            for key in metrics
+        ),
+        "valid": valid,
+        "median": medians,
+        "runs": runs,
     }

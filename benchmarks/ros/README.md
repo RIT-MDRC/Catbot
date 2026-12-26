@@ -140,3 +140,8 @@ including the initial measured hold and warmup, sufficient status samples
 and no regression in either p99 metric. A failing Phase 0 Rust probe is
 reported separately. The test observer buffers ten commands and statuses
 while waiting for the depth-one ACK. Production QoS is unchanged.
+
+For independent repetitions add one `--repeat report.json parity.json`
+per additional pair. The aggregate compares the median of each run's p99.
+Individual regressions remain visible in `runs`. Any invalid baseline,
+missing delivery or invalid timing sample fails the aggregate.

@@ -1,10 +1,12 @@
 """Offline checks use synthetic samples and never generate a Pi report."""
 
+import math
 import unittest
 
 from metrics import (
     PERIOD_NS,
     next_deadline,
+    repeated_comparison,
     summarize,
     supervisor_comparison,
     trace_delivery,
@@ -96,3 +98,16 @@ class Verdict(unittest.TestCase):
             assert not supervisor_comparison(baseline, {**result, key: value})["pass"]
         summary["pass"] = False
         assert not supervisor_comparison(baseline, result)["pass"]
+
+    def test_median_never_masks_lost_delivery(self) -> None:
+        summary = summarize(samples())
+        base = {"python": {"summary": summary}}
+        good = dict(summary, backend="rust", actions=50, commands=301, ticks=50)
+        slow = dict(good, action_rtt_ms_p99=42)
+        trials = [(base, good), (base, slow), (base, good)]
+        result = repeated_comparison(trials)
+        assert result["pass"]
+        assert not result["runs"][1]["pass"]
+        assert not repeated_comparison([*trials, (base, slow)])["pass"]
+        for bad in [dict(slow, commands=300), dict(slow, jitter_ms_p99=math.inf)]:
+            assert not repeated_comparison([*trials, (base, bad)])["pass"]
