@@ -3,7 +3,7 @@
 import ast
 import json
 
-from catbot_supervisor.core import ActionGate, Mode
+from catbot_supervisor.core import ActionGate, Limits, Mode
 from catbot_supervisor_pi.rpi_configuration import RPI_DEFAULTS
 from foundation.configuration import FOUNDATION_DEFAULTS, profile_hardware
 from mapping_fixture import profile_values
@@ -163,9 +163,15 @@ def contract():
     }
 
 
-def replay(events):
-    gate = ActionGate()
+def replay(events, *, include_ack=False, limits=None):
+    gate = ActionGate(limits)
+
+    def ready():
+        gate.mode = Mode.READY
+
     operations = {
+        "ready": ready,
+        "start": gate.start,
         "probe": gate.probe,
         "heartbeat": gate.heartbeat,
         "action": gate.action,
@@ -175,6 +181,8 @@ def replay(events):
     }
     for method, args in events:
         result = operations[method](*args)
+        if include_ack and method == "action":
+            result = [args[0], args[1], result]
         yield [result, gate.mode.value, gate.reason, gate.last_rejection]
 
 
@@ -203,3 +211,12 @@ def test_profile_projection_matches_pi_motor_format():
         assert "axisID" not in motor
     assert all("axis_id" in motor for motor in legacy["odrive_motor"].values())
     assert profile_hash(profile) == before
+
+
+def test_gate_boundary_replay():
+    traces = json.loads(FIXTURE.with_name("pi-boundaries.json").read_text())
+    assert len(traces) == 27
+    for trace in traces:
+        limits = Limits(max_rtt=trace.get("max_rtt", Limits().max_rtt))
+        actual = list(replay(trace["inputs"], include_ack=True, limits=limits))
+        assert actual == trace["outputs"], trace["name"]

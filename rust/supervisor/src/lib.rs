@@ -378,6 +378,7 @@ impl ActionGate {
     }
 }
 
+pub mod adapter;
 pub mod feedback;
 pub mod manual;
 pub mod policy;

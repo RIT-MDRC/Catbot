@@ -21,10 +21,7 @@ The Pi launch file defaults to supervisor_backend:=python. Select
 supervisor_backend:=rust only in a prepared test environment. Stop the
 active launch before relaunching with Python for rollback. Never run
 two supervisors on the robot command namespace. The adapter still
-requires Pi timing validation and dependency review before deployment.
-The shared cargo-deny policy flags transitive Tokio, duplicate versions
-and ISC licenses in the ROS lockfile. Control uses standard threads
-and bounded channels.
+requires hardware validation before deployment.
 
 The authoritative fixture is ../tests/fixtures/contract.json under pi_ros.
 Each endpoint is [role, package/type, QoS]. Topic QoS is KEEP_LAST with
@@ -82,6 +79,15 @@ with cargo-deny 0.22.3. CI fails on vulnerabilities, yanked versions,
 unapproved licenses or sources, duplicate versions, wildcard registry
 dependencies and Tokio. Local path dependencies are permitted. Review
 new exceptions in the common policy together with the affected lockfiles.
+
+The independently locked Humble overlay has its own proposed exception
+list in [ros/deny.toml](ros/deny.toml). Run the same four cargo-deny
+checks from ros/ with `--config deny.toml`. The scope is limited to the
+two ISC dependencies, six pinned duplicate versions and the transitive
+Tokio version through the listed upstream wrappers. rclrs uses watch
+channels for parameters. Run `./ros/check-control.sh` to reject Tokio
+runtime features. The control worker uses bounded standard-library channels.
+The shared policy and ROS-free core retain the blanket ban.
 
 ## Coverage
 

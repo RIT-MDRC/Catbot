@@ -1,4 +1,5 @@
 use super::*;
+use pi_supervisor::adapter::{deliver, readiness_reason};
 pub enum Job {
     Enable(Restart),
     Script(u64),
@@ -31,10 +32,11 @@ impl Ports {
                     operation: operation.into(),
                 },
                 move |r: SupervisorJob_Response| {
-                    let _ = tx.try_send(Reply::Job(
-                        job,
-                        if r.success { Ok(()) } else { Err(r.message) },
-                    ));
+                    deliver(
+                        &tx,
+                        Reply::Job(job, if r.success { Ok(()) } else { Err(r.message) }),
+                        |e| eprintln!("Orin job: {e}"),
+                    );
                 },
             )
             .map(drop)
@@ -67,10 +69,14 @@ impl Ports {
                 } else {
                     Err(reply.message)
                 };
-                let _ = tx.try_send(match recovery {
-                    Some(clear) => Reply::Recover(id, clear, result),
-                    None => Reply::Motor(id, result),
-                });
+                deliver(
+                    &tx,
+                    match recovery {
+                        Some(clear) => Reply::Recover(id, clear, result),
+                        None => Reply::Motor(id, result),
+                    },
+                    |e| eprintln!("motor request {id}: {e}"),
+                );
             })
             .map(drop)
             .map_err(|e| e.to_string())
@@ -147,7 +153,9 @@ impl State {
         match p
             .reboot
             .call_then(m, move |result: RebootControllers_Response| {
-                let _ = tx.try_send(Reply::Reboot(id, result));
+                deliver(&tx, Reply::Reboot(id, result), |e| {
+                    eprintln!("reboot request {id}: {e}")
+                });
             }) {
             Ok(_) => {
                 self.reboot = Some(Reboot {
@@ -448,12 +456,7 @@ impl State {
         let (heartbeat_sequence, action_sequence) = self.core.sequences();
         let (rtt, jitter) = self.core.link_metrics();
         let report = self.core.report(t);
-        let reason = self
-            .core
-            .readiness(t, &self.f)
-            .err()
-            .map(|e| e.status())
-            .unwrap_or_default();
+        let reason = readiness_reason(self.core.readiness(t, &self.f).err().as_ref());
         let mut health = self.health.clone();
         if t - health.sample_monotonic_seconds > 3. * self.cfg.s.health_period_seconds {
             health = SupervisorHealth {

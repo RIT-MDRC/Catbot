@@ -147,6 +147,8 @@ jobs:
       - name: Check locked advisories, licenses, bans and sources
         working-directory: rust
         run: cargo deny --locked --config ../external/catbot-common/rust/deny.toml check advisories licenses bans sources
-      - name: Check ROS overlay advisories and sources
+      - name: Reject Tokio runtime features in the ROS control process
+        run: ./rust/ros/check-control.sh
+      - name: Audit locked ROS overlay dependencies
         working-directory: rust/ros
-        run: cargo deny --locked --config ../../external/catbot-common/rust/deny.toml check advisories sources
+        run: cargo deny --locked --config deny.toml check advisories licenses bans sources

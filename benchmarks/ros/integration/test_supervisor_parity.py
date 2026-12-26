@@ -206,10 +206,10 @@ class Peer:
         self.actions.publish(action)
 
 
-def exercise(node):
+def exercise(node, root="", output=Path("/results/parity.json")):
     executor = SingleThreadedExecutor()
     executor.add_node(node)
-    peers = [Peer(node, p, executor) for p in ("", "/shadow")]
+    peers = [Peer(node, p, executor) for p in (root, root + "/shadow")]
 
     def spin(seconds):
         deadline = time.monotonic() + seconds
@@ -373,7 +373,7 @@ def exercise(node):
         jitter = [abs(b - a - 0.02) * 1000 for a, b in pairwise(p.ticks)]
         assert len(jitter) >= count * 0.9
         assert len(p.latencies) == count
-        timing[p.prefix or "python"] = {
+        timing[p.prefix.removeprefix(root) or "python"] = {
             f"{metric}_ms_p{percentile}": sorted(values)[
                 math.ceil(percentile * len(values) / 100) - 1
             ]
@@ -438,9 +438,7 @@ def exercise(node):
         "motor_operations": peers[0].motors,
         "matched": True,
     }
-    Path("/results/parity.json").write_text(
-        json.dumps(report, indent=2) + "\n", encoding="utf-8"
-    )
+    output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     node.get_logger().info(
         f"Matched {len(peers[0].acks)} acknowledgements, "
         f"{len(peers[0].motors)} motor operations and recovery"

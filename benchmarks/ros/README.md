@@ -108,3 +108,27 @@ shutdown. A mismatch fails the run. Each successful run writes
 `results/parity.*/parity.json`. Timing measures status timestamp jitter
 and action-to-ack round trips in the container. These are diagnostic
 measurements. Physical Pi timing and a real device restart remain separate.
+
+### Spare Pi
+
+Use a dedicated test host with a sourced Humble overlay and a working network
+interface for health telemetry. Run the original `run.sh` experiment first,
+then run the real supervisor session separately. Both use localhost DDS.
+Never run this on the active robot.
+
+```bash
+BENCH_INTERFACE=wlan0 SUPERVISOR_BINARY="$(ros2 pkg prefix catbot_supervisor_rs)/lib/catbot_supervisor_rs/catbot_supervisor_rs" ./benchmarks/ros/pi-parity.sh
+```
+
+The script creates a unique namespace, remaps every supervisor topic and
+service, and runs the paired 3,000-action workload with synthetic devices.
+The original probe uses one backend at a time, 12 positions and a separate
+service load. The paired test uses one simulated axis and two concurrent
+supervisors. Treat differences as end-to-end workload observations.
+
+For a Phase 0 comparison, run the same command separately with
+`BENCH_BACKEND=python` and `BENCH_BACKEND=rust`. This selects a single
+supervisor, warms up with 250 actions and timestamps acknowledgements in
+a dedicated executor. Each action must forward exactly once. Report both
+the measured tick count and p99 interval error alongside p99 round trip.
+Use the same Pi and load as the original probe, with no overlapping runs.

@@ -364,3 +364,26 @@ fn service_discovery_retries_keep_original_budget() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn local_telemetry_boundaries() {
+    for delta in [-0.000_001, 0., 0.000_001] {
+        for fault in [Fault::StaleBody, Fault::StaleAngles, Fault::StaleHealth] {
+            let at = 3. + delta;
+            let mut f = local(at);
+            match fault {
+                Fault::StaleBody => f.body_at = Some(2.5),
+                Fault::StaleAngles => f.positions_at = Some(2.5),
+                _ => {
+                    if let Some(h) = &mut f.health {
+                        h.at = 0.;
+                    }
+                }
+            }
+            assert_eq!(
+                f.local(&["flk".into()], at, Thresholds::default(), true),
+                if delta > 0. { Err(fault) } else { Ok(()) }
+            );
+        }
+    }
+}
