@@ -14,12 +14,17 @@ case ${PARITY_AXES:-1} in
 esac
 out=$(mktemp -d "$PWD/benchmarks/ros/results/parity.XXXXXXXX")
 echo "Supervisor comparison report in $out"
-exec docker run --rm --platform linux/arm64 --network none \
+# Stage fake telemetry in Docker storage. Some runners forbid writes under
+# /sys even with a tmpfs mount, so publish the completed fixture read-only.
+fixture=$(docker volume create)
+trap 'docker volume rm "$fixture" >/dev/null' EXIT
+docker run --rm --platform linux/arm64 --network none \
+    -v "$PWD/benchmarks/ros/fixture/class:/source:ro" -v "$fixture:/fixture" \
+    --entrypoint cp catbot-supervisor-rs:local -r /source/. /fixture/
+docker run --rm --platform linux/arm64 --network none \
     -e FIXTURE_NAMES="$names" -e PARITY_SAMPLES="${PARITY_SAMPLES:-100}" -e ROS_LOCALHOST_ONLY=1 -e ROS_DOMAIN_ID=88 \
-    -v "$out:/results" -v "$PWD:/repo:ro" --tmpfs /sys/class:rw,nosuid,nodev,noexec,size=64k \
+    -v "$out:/results" -v "$PWD:/repo:ro" -v "$fixture:/sys/class:ro" \
     --entrypoint bash catbot-supervisor-rs:local -ec '
-        # Keep synthetic telemetry reads off the host file-sharing transport.
-        cp -r /repo/benchmarks/ros/fixture/class/. /sys/class/
         source install/setup.bash
         export PYTHONPATH=/repo/src/catbot_supervisor:/repo/src/catbot_supervisor_pi:/repo/src/catbot_description:$PYTHONPATH
         args=(--ros-args -p "actuator_names:=[$FIXTURE_NAMES]" -p "health_period_seconds:=0.1")
