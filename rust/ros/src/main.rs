@@ -478,10 +478,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Err(e) = s.core.set_drag_timeout(s.cfg.drag.get()) {
             eprintln!("{e}");
         }
-        if let Some(token) = s
-            .core
-            .tick(time, &s.f, ports.jobs.service_is_ready().unwrap_or(false))
-        {
+        // DDS graph discovery is only needed while arranging a policy restart.
+        let jobs_ready = s.core.enabling() && ports.jobs.service_is_ready().unwrap_or(false);
+        if let Some(token) = s.core.tick(time, &s.f, jobs_ready) {
             if let Err(e) = ports.job("restart", control::Job::Enable(token)) {
                 s.core.reply(token, time, Err(e));
             }

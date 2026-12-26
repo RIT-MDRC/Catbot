@@ -2,7 +2,13 @@
 
 import unittest
 
-from metrics import PERIOD_NS, next_deadline, summarize, trace_delivery
+from metrics import (
+    PERIOD_NS,
+    next_deadline,
+    summarize,
+    supervisor_comparison,
+    trace_delivery,
+)
 
 
 def samples() -> dict:
@@ -73,3 +79,20 @@ class Verdict(unittest.TestCase):
         assert result["jitter_ms_p99"] == 41
         assert result["missed_slots"] == 2
         assert result["service_rtt_ms_max"] == 2
+
+    def test_supervisor_requires_delivery_and_both_percentiles(self) -> None:
+        summary = summarize(samples())
+        baseline = {"python": {"summary": summary}}
+        result = dict(summary, backend="rust", actions=50, commands=301, ticks=50)
+        assert supervisor_comparison(baseline, result)["pass"]
+        for key, value in [
+            ("backend", "python"),
+            ("commands", 300),
+            ("ticks", 1),
+            ("jitter_ms_p99", 2),
+            ("action_rtt_ms_p99", 2),
+            ("action_rtt_ms_p99", float("nan")),
+        ]:
+            assert not supervisor_comparison(baseline, {**result, key: value})["pass"]
+        summary["pass"] = False
+        assert not supervisor_comparison(baseline, result)["pass"]

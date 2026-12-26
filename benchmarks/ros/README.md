@@ -132,3 +132,11 @@ supervisor, warms up with 250 actions and timestamps acknowledgements in
 a dedicated executor. Each action must forward exactly once. Report both
 the measured tick count and p99 interval error alongside p99 round trip.
 Use the same Pi and load as the original probe, with no overlapping runs.
+
+Run `python3 benchmarks/ros/compare.py path/to/report.json path/to/parity.json`
+with the original probe report and single-backend Rust report. Exit zero
+requires a passing Python probe, at least its action count, all commands
+including the initial measured hold and warmup, sufficient status samples
+and no regression in either p99 metric. A failing Phase 0 Rust probe is
+reported separately. The test observer buffers ten commands and statuses
+while waiting for the depth-one ACK. Production QoS is unchanged.

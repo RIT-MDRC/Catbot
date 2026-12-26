@@ -4,6 +4,7 @@ import math
 from itertools import pairwise
 
 PERIOD_NS = 20_000_000
+SUPERVISOR_WARMUP = 250
 DEFINITIONS = {
     "timing": (
         "Monotonic nanoseconds. Nearest-rank percentiles in ms. RTT "
@@ -113,4 +114,26 @@ def summarize(data: dict) -> dict:
             )
             for stat, value in distribution(samples).items()
         },
+    }
+
+
+def supervisor_comparison(baseline: dict, candidate: dict) -> dict:
+    """Phase 2 compares the Rust node against a passing Phase 0 Python probe."""
+    reference = baseline["python"]["summary"]
+    keys = ("jitter_ms_p99", "action_rtt_ms_p99")
+    checks = {
+        "baseline": reference["pass"] is True,
+        "backend": candidate["backend"] == "rust",
+        "delivery": (
+            candidate["actions"] >= reference["actions_sent"] > 0
+            and candidate["commands"] == candidate["actions"] + SUPERVISOR_WARMUP + 1
+            and candidate["ticks"] >= candidate["actions"] * 0.9
+        ),
+        **{key: 0 <= candidate[key] <= reference[key] < math.inf for key in keys},
+    }
+    return {
+        "pass": all(checks.values()),
+        "checks": checks,
+        "python_probe": {key: reference[key] for key in keys},
+        "rust_supervisor": {key: candidate[key] for key in keys},
     }

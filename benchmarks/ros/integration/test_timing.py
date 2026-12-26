@@ -6,7 +6,7 @@ import time
 from itertools import pairwise
 from pathlib import Path
 
-from metrics import PERIOD_NS, distribution, next_deadline
+from metrics import PERIOD_NS, SUPERVISOR_WARMUP, distribution, next_deadline
 from test_supervisor_parity import (
     BASE,
     Node,
@@ -22,7 +22,8 @@ from test_supervisor_parity import (
 def measure(node, root):
     runner = SingleThreadedExecutor()
     runner.add_node(node)
-    peer = Peer(node, root, runner)
+    # Buffer only the test observer while the policy executor awaits its ACK.
+    peer = Peer(node, root, runner, observer_depth=10)
 
     def until(check, timeout=10):
         deadline = time.monotonic() + timeout
@@ -36,7 +37,13 @@ def measure(node, root):
         assert client.wait_for_service(timeout_sec=3)
         return client.call_async(message)
 
-    until(lambda: peer.status.mode == "idle" and peer.status.rtt_available)
+    until(
+        lambda: (
+            peer.status.mode == "idle"
+            and peer.status.rtt_available
+            and peer.status.health.available
+        )
+    )
     home = request("script", RunScript, RunScript.Request(name="home"))
     until(home.done)
     assert home.result().success
@@ -54,6 +61,7 @@ def measure(node, root):
 
     # The policy process only receives acknowledgements. Drain this subscription
     # independently of the synthetic Foundation and telemetry callbacks.
+    node.destroy_subscription(peer.ack_subscription)
     policy = Node("timing_policy", namespace=root)
     replies = SingleThreadedExecutor()
     replies.add_node(policy)
@@ -68,7 +76,7 @@ def measure(node, root):
     count = int(os.environ["PARITY_SAMPLES"])
     assert count >= 100
     latencies = []
-    warmup = 250
+    warmup = SUPERVISOR_WARMUP
     for index in range(warmup + count):
         while (remaining := due - time.monotonic_ns()) > 0:
             runner.spin_once(timeout_sec=remaining / 1e9)
@@ -86,17 +94,20 @@ def measure(node, root):
         assert (session, number, forwarded) == ("new", seq, True)
         if index >= warmup:
             latencies.append(when - sent)
-    until(lambda: len(peer.commands) == warmup + count + 1)
+    ticks = peer.ticks.copy()
+    until(lambda: len(peer.commands) >= warmup + count + 1, timeout=0.3)
+    assert len(peer.commands) == warmup + count + 1
     stop = request("emergency", Trigger, Trigger.Request())
     until(stop.done)
     assert stop.result().success
     until(lambda: peer.status.mode == "emergency")
     policy.destroy_node()
-    jitter = [abs(round((b - a) * 1e9) - PERIOD_NS) for a, b in pairwise(peer.ticks)]
+    jitter = [abs(round((b - a) * 1e9) - PERIOD_NS) for a, b in pairwise(ticks)]
     assert len(jitter) >= count * 0.9
     return {
         "actions": len(latencies),
         "ticks": len(jitter) + 1,
+        "commands": len(peer.commands),
         "backend": os.environ["BENCH_BACKEND"],
         **{
             f"{label}_ms_{stat}": value

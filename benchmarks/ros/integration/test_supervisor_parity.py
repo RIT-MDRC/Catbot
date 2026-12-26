@@ -51,7 +51,7 @@ ParameterValue = get_message("rcl_interfaces/msg/ParameterValue")
 
 
 class Peer:
-    def __init__(self, node, prefix, executor):
+    def __init__(self, node, prefix, executor, *, observer_depth=1):
         self.node = node
         self.prefix = prefix
         self.status = SupervisorStatus()
@@ -80,16 +80,21 @@ class Peer:
             UInt64, prefix + "/orin/supervisor/probe", self.echo, 1
         )
         node.create_subscription(
-            SupervisorStatus, prefix + BASE + "status", self.update, LATCH
+            SupervisorStatus,
+            prefix + BASE + "status",
+            self.update,
+            QoSProfile(
+                depth=observer_depth, durability=DurabilityPolicy.TRANSIENT_LOCAL
+            ),
         )
-        node.create_subscription(
+        self.ack_subscription = node.create_subscription(
             PolicyActionAck, prefix + BASE + "action_ack", self.ack, 1
         )
         node.create_subscription(
             ActuatorPositionCommand,
             prefix + "/body/control/position",
             self.commands.append,
-            1,
+            observer_depth,
         )
         node.create_subscription(
             ActuatorPositionCommand,
