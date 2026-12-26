@@ -44,6 +44,8 @@ ENDPOINTS = WIRE["endpoints"]["rpi_supervisor"]
 LATCH = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 BEST = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
 BASE = "/rpi/supervisor/"
+NAMES = os.environ.get("FIXTURE_NAMES", "flk").split(",")
+POSE = {name: 5.0 + index / 8 for index, name in enumerate(NAMES)}
 PARAM = import_module("rcl_interfaces.srv")
 get_message = import_module("rosidl_runtime_py.utilities").get_message
 Parameter = get_message("rcl_interfaces/msg/Parameter")
@@ -62,10 +64,10 @@ class Peer:
         self.jobs = []
         self.seq = 0
         self.session = "old"
-        self.axis = 1
+        self.states = dict.fromkeys(NAMES, 1)
         self.executor = executor
         self.probe = 0
-        self.homing_until = 0.0
+        self.homing_until = {}
         self.ticks = []
         self.sent = {}
         self.latencies = []
@@ -153,18 +155,22 @@ class Peer:
         )
         if self.foundation is None:
             return
-        if self.axis == 11 and time.monotonic() > self.homing_until:
-            self.axis = 1
+        now = time.monotonic()
+        for name, state in self.states.items():
+            if state == 11 and now > self.homing_until[name]:
+                self.states[name] = 1
         self.body.publish(
             BodyErrorState(
                 actuators=[
                     ActuatorErrorState(
-                        actuator_name="flk",
+                        actuator_name=name,
+                        axis_id=index,
                         heartbeat_available=True,
                         heartbeat_monotonic_seconds=time.monotonic(),
-                        axis_state=self.axis,
-                        ready=self.axis == 8,
+                        axis_state=self.states[name],
+                        ready=self.states[name] == 8,
                     )
+                    for index, name in enumerate(NAMES)
                 ]
             )
         )
@@ -172,25 +178,29 @@ class Peer:
             BodyKinematicState(
                 actuators=[
                     ActuatorKinematicState(
-                        actuator_name="flk", valid=True, position_degrees=5.0
+                        actuator_name=name, valid=True, position_degrees=degrees
                     )
+                    for name, degrees in POSE.items()
                 ]
             )
         )
-        self.bounds.publish(String(data='{"flk":[-10,10]}'))
+        self.bounds.publish(String(data=json.dumps(dict.fromkeys(NAMES, (-10, 10)))))
 
     def motor(self, request, response):
-        self.motors.append((request.operation, request.state))
-        if request.operation in {"emergency", "idle"}:
-            self.axis = 1
-        if request.operation == "state":
-            self.axis = request.state
-            self.homing_until = time.monotonic() + 0.2
+        selected = tuple(request.actuator_names or NAMES)
+        self.motors.append((request.operation, request.state, selected))
+        for name in selected:
+            assert name in self.states
+            if request.operation in {"emergency", "idle"}:
+                self.states[name] = 1
+            if request.operation == "state":
+                self.states[name] = request.state
+                self.homing_until[name] = time.monotonic() + 0.2
         response.success = True
         return response
 
     def reboot(self, request, response):
-        response.sent_boards = [0]
+        response.sent_boards = list(range(0, len(NAMES), 2))
         response.success = True
         return response
 
@@ -201,7 +211,10 @@ class Peer:
 
     def send(self, seq, hold=False):
         command = ActuatorPositionCommand(
-            actuator_names=["flk"], positions_degrees=[5.0 if hold else 6.0]
+            actuator_names=NAMES if hold else NAMES[::-1],
+            positions_degrees=list(POSE.values())
+            if hold
+            else [POSE[name] + 1 for name in reversed(NAMES)],
         )
         action = PolicyAction(
             session=self.session, sequence=seq, command=command, startup_hold=hold
@@ -323,7 +336,14 @@ def exercise(node, root="", output=Path("/results/parity.json")):
             p.send(seq, seq == 1)
         wait(lambda p: len(p.acks) >= seq, "ack")
         assert all(p.acks[-1] == ("new", seq, expected) for p in peers), [
-            p.acks for p in peers
+            (
+                p.prefix,
+                p.acks[-1],
+                p.status.mode,
+                p.status.reason,
+                time.monotonic() - p.status.health.sample_monotonic_seconds,
+            )
+            for p in peers
         ]
 
     wait(
@@ -339,6 +359,42 @@ def exercise(node, root="", output=Path("/results/parity.json")):
     # Never deduce parity from two equal failures.
     assert all(p.status.stop_behavior == "idle_all" for p in peers)
     assert peers[0].status.available_scripts == peers[1].status.available_scripts
+
+    def reject_manual(reason, *, client="negative", seq=1, axis="flk", target=5.0):
+        request = ManualPosition.Request(
+            client_id=client, sequence=seq, actuator_name=axis, position_degrees=target
+        )
+        replies = call(BASE + "manual_position", ManualPosition, request)
+        compare(replies, False)
+        assert replies[0].message == reason, replies
+
+    invalid = "Invalid manual command identity"
+    replay = "Manual command out of order"
+    blocked = "manual control unavailable during policy or script"
+    for name in ("unknown", "emergency"):
+        replies = call(BASE + "script", RunScript, RunScript.Request(name=name))
+        compare(replies, False)
+        assert (
+            replies[0].message == "Unknown script; emergency uses its dedicated service"
+        )
+    reject_manual(invalid, client="")
+    reject_manual(invalid, client="a" * 129)
+    reject_manual(invalid, seq=0)
+    reject_manual(invalid, axis="")
+    reject_manual("actuator feedback unavailable", axis="missing")
+    reject_manual(replay, axis="missing")
+    for seq, target in enumerate((-10.01, 10.01, math.nan, math.inf), 1):
+        reason = (
+            "manual target outside configured limits"
+            if math.isfinite(target)
+            else "manual values must be finite"
+        )
+        reject_manual(reason, seq=seq, target=target)
+        reject_manual(replay, seq=seq)
+    spin(0.08)
+    assert all(
+        not p.moves and not p.commands and p.status.mode == "idle" for p in peers
+    )
     parameter(-1.0, False)
     manual = ManualPosition.Request(
         client_id="fixture", sequence=1, actuator_name="flk", position_degrees=5.0
@@ -348,11 +404,19 @@ def exercise(node, root="", output=Path("/results/parity.json")):
     compare(call(BASE + "manual_position", ManualPosition, manual), False)
     trigger("emergency")
     wait(lambda p: p.status.mode == "emergency" and not p.status.script, "manual stop")
+    reject_manual(blocked, client="stopped")
     trigger("recover")
     wait(lambda p: p.status.mode == "idle", "manual recovery")
+    reject_manual(replay, client="stopped")
+    reject_manual(replay, client="fixture")
+    spin(0.08)
+    assert all(len(p.moves) == 1 and not p.commands for p in peers)
     compare(call(BASE + "script", RunScript, RunScript.Request(name="home")))
-    wait(lambda p: p.status.mode == "holding" and p.status.hardware_ready, "home")
+    wait(lambda p: p.status.mode == "holding" and p.status.hardware_ready, "home", 15.0)
     assert peers[0].motors == peers[1].motors
+    assert [m for m in peers[0].motors if m[0] == "state"] == [
+        ("state", state, (name,)) for state in (11, 8) for name in NAMES
+    ]
     futures = call(BASE + "run", Trigger, Trigger.Request(), pending=True)
     wait(lambda p: "restart" in p.jobs, "policy restart")
     spin(0.08)
@@ -361,6 +425,7 @@ def exercise(node, root="", output=Path("/results/parity.json")):
     wait(lambda p: p.status.session == "new" and p.status.rtt_available, "new session")
     action(1, True)
     compare(results(futures))
+    reject_manual(blocked, client="running")
     parameter(0.25, True)
     action(2, True)
     # Time a sustained action stream independently of discovery and services.
@@ -395,10 +460,18 @@ def exercise(node, root="", output=Path("/results/parity.json")):
     trigger("recover")
     wait(lambda p: p.status.mode == "idle", "recovery")
     action(count + 4, False)
+    reject_manual(replay, client="running")
+    spin(0.08)
+    assert all(len(p.moves) == 1 for p in peers)
     assert all(len(p.acks) == count + 4 for p in peers)
     assert peers[0].moves == peers[1].moves
     assert peers[0].commands == peers[1].commands
     assert len(peers[0].commands) == count + 2
+    for i, command in enumerate(peers[0].commands):
+        assert list(command.actuator_names) == (NAMES if i == 0 else NAMES[::-1])
+        assert list(command.positions_degrees) == [
+            POSE[name] + (0 if i == 0 else 1) for name in command.actuator_names
+        ]
     assert peers[0].acks == peers[1].acks
     assert peers[0].motors == peers[1].motors
     compare(
@@ -413,7 +486,9 @@ def exercise(node, root="", output=Path("/results/parity.json")):
     wait(lambda p: p.status.mode == "idle", "reboot recovery")
     compare(call(BASE + "script", RunScript, RunScript.Request(name="home")))
     wait(
-        lambda p: p.status.mode == "holding" and p.status.hardware_ready, "restart home"
+        lambda p: p.status.mode == "holding" and p.status.hardware_ready,
+        "restart home",
+        15.0,
     )
     for p in peers:
         p.stop_foundation()
@@ -437,6 +512,7 @@ def exercise(node, root="", output=Path("/results/parity.json")):
     )
     assert peers[0].motors == peers[1].motors
     report = {
+        "axes": NAMES,
         "samples": count,
         "timing": timing,
         "acknowledgements": len(peers[0].acks),

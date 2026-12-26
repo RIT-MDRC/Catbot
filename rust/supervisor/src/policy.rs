@@ -664,11 +664,18 @@ impl Supervisor {
         available: bool,
         f: &Feedback,
     ) -> Result<(), String> {
+        self.manual.record(request)?;
+        if self.runner.active()
+            || !matches!(self.gate.mode, Mode::Idle | Mode::Holding | Mode::Ready)
+        {
+            return Err("manual control unavailable during policy or script".into());
+        }
+        f.system(now, self.thresholds).map_err(|e| e.status())?;
         if !self.names.iter().any(|n| n == request.axis) {
             return Err("actuator feedback unavailable".into());
         }
         self.manual
-            .accept(request, now, self.gate.mode, available, f, self.thresholds)
+            .accept(request, now, available, f, self.thresholds)
     }
     pub fn manual_limits(
         &mut self,

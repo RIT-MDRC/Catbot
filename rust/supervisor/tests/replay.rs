@@ -84,7 +84,7 @@ fn frozen_python_events() -> Result<(), Box<dyn std::error::Error>> {
 fn freshness_boundaries() -> Result<(), Box<dyn std::error::Error>> {
     let traces: Vec<Value> =
         serde_json::from_str(include_str!("../../../tests/fixtures/pi-boundaries.json"))?;
-    assert_eq!(traces.len(), 27);
+    assert_eq!(traces.len(), 40);
     replay(&traces, true)
 }
 

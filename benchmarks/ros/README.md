@@ -95,6 +95,12 @@ need live-adapter parity. The smoke test does not measure Pi performance.
 
 ## Paired supervisor test
 
+CI runs one axis and then `PARITY_AXES=12 ./benchmarks/ros/parity.sh --no-build`.
+The twelve-axis fixture checks individual homing and arming order, then
+reverses the policy roster with a distinct target per actuator. Both runs
+compare exact rejection messages and check for unintended movement after
+bad identities, unknown axes, invalid targets and replay across recovery.
+
 Run `./benchmarks/ros/parity.sh` from the repository root with ARM64
 Docker support. This builds the shadow image and the actual ROS adapter.
 Reuse those images with `PARITY_SAMPLES=1000 ./benchmarks/ros/parity.sh --no-build`

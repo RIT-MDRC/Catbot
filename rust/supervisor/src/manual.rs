@@ -1,8 +1,5 @@
 //! Per-client replay protection persists across emergency cancellation.
-use crate::{
-    Mode,
-    feedback::{Feedback, Thresholds, fresh},
-};
+use crate::feedback::{Feedback, Thresholds, fresh};
 use std::collections::BTreeMap;
 
 #[derive(Debug)]
@@ -68,17 +65,8 @@ impl Manual {
     pub fn cancel(&mut self) {
         self.targets.clear();
     }
-    /// # Errors
-    /// A rejected command must never be dispatched or retried with the same identity.
-    pub fn accept(
-        &mut self,
-        r: &Request<'_>,
-        now: f64,
-        mode: Mode,
-        available: bool,
-        feedback: &Feedback,
-        t: Thresholds,
-    ) -> Result<(), String> {
+    // Even rejected moves consume a valid identity, including across recovery.
+    pub(crate) fn record(&mut self, r: &Request<'_>) -> Result<(), String> {
         if r.client.is_empty()
             || r.client.chars().count() > 128
             || r.axis.is_empty()
@@ -94,10 +82,17 @@ impl Manual {
             return Err("Manual command out of order".into());
         }
         *last = r.sequence;
-        if !matches!(mode, Mode::Idle | Mode::Holding | Mode::Ready) {
-            return Err("manual control unavailable during policy or script".into());
-        }
-        feedback.system(now, t).map_err(|e| e.status())?;
+        Ok(())
+    }
+
+    pub(crate) fn accept(
+        &mut self,
+        r: &Request<'_>,
+        now: f64,
+        available: bool,
+        feedback: &Feedback,
+        t: Thresholds,
+    ) -> Result<(), String> {
         let axis = feedback
             .body
             .get(r.axis)

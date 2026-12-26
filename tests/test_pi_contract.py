@@ -215,7 +215,7 @@ def test_profile_projection_matches_pi_motor_format():
 
 def test_gate_boundary_replay():
     traces = json.loads(FIXTURE.with_name("pi-boundaries.json").read_text())
-    assert len(traces) == 27
+    assert len(traces) == 40
     for trace in traces:
         limits = Limits(max_rtt=trace.get("max_rtt", Limits().max_rtt))
         actual = list(replay(trace["inputs"], include_ack=True, limits=limits))
