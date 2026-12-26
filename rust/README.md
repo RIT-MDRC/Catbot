@@ -41,13 +41,12 @@ is part of Phase 1. Paths below identify owners and lookup sources.
 | /proc/stat, /proc/PID/stat, /sys/class/net/IF/operstate, /sys/class/thermal/thermal_zone0/temp, /sys/class/net/can0/statistics | Health and diagnostics read | Kernel text counters. Unavailable samples surface as missing health or counters. Never restore these files. |
 | Tuning, encoder offsets, controller configuration | Runtime parameters and ODrive state | No new calibration file or flash writer. Preserve existing controller state and keep Python's axis mapping. Verify actual stored settings, firmware and rollback on the robot before changing persistence. |
 
-Verify each real asset as soon as code directly reads or writes it.
-Profile, calibration, mapping and protocol readers require comparison with
-the deployed files and effective launch overrides now. Verify installed
-plugins when implementing the supervisor registry, log rotation with its
-writer, and ODrive configuration, offsets and Python rollback when the
-first direct device adapter lands. Record the asset, revision, comparison
-and outcome at that point. Offline fixtures alone cannot certify these.
+Use repository configuration as the source of truth for Phase 1.
+Validate profile, calibration, mapping and protocol readers against repository
+inputs and fixtures. Inspect the Pi environment only for hardware performance
+testing. Verify plugins when implementing the supervisor registry, log rotation
+with its writer, and stored ODrive settings, offsets and Python rollback when
+the first direct device adapter lands.
 Require behavior, parity and negative controls now.
 
 
