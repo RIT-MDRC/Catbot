@@ -10,6 +10,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import rclpy
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String, UInt64
@@ -50,7 +51,7 @@ ParameterValue = get_message("rcl_interfaces/msg/ParameterValue")
 
 
 class Peer:
-    def __init__(self, node, prefix):
+    def __init__(self, node, prefix, executor):
         self.node = node
         self.prefix = prefix
         self.status = SupervisorStatus()
@@ -62,19 +63,13 @@ class Peer:
         self.seq = 0
         self.session = "old"
         self.axis = 1
-        self.dead = False
+        self.executor = executor
         self.probe = 0
         self.homing_until = 0.0
         self.ticks = []
         self.sent = {}
         self.latencies = []
-        self.body = node.create_publisher(
-            BodyErrorState, prefix + "/body/state/error", LATCH
-        )
-        self.angles = node.create_publisher(
-            BodyKinematicState, prefix + "/body/state/position", BEST
-        )
-        self.bounds = node.create_publisher(String, prefix + "/body/state/limits", 1)
+        self.start_foundation()
         self.link = node.create_publisher(
             OrinHeartbeat, prefix + "/orin/supervisor/heartbeat", 1
         )
@@ -102,12 +97,31 @@ class Peer:
             self.moves.append,
             1,
         )
-        node.create_service(MotorCommand, prefix + "/body/control/motor", self.motor)
         node.create_service(SupervisorJob, prefix + "/orin/supervisor/job", self.job)
+        node.create_timer(0.02, self.feedback)
+
+    def stop_foundation(self):
+        assert self.foundation is not None
+        self.executor.remove_node(self.foundation)
+        self.foundation.destroy_node()
+        self.foundation = None
+
+    def start_foundation(self):
+        prefix = self.prefix
+        node = Node("shadow_foundation" if prefix else "fixture_foundation")
+        self.foundation = node
+        self.executor.add_node(node)
+        self.body = node.create_publisher(
+            BodyErrorState, prefix + "/body/state/error", LATCH
+        )
+        self.angles = node.create_publisher(
+            BodyKinematicState, prefix + "/body/state/position", BEST
+        )
+        self.bounds = node.create_publisher(String, prefix + "/body/state/limits", 1)
+        node.create_service(MotorCommand, prefix + "/body/control/motor", self.motor)
         node.create_service(
             RebootControllers, prefix + "/body/control/reboot_controllers", self.reboot
         )
-        node.create_timer(0.02, self.feedback)
 
     def update(self, m):
         self.status = m
@@ -132,7 +146,7 @@ class Peer:
                 preflight_passed=True,
             )
         )
-        if self.dead:
+        if self.foundation is None:
             return
         if self.axis == 11 and time.monotonic() > self.homing_until:
             self.axis = 1
@@ -193,12 +207,14 @@ class Peer:
 
 
 def exercise(node):
-    peers = [Peer(node, p) for p in ("", "/shadow")]
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    peers = [Peer(node, p, executor) for p in ("", "/shadow")]
 
     def spin(seconds):
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
-            rclpy.spin_once(node, timeout_sec=0.005)
+            executor.spin_once(timeout_sec=0.005)
 
     def wait(check, label, timeout=5.0):
         deadline = time.monotonic() + timeout
@@ -325,7 +341,10 @@ def exercise(node):
     compare(call(BASE + "manual_position", ManualPosition, manual))
     wait(lambda p: len(p.moves) == 1, "manual")
     compare(call(BASE + "manual_position", ManualPosition, manual), False)
-    spin(0.1)
+    trigger("emergency")
+    wait(lambda p: p.status.mode == "emergency" and not p.status.script, "manual stop")
+    trigger("recover")
+    wait(lambda p: p.status.mode == "idle", "manual recovery")
     compare(call(BASE + "script", RunScript, RunScript.Request(name="home")))
     wait(lambda p: p.status.mode == "holding" and p.status.hardware_ready, "home")
     assert peers[0].motors == peers[1].motors
@@ -392,13 +411,13 @@ def exercise(node):
         lambda p: p.status.mode == "holding" and p.status.hardware_ready, "restart home"
     )
     for p in peers:
-        p.dead = True
+        p.stop_foundation()
     wait(lambda p: p.status.mode == "emergency", "Foundation loss")
     assert all(
         p.status.reason == "Homing requires fresh Foundation state" for p in peers
     )
     for p in peers:
-        p.dead = False
+        p.start_foundation()
     wait(lambda p: not p.status.script, "Foundation restart")
     assert all(p.status.mode == "emergency" for p in peers)
     trigger("recover")
