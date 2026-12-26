@@ -72,6 +72,20 @@ jobs:
         shell: bash
         run: |
           bash scripts/verify-ros-build.sh
+  supervisor-parity:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize pinned ROS interfaces and Python supervisor
+        run: git submodule update --init external/catbot-common
+      - name: Build both Humble adapters and compare isolated supervisor sessions
+        run: ./benchmarks/ros/parity.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: supervisor-parity
+          path: benchmarks/ros/results/parity.*/parity.json
+          if-no-files-found: error
   rust-contract:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
@@ -90,6 +104,7 @@ jobs:
           test "$(uname -m)" = aarch64
           rustup show active-toolchain
           cargo fmt --all -- --check
+          cargo fmt --manifest-path ros/Cargo.toml -- --check
           if git grep -nE '#!?[[:space:]]*\[[[:space:]]*(allow|expect|cfg_attr)[[:space:]]*\(' -- '*.rs'; then
             echo "Unreviewed Rust lint override"
             exit 1
@@ -132,3 +147,6 @@ jobs:
       - name: Check locked advisories, licenses, bans and sources
         working-directory: rust
         run: cargo deny --locked --config ../external/catbot-common/rust/deny.toml check advisories licenses bans sources
+      - name: Check ROS overlay advisories and sources
+        working-directory: rust/ros
+        run: cargo deny --locked --config ../../external/catbot-common/rust/deny.toml check advisories sources

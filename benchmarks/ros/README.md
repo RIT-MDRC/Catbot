@@ -70,3 +70,41 @@ For a diagnostic control, append `--receive-depth 10` to the local command.
 Only the driver's ACK and tick subscriptions change. Both node publishers
 and action subscriptions still use depth one. Compare `settings.receive_depth`
 before comparing reports. Save the default report before running the control.
+
+## Phase 2 supervisor shadow
+
+Run `./benchmarks/ros/shadow.sh` from the repository root with ARM64 Docker.
+The isolated Humble fixture supplies one synthetic axis, two peer sessions,
+a measured-pose hold, a running action and an emergency. It checks every
+acknowledgement, both position outputs and the final emergency mode. The
+fixture requires loopback-only ROS in a Docker container without network
+routes. Never run the synthetic publishers on the robot.
+
+The `supervisor_shadow` binary uses the probe's separate ROS build and lock.
+Set `CATBOT_SHADOW_AXES` to the comma-separated actuator roster. A single
+rclrs worker handles callbacks and a 20 ms timer. It reads body feedback,
+Python health samples, probe IDs, Orin heartbeats and actions. It compares
+ordered Python and Rust acknowledgements on stderr with a bounded backlog.
+Outputs and trigger services use the `/shadow` prefix. Explicitly mirror
+run, idle, policy_stop and emergency requests there. The shadow assumes
+job acceptance locally and never contacts motor or job services.
+
+This test exercises transport and the policy path with synthetic inputs.
+Full status, parameters, scripts, manual control and recovery services still
+need live-adapter parity. The smoke test does not measure Pi performance.
+
+## Paired supervisor test
+
+Run `./benchmarks/ros/parity.sh` from the repository root with ARM64
+Docker support. This builds the shadow image and the actual ROS adapter.
+Reuse those images with `PARITY_SAMPLES=1000 ./benchmarks/ros/parity.sh --no-build`
+only when the compiled sources are unchanged.
+
+The isolated container runs Python and a remapped Rust supervisor under
+/shadow with separate synthetic devices and fixed sysfs readings. It checks
+the ROS graph, parameters, policy acknowledgements, homing, manual control,
+emergency, reboot, loss and resumption of Foundation feedback, recovery and
+shutdown. A mismatch fails the run. Each successful run writes
+`results/parity.*/parity.json`. Timing measures status timestamp jitter
+and action-to-ack round trips in the container. These are diagnostic
+measurements. Physical Pi timing and a real device restart remain separate.

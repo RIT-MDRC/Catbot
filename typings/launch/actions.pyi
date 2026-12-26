@@ -3,7 +3,9 @@ from collections.abc import Callable, Sequence
 from launch import LaunchDescriptionEntity
 
 class DeclareLaunchArgument(LaunchDescriptionEntity):
-    def __init__(self, name: str, *, default_value: str = ...) -> None: ...
+    def __init__(
+        self, name: str, *, default_value: str = ..., choices: list[str] | None = None
+    ) -> None: ...
 
 class OpaqueFunction(LaunchDescriptionEntity):
     def __init__(

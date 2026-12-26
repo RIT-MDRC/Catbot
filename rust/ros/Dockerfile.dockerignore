@@ -1,0 +1,7 @@
+**
+!rust/Cargo.toml
+!rust/supervisor/Cargo.toml
+!rust/supervisor/src/**
+!rust/ros/Cargo.*
+!rust/ros/package.xml
+!rust/ros/src/**

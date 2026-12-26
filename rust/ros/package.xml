@@ -1,0 +1,11 @@
+<package format="3">
+  <name>catbot_supervisor_rs</name>
+  <version>0.1.0</version>
+  <description>Pi supervisor ROS adapter</description>
+  <maintainer email="maintainers@example.org">Catbot</maintainer>
+  <license>MIT</license>
+  <depend>catbot_interfaces</depend>
+  <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
+  <export><build_type>ament_cargo</build_type></export>
+</package>

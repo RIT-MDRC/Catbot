@@ -167,30 +167,47 @@ def validate_launch_defaults(launch_source, manifest):
         "rpi.launch.py must declare arguments from "
         "{**RPI_DEFAULTS, **FOUNDATION_DEFAULTS}"
     )
-    nodes = {
-        (
-            next(
-                kw.value.value
-                for kw in call.keywords
-                if kw.arg == "package" and isinstance(kw.value, ast.Constant)
-            ),
-            next(
-                kw.value.value
-                for kw in call.keywords
-                if kw.arg == "executable" and isinstance(kw.value, ast.Constant)
-            ),
-        )
-        for call in ast.walk(tree)
-        if isinstance(call, ast.Call)
-        and isinstance(call.func, ast.Name)
-        and call.func.id == "Node"
+    # Resolve the launch selector without importing ROS on a development host.
+    calls = [item for item in ast.walk(tree) if isinstance(item, ast.Call)]
+    (selector,) = [
+        call
+        for call in calls
+        if ast.unparse(call.func) == "DeclareLaunchArgument"
+        and ast.unparse(call.args[0]) == "'supervisor_backend'"
+    ]
+    options = {kw.arg: ast.literal_eval(kw.value) for kw in selector.keywords}
+    assert options["default_value"] == "python"
+    (assignment,) = [
+        item
+        for item in ast.walk(tree)
+        if isinstance(item, ast.Assign)
+        and ast.unparse(item.targets[0]) == "(package, executable)"
+    ]
+    assert isinstance(assignment.value, ast.Subscript)
+    assert ast.unparse(assignment.value.slice) == "backend"
+    backends = ast.literal_eval(assignment.value.value)
+    assert set(options["choices"]) == set(backends)
+    optional = manifest["launch_entry_points"][0]["optional_supervisors"]
+    assert {k: v for k, v in backends.items() if k != "python"} == {
+        k: (v["package"], v["executable"]) for k, v in optional.items()
     }
+    nodes = []
+    for call in calls:
+        if ast.unparse(call.func) != "Node":
+            continue
+        fields = {kw.arg: kw.value for kw in call.keywords}
+        pair = fields["package"], fields["executable"]
+        if tuple(map(ast.unparse, pair)) == ("package", "executable"):
+            nodes.append(backends["python"])
+        else:
+            nodes.append(tuple(map(ast.literal_eval, pair)))
     declared = {
         (node["package"], node["executable"])
         for entry in manifest["launch_entry_points"]
         for node in entry["nodes"]
     }
-    assert nodes == declared
+    assert len(nodes) == len(declared)
+    assert set(nodes) == declared
 
 
 def test_manifest_matches_pi_workspace_tree():
@@ -306,3 +323,9 @@ def test_defaults_negative_controls():
         validate_launch_defaults(
             launch.replace("**FOUNDATION_DEFAULTS", "**{}"), load_manifest()
         )
+    for original, changed in [
+        ('default_value="python"', 'default_value="rust"'),
+        ('"catbot_supervisor_rs"', '"unknown_backend"'),
+    ]:
+        with pytest.raises(AssertionError):
+            validate_launch_defaults(launch.replace(original, changed), load_manifest())
