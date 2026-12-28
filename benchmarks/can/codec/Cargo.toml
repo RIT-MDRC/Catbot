@@ -1,0 +1,15 @@
+[workspace]
+
+[package]
+name = "odrive-codec-probe"
+edition = "2024"
+version = "0.1.0"
+rust-version = "1.89"
+publish = false
+
+[dependencies]
+can_decode = "=0.7.2"
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+socketcan = { version = "=4.0.0", default-features = false }
