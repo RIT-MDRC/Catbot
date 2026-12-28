@@ -1,0 +1,16 @@
+[package]
+name = "pi_foundation_config"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+pi_contract = { path = "../contract" }
+serde_json.workspace = true
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"

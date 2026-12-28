@@ -15,12 +15,9 @@ setup(
         "foundation.component.motor": ["odrive-cansimple.dbc"],
     },
     install_requires=[
-        "adafruit-circuitpython-mcp230xx",
         "cantools",
-        "gpiozero",
         "python-can",
         "python-dotenv",
-        "smbus2",
     ],
     zip_safe=True,
     maintainer="catbot",

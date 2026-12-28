@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ $(uname -s) == Linux && $(id -u) != 0 ]] || { echo "Run as a normal Linux user with sudo access"; exit 1; }
 namespace=catbot-test-$$
+cargo build --locked --manifest-path benchmarks/can/codec/Cargo.toml
 sudo modprobe vcan
 sudo ip netns add "$namespace"
 trap 'sudo ip netns del "$namespace"' EXIT

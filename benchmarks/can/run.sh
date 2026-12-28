@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+if [[ ${CATBOT_TEST_VCAN:-0} == 1 ]]; then
+    ./benchmarks/can/codec/run.sh
+fi
 export PYTHONPATH="$PWD/src/foundation/foundation:${PYTHONPATH:-}"
 mkdir -p benchmarks/results
 out=$(mktemp -d "$PWD/benchmarks/results/can.XXXXXXXX")

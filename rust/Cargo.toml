@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["contract", "supervisor"]
+members = ["contract", "supervisor", "foundation-config", "foundation"]
 
 [workspace.package]
 edition = "2024"

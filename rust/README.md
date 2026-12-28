@@ -103,3 +103,27 @@ cargo llvm-cov --locked --package pi_contract \
 CI checks production code in this crate independently. Preserve parity,
 boundary and rejection cases. Review missed lines and regions before
 changing behavior. Coverage does not establish hardware correctness.
+
+## Phase 3 Foundation preflight
+
+From the repository root with the workspace Rust toolchain, run
+
+```sh
+cd rust
+base=../src/foundation/foundation
+cargo run --locked -p pi_foundation -- "$base/pinconfig.json" "$base/hardware_protocol.json"
+```
+
+This preflight prints actuator name, channel, axis ID and profile in registration
+order. It opens no hardware. Cargo checks repository defaults when building
+pi_foundation. The same validator reads external files on every invocation.
+Pass a robot profile as the optional third argument with an extra I/O file
+instead of the full pinconfig. The shared description library projects its
+joints and transmissions before validation.
+
+This first implementation supports the repository SocketCAN configuration.
+It rejects unsupported device groups, unknown motor or motion fields, and
+incomplete or duplicate bindings. It checks DBC presence. The [codec
+probe](../benchmarks/can/README.md) evaluates payload compatibility separately.
+Run `./foundation/check-defaults.sh` from this directory to exercise build
+invalidation and startup rejection in a temporary copy.

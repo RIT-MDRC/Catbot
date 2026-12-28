@@ -1,0 +1,19 @@
+[package]
+name = "pi_foundation"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+pi_foundation_config = { path = "../foundation-config" }
+
+[build-dependencies]
+pi_foundation_config = { path = "../foundation-config" }
+
+[dev-dependencies]
+serde_json.workspace = true
