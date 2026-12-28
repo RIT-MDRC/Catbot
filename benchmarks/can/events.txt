@@ -1,0 +1,15 @@
+link 0 1
+action 0 1 flk=0
+enable 0
+action 0.02 2 flk=2 fra=-3
+action 0.04 3 fra=1 flk=-1
+stop 0.05
+action 0.06 4 flk=5
+recover 0.07
+action 0.08 5 fra=5
+link 0.1 2
+action 0.11 6 flk=0
+enable 0.12
+action 0.13 7 flk=1
+action 0.14 7 flk=4
+action 0.15 8 flk=4

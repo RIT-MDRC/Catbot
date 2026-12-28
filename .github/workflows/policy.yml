@@ -154,3 +154,30 @@ jobs:
       - name: Audit locked ROS overlay dependencies
         working-directory: rust/ros
         run: cargo deny --locked --config deny.toml check advisories licenses bans sources
+  virtual-can:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init external/catbot-common
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --group dev
+      - name: Prepare Rust and virtual CAN
+        run: |
+          rustup toolchain install 1.89.0 --profile minimal --component rustfmt
+          rustup override set 1.89.0
+          rustfmt --edition 2024 --check benchmarks/can/gate.rs
+          if ! modinfo vcan >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+          fi
+      - run: ./benchmarks/can/run.sh
+      - run: ./benchmarks/can/vcan.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: virtual-can
+          path: |
+            benchmarks/results/can.*/*.json
+            benchmarks/results/can.*/*.xml
+            benchmarks/results/can.*/*.txt

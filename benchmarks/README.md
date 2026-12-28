@@ -5,6 +5,7 @@ the Catbot root. The benchmarks are isolated from launch and colcon discovery.
 
 | Question | Command | Evidence |
 | --- | --- | --- |
+| Do both action gates produce the same CAN traffic through Foundation? | [Virtual CAN bench](can/README.md) | benchmarks/results/can.*/tests.xml |
 | How expensive are the same profile operations locally? | `./benchmarks/description/run.sh` | benchmarks/results/description/report.json |
 | How do they compare on Linux ARM64 in Docker? | `./benchmarks/description/local.sh` | benchmarks/results/linux-arm64/report.json |
 | Can the ROS peers exchange commands and services at 50 Hz? | `./benchmarks/ros/local.sh` | benchmarks/ros/results/local/report.json |
