@@ -33,6 +33,9 @@
     {
       "package": "catbot_supervisor_pi",
       "launch_file": "src/catbot_supervisor_pi/launch/rpi.launch.py",
+      "optional_supervisors": {
+        "rust": {"package": "catbot_supervisor_rs", "executable": "catbot_supervisor_rs"}
+      },
       "nodes": [
         {
           "package": "foundation",

@@ -1,0 +1,22 @@
+[package]
+name = "catbot_supervisor_rs"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# The Humble overlay generates ros-env bindings at build time. Keep the
+# ROS-free workspace buildable on hosts without a sourced ROS distribution.
+[workspace]
+
+[dependencies]
+pi_supervisor = { path = "../supervisor" }
+rclrs = "=0.8.0"
+ros-env = "=0.3.0"
+serde_json = "=1.0.157"
+signal-hook = "0.3"
+futures-channel = "0.3"
+rustix = { version = "1", features = ["time", "param"] }
+
+[lints.rust]
+unsafe_code = "forbid"

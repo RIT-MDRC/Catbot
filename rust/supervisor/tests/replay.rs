@@ -1,4 +1,4 @@
-use pi_supervisor::{Action, ActionGate};
+use pi_supervisor::{Action, ActionGate, Limits};
 use serde_json::{Value, from_value, json};
 
 fn apply(
@@ -47,6 +47,15 @@ fn apply(
                 now
             ))
         }
+        "ready" => {
+            assert!(gate.ready());
+            Value::Null
+        }
+        "start" => {
+            let [now] = from_value(args)?;
+            assert!(gate.start(now));
+            Value::Null
+        }
         "emergency" => {
             let [reason]: [String; 1] = from_value(args)?;
             gate.emergency(&reason);
@@ -68,6 +77,18 @@ fn frozen_python_events() -> Result<(), Box<dyn std::error::Error>> {
     let traces = fixture["pi_ros"]["traces"]
         .as_array()
         .ok_or("missing traces")?;
+    replay(traces, false)
+}
+
+#[test]
+fn freshness_boundaries() -> Result<(), Box<dyn std::error::Error>> {
+    let traces: Vec<Value> =
+        serde_json::from_str(include_str!("../../../tests/fixtures/pi-boundaries.json"))?;
+    assert_eq!(traces.len(), 40);
+    replay(&traces, true)
+}
+
+fn replay(traces: &[Value], include_ack: bool) -> Result<(), Box<dyn std::error::Error>> {
     assert!(!traces.is_empty());
     for trace in traces {
         let name = &trace["name"];
@@ -75,10 +96,21 @@ fn frozen_python_events() -> Result<(), Box<dyn std::error::Error>> {
         let outputs: Vec<[Value; 4]> = from_value(trace["outputs"].clone())?;
         assert!(!inputs.is_empty(), "{name}");
         assert_eq!(inputs.len(), outputs.len(), "{name}: output count");
-        let mut gate = ActionGate::default();
+        let mut limits = Limits::default();
+        if let Some(rtt) = trace.get("max_rtt") {
+            limits.max_rtt = from_value(rtt.clone())?;
+        }
+        let mut gate = ActionGate::new(limits)?;
         for (i, ((method, args), expected)) in inputs.into_iter().zip(outputs).enumerate() {
+            let identity =
+                (include_ack && method == "action").then(|| (args[0].clone(), args[1].clone()));
             let result = apply(&mut gate, &method, args)
                 .map_err(|e| format!("{name} event {i} {method}: {e}"))?;
+            let result = if let Some((session, sequence)) = identity {
+                json!([session, sequence, result])
+            } else {
+                result
+            };
             let actual = [
                 result,
                 json!(gate.mode().status()),
