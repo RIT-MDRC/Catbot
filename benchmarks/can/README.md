@@ -1,4 +1,4 @@
-# Phase 2.5 software CAN and actuator bench
+# CANSimple protocol and 12-axis ODrive safety benchmark
 
 From the Catbot root, initialize the pinned common submodule, install the dev
 environment and use Rust 1.89 with rustc on PATH.
