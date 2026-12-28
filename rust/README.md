@@ -3,9 +3,25 @@
 Use this workspace for Pi crates. The dependency path follows the Catbot
 gitlink. Run Cargo from this directory. The common workspace only owns
 description logic. Both roots carry COLCON_IGNORE and sit outside src.
-Existing Python and Orin builds therefore need no Rust tools. Future
-ament_cargo node adapters belong in src and must use the Pi workspace
-and its lockfile. Keep launch files in Python. No Rust node ships here.
+Existing Python and Orin builds therefore need no Rust tools. The opt-in
+[supervisor adapter](ros/) has its own locked Cargo workspace because
+ros-env generates bindings from the sourced ROS overlay. The adapter
+depends on the same local pi_supervisor library tested here.
+
+For Humble, source the ROS installation and the overlay containing
+rosidl_generator_rs and generated catbot_interfaces. With colcon-cargo,
+colcon-ros-cargo and cargo-ament-build installed, run from the repo root
+
+```sh
+colcon build --base-paths rust/ros --cargo-args " --release" " --locked"
+source install/setup.bash
+```
+
+The Pi launch file defaults to supervisor_backend:=python. Select
+supervisor_backend:=rust only in a prepared test environment. Stop the
+active launch before relaunching with Python for rollback. Never run
+two supervisors on the robot command namespace. The adapter still
+requires hardware validation before deployment.
 
 The authoritative fixture is ../tests/fixtures/contract.json under pi_ros.
 Each endpoint is [role, package/type, QoS]. Topic QoS is KEEP_LAST with
@@ -21,8 +37,11 @@ Replay traces list calls in order with explicit monotonic seconds and
 `cargo test --locked -p pi_supervisor` replay the same ordered events and
 compare each field. The Rust gate takes monotonic seconds from its caller.
 Only a true action result permits forwarding. The caller remains responsible
-for verifying hardware readiness before calling ready. This library has no
-ROS adapter yet and does not change the running Python supervisor.
+for verifying hardware readiness before calling ready. The higher-level
+`policy::Supervisor` checks fresh Foundation feedback at the final forwarding
+boundary and ties startup to a verified new session and measured pose.
+The [ROS shadow](../benchmarks/ros/README.md#phase-2-supervisor-shadow)
+uses this library without changing the running Python supervisor.
 Shadow nodes may only publish in an isolated namespace.
 The common parity suite separately compares Python and Rust description
 results including canonical digest, actuator order and device order.
@@ -60,6 +79,15 @@ with cargo-deny 0.22.3. CI fails on vulnerabilities, yanked versions,
 unapproved licenses or sources, duplicate versions, wildcard registry
 dependencies and Tokio. Local path dependencies are permitted. Review
 new exceptions in the common policy together with the affected lockfiles.
+
+The independently locked Humble overlay has its own proposed exception
+list in [ros/deny.toml](ros/deny.toml). Run the same four cargo-deny
+checks from ros/ with `--config deny.toml`. The scope is limited to the
+two ISC dependencies, six pinned duplicate versions and the transitive
+Tokio version through the listed upstream wrappers. rclrs uses watch
+channels for parameters. Run `./ros/check-control.sh` to reject Tokio
+runtime features. The control worker uses bounded standard-library channels.
+The shared policy and ROS-free core retain the blanket ban.
 
 ## Coverage
 

@@ -1,0 +1,39 @@
+# Humble overlay only. The ROS-free workspace keeps the shared policy.
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+exceptions = [
+  { name = "ament_rs", version = "=0.3.0", allow = ["ISC"] },
+  { name = "libloading", version = "=0.8.9", allow = ["ISC"] },
+]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+# Restrict the transitive watch/time dependency. check-control.sh separately
+# rejects runtime features. No direct dependency from either Catbot crate.
+deny = [
+  { name = "tokio", version = "<1.55.0" },
+  { name = "tokio", version = ">1.55.0" },
+  { name = "tokio", version = "=1.55.0", wrappers = ["rclrs", "tokio-stream", "wasm-bindgen-futures"] },
+]
+# Legacy versions required alongside current versions by the locked ROS graph.
+skip = [
+  { name = "async-channel", version = "=1.9.0" },
+  { name = "event-listener", version = "=2.5.3" },
+  { name = "syn", version = "=2.0.119" },
+  { name = "windows-link", version = "=0.2.1" },
+  { name = "windows-sys", version = "=0.61.2" },
+  { name = "winnow", version = "=0.7.15" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

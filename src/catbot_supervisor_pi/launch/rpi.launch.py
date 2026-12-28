@@ -24,6 +24,11 @@ def _axis_id(value: object, name: str) -> int:
 
 
 def nodes(context: object) -> list[Node]:
+    backend = LaunchConfiguration("supervisor_backend").perform(context)
+    package, executable = {
+        "python": ("catbot_supervisor_pi", "rpi"),
+        "rust": ("catbot_supervisor_rs", "catbot_supervisor_rs"),
+    }[backend]
     mapping_file = LaunchConfiguration("mapping_file").perform(context)
     description = LaunchConfiguration("robot_description").perform(context)
     mapping, profile = resolve_mapping(
@@ -87,8 +92,8 @@ def nodes(context: object) -> list[Node]:
             on_exit=Shutdown(),
         ),
         Node(
-            package="catbot_supervisor_pi",
-            executable="rpi",
+            package=package,
+            executable=executable,
             additional_env={"CATBOT_PROTOCOL_CONFIG": protocol_config},
             output="screen",
             parameters=[
@@ -118,6 +123,9 @@ def generate_launch_description() -> LaunchDescription:
     # catbot-orin); the shared legacy mapping is owned by catbot_description.
     default_mapping = str(default_mapping_path())
     return LaunchDescription([
+        DeclareLaunchArgument(
+            "supervisor_backend", default_value="python", choices=["python", "rust"]
+        ),
         DeclareLaunchArgument("mapping_file", default_value=default_mapping),
         DeclareLaunchArgument("robot_description", default_value=""),
         DeclareLaunchArgument("network_interface", default_value="eth0"),

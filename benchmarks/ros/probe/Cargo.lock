@@ -198,6 +198,7 @@ dependencies = [
 name = "catbot_rust_probe"
 version = "0.1.0"
 dependencies = [
+ "pi_supervisor",
  "rclrs",
  "ros-env",
 ]
@@ -500,6 +501,10 @@ name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f38d5652c16fde515bb1ecef450ab0f6a219d619a7274976324d5e377f7dceba"
+
+[[package]]
+name = "pi_supervisor"
+version = "0.1.0"
 
 [[package]]
 name = "pin-project-lite"

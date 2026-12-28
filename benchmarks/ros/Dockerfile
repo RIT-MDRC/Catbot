@@ -9,6 +9,8 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --pr
     && cargo install cargo-ament-build --locked
 WORKDIR /work/benchmarks/ros
 COPY external/catbot-common/src/catbot_interfaces /work/src/catbot_interfaces
+COPY rust/Cargo.toml /work/rust/Cargo.toml
+COPY rust/supervisor /work/rust/supervisor
 COPY benchmarks/ros/ .
 ARG COMMON_REV
 RUN --mount=type=cache,target=/root/.cargo/registry \
