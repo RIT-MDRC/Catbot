@@ -1,68 +1,20 @@
 """Foundation service validation and immediate I/O, without ROS or CAN hardware."""
 
-import importlib.util
 import json
 import math
-import sys
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
 from mapping_fixture import profile_values
 
 from catbot_description import load_profile, profile_hash
-from tests.paths import FOUNDATION_ROOT_DIR
+from tests.foundation_module import load_body_module
 
 
 @pytest.fixture
 def body_io(monkeypatch):
-    monkeypatch.syspath_prepend(str(FOUNDATION_ROOT_DIR))
-    modules = {
-        "std_msgs.msg": {"String": SimpleNamespace},
-        "rclpy": {},
-        "rcl_interfaces.msg": {
-            "ParameterDescriptor": SimpleNamespace,
-            "SetParametersResult": SimpleNamespace,
-        },
-        "rclpy.node": {"Node": object},
-        "rclpy.parameter": {
-            "Parameter": lambda name, value=None: SimpleNamespace(
-                name=name, value=value
-            )
-        },
-        "rclpy.executors": {
-            "ExternalShutdownException": type(
-                "ExternalShutdownException", (Exception,), {}
-            )
-        },
-        "rclpy.signals": {"SignalHandlerOptions": SimpleNamespace(NO=0)},
-        "rclpy.qos": dict.fromkeys(
-            ("DurabilityPolicy", "HistoryPolicy", "QoSProfile", "ReliabilityPolicy"),
-            object,
-        ),
-        "catbot_interfaces.msg": dict.fromkeys(
-            (
-                "ActuatorErrorState",
-                "ActuatorKinematicState",
-                "ActuatorPositionCommand",
-                "BodyErrorState",
-                "BodyKinematicState",
-            ),
-            object,
-        ),
-        "catbot_interfaces.srv": {"MotorCommand": object, "RebootControllers": object},
-    }
-    for name, attrs in modules.items():
-        module = ModuleType(name)
-        module.__dict__.update(attrs)
-        monkeypatch.setitem(sys.modules, name, module)
-    spec = importlib.util.spec_from_file_location(
-        "body_io_under_test", FOUNDATION_ROOT_DIR / "main.py"
-    )
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = load_body_module(monkeypatch)
     snapshots = {
         name: SimpleNamespace(
             axis_id=axis_id,
