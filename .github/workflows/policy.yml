@@ -137,7 +137,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init external/catbot-common
+      - run: git submodule update --init external/catbot-common
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked --group dev
       - name: Prepare Rust and virtual CAN
