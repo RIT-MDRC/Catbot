@@ -1,6 +1,4 @@
-# SAMPLE MODULES
-
-This directory contains many sample code to test different parts of the hardware.
+# ODrive motor test
 
 `odrive_position_test.py` uses the configured logical `actuator` entries while
 preserving motor names and CAN axis IDs in its command syntax. Absolute `mp`,

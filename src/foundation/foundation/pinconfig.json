@@ -1,5 +1,4 @@
 {
-	"smbus2": { "smbus": 1 },
 	"can_bus": { "can_bus_1": { "silence": true, "bus_config": { "channel": "can0", "interface": "socketcan" } } },
 	"actuator_motion_profile": {
 		"standard_64_to_1": {

@@ -37,7 +37,3 @@ max-nested-blocks = 4
 "**/test/**" = ["S101", "E402", "PLR", "ANN"]
 "src/foundation/foundation/main.py" = ["BLE001"]
 "src/catbot_supervisor_pi/catbot_supervisor_pi/node.py" = ["BLE001"]
-
-"src/foundation/foundation/state_management/utils/device_mock.py" = [
-    "PLR0913", "PLR0917",
-]
